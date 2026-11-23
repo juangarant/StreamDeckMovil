@@ -41,7 +41,9 @@ En horizontal, una rejilla de **6×3** da 18 teclas de unos 2 cm y aprovecha la 
 - Cable USB‑C a USB‑C **con datos** (mejor acodado).
 - Cable USB‑A a USB‑C para PCs sin USB‑C.
 - Un soporte o peana, que se puede imprimir en 3D.
-- Para el desbloqueo: un PC con Windows (herramienta oficial de Xiaomi, cerrada) o el propio Mac con un cliente libre no oficial (§13).
+- Para desbloquear y flashear el móvil: tu PC con Windows 11.
+
+La lista completa de hardware y software está en §17.
 
 ## 3. Arquitectura
 
@@ -73,12 +75,20 @@ Principios:
 4. **Sin nube, sin cuentas y sin red.** Todo funciona sin conexión a internet.
 5. **Plug and play en dos niveles.** Sin instalar nada, el móvil funciona como teclado y mando multimedia en cualquier Mac o PC. Con SDM Hub instalado (una vez por ordenador) se activa todo lo demás, y al enchufarlo no hay que emparejar ni configurar nada.
 
+### Memoria: dónde se guarda la configuración
+El móvil tiene memoria propia. Toda la configuración (perfiles, páginas, teclas, iconos, rejilla, brillo y distribución del teclado) se guarda en su almacenamiento interno, que no se borra al quitar la corriente.
+- **Sobrevive a todo:** desenchufarlo, reiniciarlo o que se agote la batería. Al volver a enchufarlo está exactamente igual.
+- **A prueba de cortes:** cada cambio se escribe primero en un archivo aparte y solo después sustituye al anterior, así que un apagón a mitad de guardado no la estropea. El móvil conserva además varias versiones anteriores.
+- **Funciona sin SDM Hub:** como la configuración está en el móvil, en un ordenador sin nada instalado las teclas de tipo teclado siguen funcionando.
+- **Copia en cada ordenador:** SDM Hub guarda una copia con historial para deshacer o volver a una versión anterior, y se puede exportar todo a un archivo.
+- **Al cambiar de ordenador:** gana la versión más reciente y se guarda una copia de la otra.
+
 ## 4. SDM OS (sistema del móvil)
 
 ### 4.1 Base: LineageOS oficial, sin Google
 - Tiene soporte oficial para `ginkgo`/`willow`, con ramas recientes (la wiki llega a la 23.0, Android 16) y buenos controladores de pantalla, táctil, GPU y USB.
 - Sin GApps: menos procesos, menos RAM y nada en segundo plano.
-- Al principio no compilamos la ROM. Compilar LineageOS exige un Linux x86‑64, y el Mac con Apple Silicon no sirve para eso. Queda como opción para la fase 6.
+- Al principio no compilamos la ROM. Compilar LineageOS exige un Linux x86‑64 con unos 300 GB libres y bastante RAM. Se podría hacer en tu PC con WSL2; queda como opción para la fase 6.
 - En la fase 1 compararemos la rama más reciente con la 18.1 (Android 11, más ligera) midiendo latencia, RAM y tiempo de arranque, y nos quedaremos con la mejor. Como el móvil nunca se conecta a internet, usar una versión antigua apenas tiene riesgo.
 
 ### 4.2 Capa SDM OS (lo que añadimos encima)
@@ -91,12 +101,12 @@ Principios:
 | Animaciones a 0, sin pantalla de bloqueo, sin barra de estado ni notificaciones | Ajustes + políticas del propietario del dispositivo | No |
 | Limitar la carga al 40–60 %, o modo *bypass* si el kernel lo permite (el móvil se alimenta del USB sin cargar la batería) | "Control de carga" de LineageOS si este modelo lo tiene; si no, Magisk + un limitador tipo ACC o un script propio | Normalmente sí |
 | Encenderse solo al enchufarlo | Probar `fastboot oem off-mode-charge 0`; si no funciona, parchear el modo "cargando apagado" | Depende |
-| Teclado USB (HID) para el plug and play | Función HID del kernel. Si el kernel de LineageOS no la trae activada, se compila con ella. Es solo el kernel, no la ROM, y en principio se puede compilar en el Mac con una máquina virtual Linux ARM | Sí |
+| Teclado USB (HID) para el plug and play | Función HID del kernel. Si el kernel de LineageOS no la trae activada, se compila con ella. Es solo el kernel, no la ROM: lo compilo yo en la nube y tú solo lo flasheas | Sí |
 | Canal de datos propio para SDM Hub, sin ADB (fase 5) | Función USB del kernel (FunctionFS) configurada al arrancar | Sí |
 | Modo mantenimiento oculto (gesto + PIN para abrir Ajustes y ADB) | Dentro de SDM Panel | No |
 | Animación de arranque propia (opcional) | Módulo Magisk | Sí |
 
-Todo lo que no requiere root lo aplicará un único script, `os/provision.sh`, lanzado desde el Mac por ADB. Así un móvil recién flasheado se convierte en SDM OS con un solo comando y el proceso se puede repetir siempre igual.
+Todo lo que no requiere root lo aplicará un único script de provisión (`os/provision`, en PowerShell para Windows y en bash para Mac/Linux), lanzado por ADB desde tu PC. Así un móvil recién flasheado se convierte en SDM OS con un solo comando y el proceso se puede repetir siempre igual.
 
 ### 4.3 Comportamiento de electrodoméstico
 - **Enchufado a un ordenador con SDM Hub:** se enciende la pantalla y conecta en menos de 1 s si estaba en reposo.
@@ -181,12 +191,12 @@ Mensajes Protobuf con prefijo de longitud y número de versión.
 - **No necesita permisos para lo básico**, porque las teclas las envía el móvil como teclado USB. Solo si el kernel no permitiera el modo teclado haría falta el permiso de Accesibilidad como respaldo, y un asistente lo explicaría con un botón que abre el panel exacto. Algunas integraciones (controlar Música, por ejemplo) hacen que macOS pida permiso de Automatización la primera vez; lo pregunta él solo.
 - La primera vez que lo enchufas, macOS puede abrir el asistente de configuración del teclado: basta con cerrarlo.
 - En los portátiles con Apple Silicon, la primera vez macOS pregunta si permites que se conecte el accesorio.
-- Conviene firmar siempre con el mismo certificado; si no, macOS olvida los permisos concedidos en cada compilación. Basta uno autofirmado y gratuito, creado en Acceso a Llaveros: al ser de uso personal no hace falta el programa de desarrolladores de Apple. Compilada en tu propio Mac, Gatekeeper no la bloquea.
+- La versión de Mac la compila GitHub Actions, porque desde Windows no se puede. Se firma siempre con el mismo certificado autofirmado (gratuito y guardado como secreto del repositorio) para que macOS recuerde los permisos entre versiones. Como no está notarizada, porque eso exige el programa de pago de Apple, la primera vez hay que autorizarla en Ajustes del Sistema → Privacidad y seguridad → "Abrir igualmente".
 
 **Windows:**
 - Como las teclas salen de un teclado USB real, llegan también a las apps abiertas como administrador y a los juegos con antitrampas, que suelen ignorar las pulsaciones simuladas por software.
 - Sin firma de código, SmartScreen avisa al instalar. Para uso propio es aceptable.
-- Se puede probar desde el propio Mac con Windows 11 ARM en UTM (libre), pasando el USB del móvil a la máquina virtual, y después en un PC x64 real.
+- Es donde vas a desarrollar, así que la versión de Windows existe desde el MVP y se prueba a diario en tu PC.
 
 ## 8. Configuración para cualquier usuario
 
@@ -230,6 +240,7 @@ Prueba con 3–5 personas no técnicas, sin ayuda:
 | Abrir app, archivo, carpeta o web | 2 | — |
 | OBS Studio básico: escenas, emitir, grabar y silenciar fuentes, con estado en vivo | 2 | Parcial |
 | Brillo y reposo del panel | 2 | ✅ |
+| Memoria: la configuración se guarda en el propio móvil (§3) | 2 | ✅ |
 | Carpetas | 3 | ✅ |
 | Perfiles con cambio automático según la app activa | 3 | — |
 | Multiacciones (secuencias con pausas) | 3 | Parcial |
@@ -247,7 +258,7 @@ Prueba con 3–5 personas no técnicas, sin ayuda:
 | Domótica: Home Assistant y Philips Hue | 4 | — |
 | Peticiones web (webhooks) | 4 | — |
 | Soundboard | 4 | — |
-| La configuración viaja en el móvil: al enchufarlo a otro ordenador aparece tal cual | 5 | ✅ |
+| Sincronizar la configuración entre varios ordenadores con SDM Hub | 5 | — |
 | Diales y faders táctiles, como en el Stream Deck + (rueda de edición, volúmenes) | 6 | Parcial |
 | Widgets grandes: reloj, "ahora suena", CPU/RAM | 6 | Parcial |
 | Mezclador de volumen por app (nativo en Windows; en macOS exige un controlador de audio) | 6 | — |
@@ -261,21 +272,22 @@ Prueba con 3–5 personas no técnicas, sin ayuda:
 
 ## 10. Fases
 
-Estimaciones orientativas para una persona a tiempo parcial que trabaja con Claude Code.
+Calendario rehecho con el reparto real: yo escribo el código y tú haces los pasos físicos y las pruebas. El detalle está al final de esta sección.
 
-### Fase 0 · Preparación y prueba de latencia (semanas 1–2)
+### Fase 0 · Preparación y prueba de latencia (días 1–7)
 El desbloqueo de Xiaomi tiene un plazo de espera, pero no frena el desarrollo: el prototipo se hace sobre la MIUI actual con la depuración USB activada.
 - [x] Modelo confirmado: M1908C3XG (Redmi Note 8T global, `willow`).
 - [ ] Confirmar la RAM y la versión de MIUI en Ajustes → Sobre el teléfono, y actualizar a la última MIUI oficial. Las ROM suelen exigir el firmware más reciente; hay que comprobarlo en la guía de instalación.
 - [ ] Copiar lo que quieras conservar: se borrará todo.
 - [ ] Opciones de desarrollador → Estado de Mi Unlock → vincular la cuenta (puede pedir datos móviles con SIM). Después, esperar el plazo que indique la herramienta: suele ser de 7 días, a veces más.
-- [ ] Instalar Android platform-tools en el Mac.
-- [ ] Prototipo de latencia: app mínima en el móvil, `adb forward` y un receptor mínimo en el Mac. Medir el tiempo del toque al Mac.
+- [ ] Instalar en tu PC las Android platform-tools y los drivers USB de adb/fastboot, con una guía paso a paso.
+- [ ] Prototipo de latencia: app mínima en el móvil, `adb forward` y un receptor mínimo en tu PC. Medir el tiempo del toque al ordenador.
+- [ ] Decidir si el repositorio es público (§16).
 - [ ] Monorepo, licencia GPL‑3.0 y CI básica con GitHub Actions (APK, Mac y Windows).
 
 **Hecho cuando:** el prototipo da una latencia p95 de 30 ms o menos y el desbloqueo está solicitado.
 
-### Fase 1 · SDM OS base (1–2 semanas)
+### Fase 1 · SDM OS base (días 8–10)
 - [ ] Desbloquear el bootloader con la herramienta elegida (§16).
 - [ ] Instalar el recovery y LineageOS sin GApps siguiendo la wiki oficial de `ginkgo`.
 - [ ] `os/provision.sh`: kiosko, limpieza de apps, radios, animaciones y pantalla de bloqueo.
@@ -283,45 +295,64 @@ El desbloqueo de Xiaomi tiene un plazo de espera, pero no frena el desarrollo: e
 - [ ] Comprobar si el kernel trae la función de teclado USB (HID). Si no la trae, compilar el kernel de LineageOS con ella y flashearlo.
 - [ ] Comparar la rama reciente con la 18.1 (latencia, RAM y arranque).
 
-**Hecho cuando:** al enchufarlo arranca directamente en la app, no se puede salir de ella sin el modo mantenimiento, la batería se mantiene en su rango y el Mac lo reconoce como teclado.
+**Hecho cuando:** al enchufarlo arranca directamente en la app, no se puede salir de ella sin el modo mantenimiento, la batería se mantiene en su rango y el ordenador lo reconoce como teclado.
 
-### Fase 2 · MVP (2–3 semanas)
+### Fase 2 · MVP (días 3–14)
+Casi todo se puede construir y probar sobre MIUI mientras dura la espera del desbloqueo. Solo el modo teclado y el kiosko necesitan LineageOS.
 - [ ] SDM Panel: rejilla, páginas, vibración, pantallas de estado y modo teclado USB (atajos, multimedia, volumen y texto sin SDM Hub).
 - [ ] Protocolo SDM v1 sobre ADB.
-- [ ] SDM Hub para Mac: detección del móvil, acciones básicas y OBS básico (fase 2 en §9), editor sencillo con vista en vivo y un perfil inicial de streaming.
+- [ ] SDM Hub para Windows y Mac (la de Mac, compilada en GitHub Actions): detección del móvil, acciones básicas y OBS básico (fase 2 en §9), editor sencillo con vista en vivo y un perfil inicial de streaming.
+- [ ] Memoria: la configuración se guarda en el móvil (§3).
 
 **Hecho cuando:** alguien sin experiencia crea un botón en menos de 60 s, se cumple la latencia objetivo, puedes llevar un directo de prueba en OBS desde el móvil y, en un ordenador sin nada instalado, los atajos funcionan nada más enchufarlo.
 
-### Fase 3 · Paridad con el Stream Deck (3–4 semanas)
+### Fase 3 · Paridad con el Stream Deck (semana 3)
 - [ ] Todo lo marcado como fase 3 en §9.
 - [ ] Asistente de primera vez y de permisos.
 - [ ] Primera prueba con usuarios no técnicos (§8.3).
 
-**Hecho cuando:** la lista de la fase 3 está completa en Mac y se supera la prueba con usuarios.
+**Hecho cuando:** la lista de la fase 3 está completa en Mac y en Windows y se supera la prueba con usuarios.
 
-### Fase 4 · Integraciones, empezando por las de streaming (3–4 semanas)
+### Fase 4 · Integraciones, empezando por las de streaming (semanas 3–4)
 - [ ] Integraciones de la fase 4 (§9): primero OBS avanzado, Twitch y el soundboard; después productividad, edición y el resto.
 - [ ] Plantillas de Productividad y Edición, con perfiles automáticos para las apps de edición que uses.
 
 **Hecho cuando:** un directo completo (escenas, micro, sonidos y marcadores de Twitch) se controla entero desde el móvil.
 
-### Fase 5 · Modo electrodoméstico y Windows 11 (3–4 semanas)
+### Fase 5 · Modo electrodoméstico (semanas 4–6)
 - [ ] Canal de datos USB propio, con ADB apagado durante el uso normal.
 - [ ] (Opcional) Unidad USB con el instalador de SDM Hub dentro del propio móvil.
 - [ ] Actualización silenciosa de la app del móvil desde SDM Hub.
-- [ ] SDM Hub para Windows 11 (x64 y ARM64), con instalador y actualizaciones automáticas. Es opcional y se hace cuando lo vayas a usar.
-- [ ] La configuración viaja en el móvil: al enchufarlo a otro ordenador, se carga sola. Las acciones se guardan de forma neutral ("Copiar", "Abrir OBS") y cada sistema las traduce (⌘C en Mac, Ctrl+C en Windows). Si cambias algo en los dos, gana lo más reciente y se guarda una copia de lo anterior.
+- [ ] Instaladores de SDM Hub para Windows y Mac con actualizaciones automáticas.
+- [ ] Sincronización entre ordenadores: las acciones se guardan de forma neutral ("Copiar", "Abrir OBS") y cada sistema las traduce (⌘C en Mac, Ctrl+C en Windows). Si cambias algo en los dos, gana lo más reciente y se guarda una copia de lo anterior.
 - [ ] Pulido del rendimiento y del arranque, y animación de arranque propia.
 - [ ] Peana y, opcionalmente, una rejilla física impresa en 3D que se coloca sobre la pantalla para notar con el dedo dónde está cada tecla.
 
-**Hecho cuando:** el Mac lo reconoce sin instalar nada aparte de SDM Hub (y Windows, si ya se ha hecho esa parte), la configuración pasa de un ordenador a otro sin tocar nada y aguanta 7 días enchufado sin problemas de batería ni de temperatura.
+**Hecho cuando:** el Mac y tu PC lo reconocen sin instalar nada aparte de SDM Hub, la configuración pasa de un ordenador a otro sin tocar nada y aguanta 7 días enchufado sin problemas de batería ni de temperatura.
 
 ### Fase 6 · Extras (sin fecha)
 - [ ] Funciones de la fase 6 (§9), empezando por los plugins compatibles.
 - [ ] (Opcional) ROM SDM OS compilada desde el código fuente.
 - [ ] (I+D) Linux mínimo, si el soporte del kernel madura.
 
-**Calendario orientativo:** un MVP usable para tus directos en 4–6 semanas y la v1 completa (fases 0–5) en 3–4 meses, a tiempo parcial.
+### Calendario y reparto del trabajo
+Yo escribo todo el código, los scripts, la CI y las guías. Tú haces lo físico y lo que exige tus cuentas: enchufar, pulsar botones, iniciar sesión en Xiaomi o Twitch, aceptar avisos y probar.
+
+| Fase | Cuándo | Lo que hago yo | Lo que haces tú |
+|---|---|---|---|
+| 0 | Días 1–7 | Repo, CI y prototipo de latencia; empiezo el MVP | Vincular la cuenta de Xiaomi (10 min), instalar platform-tools y drivers (20 min), probar el prototipo (15 min) |
+| 1 | Días 8–10 | Guía de flasheo, script de provisión y, si hace falta, el kernel con modo teclado | Desbloquear y flashear siguiendo la guía (≈ 1 h) y lanzar el script (5 min) |
+| 2 · MVP | Hasta el día 14 | App del móvil, SDM Hub para Windows y Mac, OBS básico y memoria | 2–3 rondas de prueba de 15–30 min |
+| 3 | Semana 3 | Paridad con el Stream Deck | Pruebas cortas; opcionalmente, que lo pruebe alguien no técnico |
+| 4 | Semanas 3–4 | Integraciones de streaming y después el resto | Un directo de prueba, e iniciar sesión en Twitch cuando lo pida |
+| 5 | Semanas 4–6 | Canal USB propio, actualizaciones y pulido | Dejarlo enchufado una semana y contarme cómo va |
+
+**Total:** el MVP para tus directos en unas 2 semanas y la v1 completa en 5–6 semanas de calendario. El ritmo no lo marca la programación, sino tres cosas:
+1. El plazo de Xiaomi: 7 días o más, y no se puede acortar.
+2. Tus rondas de prueba con el móvil en la mano.
+3. Los límites de uso de tu plan. Calculo unas 15–20 sesiones de trabajo como esta, repartidas en esas semanas.
+
+**Desde tu PC con Windows:** una sesión en la nube como esta no ve el USB de tu PC. Para las fases con el móvil enchufado trabajaremos en una sesión que corra en tu PC (la app de escritorio de Claude), o conectando tu PC a la sesión con Remote Control. Así ejecuto yo adb y fastboot, veo capturas de la pantalla del móvil y simulo toques, y tus pruebas se quedan en lo que hay que comprobar con el dedo.
 
 ## 11. Riesgos
 
@@ -371,14 +402,16 @@ Todo lo que escribimos y todo lo que instalamos encima es software libre. La lic
 | Tipografías | Inter, Noto Sans | OFL |
 | Integraciones prioritarias | OBS Studio, Home Assistant | GPL‑2.0, Apache 2.0 |
 | Plugins compatibles | API OpenAction (código de OpenDeck) | GPL‑3.0 |
-| Probar Windows desde el Mac | UTM | Apache 2.0 |
+| Compilar en tu PC, si hiciera falta | WSL2 + Ubuntu | MIT (WSL) + GPL |
 | Peana y rejilla física | OpenSCAD o FreeCAD | GPL‑2.0, LGPL |
 
 Lo que **no** puede ser libre, y por qué:
 - **El firmware y los controladores de bajo nivel del móvil** (GPU, módem, Wi‑Fi, cámara…). Son binarios de Qualcomm y Xiaomi que necesita cualquier ROM. Es un límite del hardware: solo un Linux mainline (§4.4) reduciría esa parte.
-- **El desbloqueo del bootloader.** Lo autoriza un servidor de Xiaomi y es un paso único. El cliente puede ser el oficial (cerrado, solo para Windows) o uno libre no oficial que funciona en Mac, como `miunlocktool` (Python). Este último maneja tu cuenta de Xiaomi, así que hay que revisar su código antes de usarlo. Ninguno se salta el plazo de espera.
+- **El desbloqueo del bootloader.** Lo autoriza un servidor de Xiaomi y es un paso único. El cliente puede ser el oficial (cerrado, para Windows) o uno libre no oficial, como `miunlocktool` (Python, que también funciona en Windows). Este último maneja tu cuenta de Xiaomi, así que hay que revisar su código antes de usarlo. Ninguno se salta el plazo de espera.
 - **macOS, Windows y sus componentes:** la WebView del sistema que usa Tauri y las Xcode Command Line Tools, necesarias para compilar en Mac.
 - **El Android SDK:** su código viene de AOSP, pero los binarios que distribuye Google tienen licencia propia.
+- **Los drivers USB de adb y fastboot en Windows** (de Google o de Xiaomi). Solo hacen falta para desarrollar: el producto final no necesita ninguno.
+- **GitHub y su CI**, que son un servicio y no un programa que instales. Es la única forma gratuita de compilar la versión de Mac sin hacerlo en el propio Mac, y con el repositorio público no cuesta nada.
 - **Las apps cerradas que quieras controlar** (Spotify, Discord, Zoom…). La integración es código nuestro y libre, pero la app de destino no lo es. Por eso las integraciones con software libre van primero.
 - **Los plugins de terceros:** solo instalaremos los de código abierto.
 
@@ -409,17 +442,78 @@ StreamDeckMovil/
 Tomadas (23‑11‑2026):
 - ✅ **Proyecto personal y 100 % de código abierto.** Licencia propuesta: GPL‑3.0 (§13).
 - ✅ **Uso: sobre todo streaming**, y también productividad y edición. OBS entra en el MVP. Twitch, el soundboard y las plantillas de Productividad y Edición llegan en la fase 4.
-- ✅ **Ordenadores: el Mac con M4 Pro es el principal.** Windows 11 quizá más adelante, nunca a la vez que el Mac. Windows pasa a la fase 5 y la configuración viaja en el móvil.
+- ✅ **Ordenadores:** desarrollas desde Windows 11 y lo usarás sobre todo en el Mac con M4 Pro, nunca en los dos a la vez. SDM Hub existe para los dos desde el MVP (la versión de Mac la compila GitHub Actions) y la configuración viaja en el móvil.
+- ✅ **Memoria:** la configuración se guarda en el propio móvil y sobrevive a apagados y desenchufes (§3).
+- ✅ **Reparto:** yo escribo el código; tú haces los pasos físicos y las pruebas (§10).
 - ✅ **Rejilla configurable en un clic desde el editor** (§8.2). Por defecto, 6×3.
 - ✅ **Plug and play:** el móvil se presenta como un teclado USB estándar, así que lo básico funciona sin instalar nada. SDM Hub, instalado una vez por ordenador, añade el resto, y al enchufarlo no hay que hacer nada (§3).
 
 Pendiente (tuya):
-1. **Herramienta de desbloqueo.** Propuesta: el cliente libre desde el Mac, porque encaja con el código abierto y no necesita Windows. Antes de usarlo revisaremos su código, porque maneja tu cuenta de Xiaomi. La alternativa es la herramienta oficial (cerrada, en un PC con Windows), que es la más segura. Hay que decidirlo antes de la fase 1.
+1. **Herramienta de desbloqueo.** Como trabajas en Windows, ahora propongo la oficial de Xiaomi: es la más segura y se usa una sola vez. Si prefieres que todo sea libre, el cliente libre también funciona en Windows; antes de usarlo revisaríamos su código, porque maneja tu cuenta de Xiaomi. Hay que decidirlo antes de la fase 1.
+2. **¿Repositorio público?** Encaja con el código abierto y hace gratis la CI, incluida la compilación para Mac. Si es privado, los minutos gratuitos de macOS se acaban pronto, porque cuentan diez veces.
 
-## 17. Próximos pasos
+## 17. Componentes necesarios
+
+### Hardware
+| Componente | Para qué | Coste aprox. |
+|---|---|---|
+| Redmi Note 8T (M1908C3XG) ✅ | El panel | — |
+| Mac con M4 Pro (2024) ✅ | Donde lo usarás | — |
+| PC con Windows 11 ✅ | Desarrollar, desbloquear y flashear | — |
+| Cable USB‑C a USB‑C **con datos**, mejor acodado (~1 m) | Conectarlo al Mac | 10–15 € |
+| Cable USB‑A a USB‑C **con datos** | Conectarlo al PC si no tiene USB‑C | 5–10 € |
+| Soporte o peana | Tenerlo inclinado en la mesa | 0–15 € (impreso en 3D o comprado) |
+| Tarjeta SIM con datos (temporal) | Puede hacer falta para vincular la cuenta de Xiaomi | — |
+| Protector de pantalla mate (opcional) | Menos reflejos y huellas | 5–10 € |
+| Rejilla física impresa en 3D (opcional, fase 5) | Notar las teclas con el dedo | 0–5 € |
+
+En total, unos 15–40 € extra. Ojo con los cables: muchos baratos son "solo carga" y no sirven.
+
+### Software en el móvil
+| Componente | De dónde sale |
+|---|---|
+| LineageOS sin GApps (build oficial para `ginkgo`) | Descarga oficial |
+| Recovery de LineageOS | Descarga oficial |
+| Magisk | Repositorio oficial del proyecto |
+| Kernel con modo teclado USB (solo si hace falta) | Lo compilo yo |
+| SDM Panel | Lo programo yo |
+
+### Software en tu PC con Windows 11
+| Componente | Para qué | Cuándo |
+|---|---|---|
+| Android platform-tools (adb y fastboot) | Hablar con el móvil y flashearlo | Fase 0 |
+| Drivers USB de adb y fastboot | Que Windows reconozca el móvil durante el desarrollo | Fase 0 |
+| App de escritorio de Claude (o Remote Control) | Que yo pueda ejecutar comandos en tu PC con el móvil enchufado | Fase 0 |
+| Mi Unlock Tool (o el cliente libre) | Desbloquear el bootloader, una sola vez | Fase 1 |
+| OBS Studio | Probar las funciones de streaming | Fase 2 |
+| SDM Hub para Windows | El programa del proyecto | Fase 2 |
+| Git, Rust, Node.js, JDK y Android SDK | Compilar tú mismo. No hacen falta: compilo yo y GitHub Actions | — |
+
+### Software en el Mac
+| Componente | Para qué |
+|---|---|
+| SDM Hub para Mac (compilado en GitHub Actions) | El programa del proyecto |
+| OBS Studio | Tus directos |
+
+### Lo que construyo yo (todo GPL‑3.0)
+| Pieza | Tecnología |
+|---|---|
+| SDM Panel (app del móvil) | Kotlin, motor de dibujo propio y modo teclado USB |
+| SDM Hub (app del ordenador) | Tauri 2: Rust + React/TypeScript |
+| Protocolo SDM | Protocol Buffers |
+| SDM OS | Scripts de provisión, módulo Magisk y kernel con HID si hace falta |
+| CI | GitHub Actions: APK, Windows y Mac |
+
+### Cuentas
+- Xiaomi, para el desbloqueo.
+- GitHub, que ya tienes, para el repositorio y la CI.
+- Twitch, solo para la integración de la fase 4.
+
+## 18. Próximos pasos
 1. **Hoy:** solicitar el desbloqueo del bootloader, para que empiece a contar el plazo de espera.
 2. **Mientras esperas:** fase 0, con el prototipo de latencia y la estructura del repo.
 3. Responder a las decisiones pendientes del §16.
+4. Conseguir los cables con datos (§17).
 
 ## Referencias
 - LineageOS, `ginkgo` (Redmi Note 8 / 8T, dos variantes): https://wiki.lineageos.org/devices/ginkgo/variant1 · https://wiki.lineageos.org/devices/ginkgo/variant2
