@@ -272,7 +272,7 @@ Prueba con 3–5 personas no técnicas, sin ayuda:
 
 ## 10. Fases
 
-Calendario rehecho con el reparto real: yo escribo el código y tú haces los pasos físicos y las pruebas. El detalle está al final de esta sección.
+Calendario rehecho con el reparto real: yo escribo el código y las guías, y tú ejecutas los pasos y las pruebas en tu PC con Windows 11. El detalle está al final de esta sección.
 
 ### Fase 0 · Preparación y prueba de latencia (días 1–7)
 El desbloqueo de Xiaomi tiene un plazo de espera, pero no frena el desarrollo: el prototipo se hace sobre la MIUI actual con la depuración USB activada.
@@ -290,7 +290,7 @@ El desbloqueo de Xiaomi tiene un plazo de espera, pero no frena el desarrollo: e
 ### Fase 1 · SDM OS base (días 8–10)
 - [ ] Desbloquear el bootloader con la herramienta elegida (§16).
 - [ ] Instalar el recovery y LineageOS sin GApps siguiendo la wiki oficial de `ginkgo`.
-- [ ] `os/provision.sh`: kiosko, limpieza de apps, radios, animaciones y pantalla de bloqueo.
+- [ ] `os/provision`: kiosko, limpieza de apps, radios, animaciones y pantalla de bloqueo.
 - [ ] Magisk, limitador de carga y encendido al enchufarlo.
 - [ ] Comprobar si el kernel trae la función de teclado USB (HID). Si no la trae, compilar el kernel de LineageOS con ella y flashearlo.
 - [ ] Comparar la rama reciente con la 18.1 (latencia, RAM y arranque).
@@ -336,7 +336,7 @@ Casi todo se puede construir y probar sobre MIUI mientras dura la espera del des
 - [ ] (I+D) Linux mínimo, si el soporte del kernel madura.
 
 ### Calendario y reparto del trabajo
-Yo escribo todo el código, los scripts, la CI y las guías. Tú haces lo físico y lo que exige tus cuentas: enchufar, pulsar botones, iniciar sesión en Xiaomi o Twitch, aceptar avisos y probar.
+Yo escribo todo el código, los scripts, la CI y las guías. Tú ejecutas en tu PC los comandos que te indique y haces lo físico y lo que exige tus cuentas: enchufar, pulsar botones, iniciar sesión en Xiaomi o Twitch, aceptar avisos y probar.
 
 | Fase | Cuándo | Lo que hago yo | Lo que haces tú |
 |---|---|---|---|
@@ -352,7 +352,7 @@ Yo escribo todo el código, los scripts, la CI y las guías. Tú haces lo físic
 2. Tus rondas de prueba con el móvil en la mano.
 3. Los límites de uso de tu plan. Calculo unas 15–20 sesiones de trabajo como esta, repartidas en esas semanas.
 
-**Desde tu PC con Windows:** una sesión en la nube como esta no ve el USB de tu PC. Para las fases con el móvil enchufado trabajaremos en una sesión que corra en tu PC (la app de escritorio de Claude), o conectando tu PC a la sesión con Remote Control. Así ejecuto yo adb y fastboot, veo capturas de la pantalla del móvil y simulo toques, y tus pruebas se quedan en lo que hay que comprobar con el dedo.
+**Cómo trabajaremos:** yo preparo el código, los scripts y guías paso a paso con cada comando listo para copiar. Tú los ejecutas en tu PC con Windows 11 y me pegas el resultado o una captura, y con eso preparo el paso siguiente. Cuanto antes me devuelvas cada resultado, más se acerca el calendario a lo previsto.
 
 ## 11. Riesgos
 
@@ -444,7 +444,7 @@ Tomadas (23‑11‑2026):
 - ✅ **Uso: sobre todo streaming**, y también productividad y edición. OBS entra en el MVP. Twitch, el soundboard y las plantillas de Productividad y Edición llegan en la fase 4.
 - ✅ **Ordenadores:** desarrollas desde Windows 11 y lo usarás sobre todo en el Mac con M4 Pro, nunca en los dos a la vez. SDM Hub existe para los dos desde el MVP (la versión de Mac la compila GitHub Actions) y la configuración viaja en el móvil.
 - ✅ **Memoria:** la configuración se guarda en el propio móvil y sobrevive a apagados y desenchufes (§3).
-- ✅ **Reparto:** yo escribo el código; tú haces los pasos físicos y las pruebas (§10).
+- ✅ **Reparto:** yo escribo el código y las guías; tú ejecutas los pasos en tu PC con Windows 11 y me cuentas el resultado (§10).
 - ✅ **Rejilla configurable en un clic desde el editor** (§8.2). Por defecto, 6×3.
 - ✅ **Plug and play:** el móvil se presenta como un teclado USB estándar, así que lo básico funciona sin instalar nada. SDM Hub, instalado una vez por ordenador, añade el resto, y al enchufarlo no hay que hacer nada (§3).
 
@@ -483,7 +483,7 @@ En total, unos 15–40 € extra. Ojo con los cables: muchos baratos son "solo c
 |---|---|---|
 | Android platform-tools (adb y fastboot) | Hablar con el móvil y flashearlo | Fase 0 |
 | Drivers USB de adb y fastboot | Que Windows reconozca el móvil durante el desarrollo | Fase 0 |
-| App de escritorio de Claude (o Remote Control) | Que yo pueda ejecutar comandos en tu PC con el móvil enchufado | Fase 0 |
+| PowerShell (viene con Windows) | Ejecutar los comandos y scripts que te pase | Fase 0 |
 | Mi Unlock Tool (o el cliente libre) | Desbloquear el bootloader, una sola vez | Fase 1 |
 | OBS Studio | Probar las funciones de streaming | Fase 2 |
 | SDM Hub para Windows | El programa del proyecto | Fase 2 |
