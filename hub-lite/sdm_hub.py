@@ -685,7 +685,12 @@ def main():
         if not args.sin_navegador:
             webbrowser.open(url)
     except OSError as e:
-        log(f"No se pudo abrir el editor visual ({e}). ¿Hay otro SDM Hub en marcha?")
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{EDITOR_PORT}/api/status", timeout=2):
+                pass
+            sys.exit("Ya hay un SDM Hub en marcha (en otra terminal). Usa ese o ciérralo antes con Ctrl+C.")
+        except OSError:
+            log(f"No se pudo abrir el editor visual ({e}).")
     waiting = False
     while True:
         try:
