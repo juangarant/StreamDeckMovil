@@ -20,6 +20,10 @@ class DeckView(ctx: Context) : View(ctx) {
         set(v) { field = v; page = page.coerceIn(0, v.pages.size - 1); pressed.clear(); invalidate() }
     var page = 0
         private set
+    /** Estados en vivo por "página:posición". */
+    var states: Map<String, KeyState> = emptyMap()
+        set(v) { field = v; invalidate() }
+    private val history = ArrayList<Int>()
     var connected = false
         set(v) { field = v; invalidate() }
 
@@ -49,12 +53,17 @@ class DeckView(ctx: Context) : View(ctx) {
         style = Paint.Style.STROKE; strokeWidth = 1.5f * dp; color = 0xFF1E222A.toInt()
     }
     private val bg = 0xFF0B0D11.toInt()
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
+    private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val dst = RectF()
 
     init { isHapticFeedbackEnabled = true }
 
     fun showPage(p: Int) {
         val n = p.coerceIn(0, deck.pages.size - 1)
         if (n == page) return
+        history.add(page)
+        if (history.size > 20) history.removeAt(0)
         val dir = if (n > page) 1 else -1
         page = n
         pressed.clear()
@@ -66,6 +75,13 @@ class DeckView(ctx: Context) : View(ctx) {
             addUpdateListener { slide = it.animatedValue as Float; invalidate() }
             start()
         }
+    }
+
+    /** Vuelve a la página anterior (tecla «Atrás» de una carpeta). */
+    fun back() {
+        val p = if (history.isEmpty()) 0 else history.removeAt(history.size - 1)
+        showPage(p)
+        if (history.isNotEmpty()) history.removeAt(history.size - 1) // showPage la habrá apilado
     }
 
     private fun cellW() = (width - gap * (deck.cols + 1)) / deck.cols
@@ -96,15 +112,26 @@ class DeckView(ctx: Context) : View(ctx) {
             fill.color = if (k in down) lighten(k.color) else k.color
             if (k in down) r.inset(2 * dp, 2 * dp)
             canvas.drawRoundRect(r, radius, radius, fill)
-            drawContent(canvas, k)
+            val st = states["$page:${k.pos}"]
+            if (st != null && st.on) {
+                // Tecla «activa» (grabando, en directo, silenciado…): aro blanco bien visible.
+                ring.strokeWidth = 3.5f * dp
+                r.inset(ring.strokeWidth / 2, ring.strokeWidth / 2)
+                canvas.drawRoundRect(r, radius, radius, ring)
+                r.inset(-ring.strokeWidth / 2, -ring.strokeWidth / 2)
+            }
+            drawContent(canvas, k, st)
         }
         canvas.restore()
         drawFooter(canvas)
     }
 
-    private fun drawContent(canvas: Canvas, k: Key) {
-        val hasIcon = k.icon.isNotEmpty()
-        val lines = k.label.split("\n").take(2).filter { it.isNotEmpty() }
+    private fun drawContent(canvas: Canvas, k: Key, st: KeyState?) {
+        val iconText = st?.icon ?: k.icon
+        val label = st?.label ?: k.label
+        val img = if (st?.icon == null) k.image else null
+        val hasIcon = iconText.isNotEmpty() || img != null
+        val lines = label.split("\n").take(2).filter { it.isNotEmpty() }
         val cx = r.centerX()
         val maxW = r.width() - 12 * dp
         text.color = k.textColor
@@ -113,9 +140,21 @@ class DeckView(ctx: Context) : View(ctx) {
         val lineH = text.textSize * 1.15f
         val labelH = lines.size * lineH
         if (hasIcon) {
-            icon.textSize = (minOf(r.height() - labelH, r.width()) * 0.5f).coerceAtLeast(12 * dp)
-            val iy = r.top + (r.height() - labelH) / 2 + icon.textSize * 0.35f
-            canvas.drawText(k.icon, cx, iy, icon)
+            val area = (minOf(r.height() - labelH, r.width()) * 0.5f).coerceAtLeast(12 * dp)
+            val iconCy = r.top + (r.height() - labelH) / 2
+            if (img != null) {
+                val side = area * 1.5f
+                val sc = minOf(side / img.width, side / img.height)
+                val w = img.width * sc; val h = img.height * sc
+                dst.set(cx - w / 2, iconCy - h / 2, cx + w / 2, iconCy + h / 2)
+                canvas.drawBitmap(img, null, dst, bmpPaint)
+            } else {
+                icon.color = k.textColor
+                icon.textSize = area
+                // Textos como un contador o un reloj se encogen hasta caber.
+                while (icon.measureText(iconText) > maxW && icon.textSize > 10 * dp) icon.textSize -= dp
+                canvas.drawText(iconText, cx, iconCy + icon.textSize * 0.35f, icon)
+            }
             var y = r.bottom - 8 * dp - (lines.size - 1) * lineH
             for (l in lines) { canvas.drawText(l, cx, y, text); y += lineH }
         } else {

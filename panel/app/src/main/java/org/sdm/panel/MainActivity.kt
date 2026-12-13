@@ -30,6 +30,7 @@ class MainActivity : Activity() {
         deck = d
         view.deck = d
         setContentView(view)
+        applyBrightness(d)
         hideSystemBars()
 
         link = HostLink(
@@ -39,12 +40,12 @@ class MainActivity : Activity() {
                     .put("page", view.page).put("version", appVersion()).put("layout", JSONObject(deck!!.raw))
             },
             onMessage = { m -> main.post { handle(m) } },
-            onConnected = { c -> main.post { view.connected = c } },
+            onConnected = { c -> main.post { view.connected = c; if (!c) view.states = emptyMap() } },
         )
         view.onDown = { p, k ->
             val goto = k.gotoPage
             if (goto != null) {
-                view.showPage(goto)
+                if (goto == Key.BACK) view.back() else view.showPage(goto)
                 link.send(JSONObject().put("t", "page").put("page", view.page))
             } else {
                 link.send(JSONObject().put("t", "down").put("page", p).put("pos", k.pos))
@@ -66,12 +67,26 @@ class MainActivity : Activity() {
                     Store.save(this, d)
                     deck = d
                     view.deck = d
+                    applyBrightness(d)
                     link.send(JSONObject().put("t", "layout_ok"))
                 } catch (e: Exception) {
                     link.send(JSONObject().put("t", "error").put("msg", e.toString()))
                 }
             }
             "page" -> view.showPage(m.optInt("page", 0))
+            "state" -> {
+                val o = m.optJSONObject("keys") ?: return
+                val map = HashMap<String, KeyState>()
+                for (id in o.keys()) {
+                    val s = o.optJSONObject(id) ?: continue
+                    map[id] = KeyState(
+                        s.optBoolean("on"),
+                        if (s.has("label")) s.optString("label") else null,
+                        if (s.has("icon")) s.optString("icon") else null,
+                    )
+                }
+                view.states = map
+            }
             "update" -> {
                 val data = m.optString("apk")
                 if (data.isEmpty()) return
@@ -85,6 +100,12 @@ class MainActivity : Activity() {
             }
             "ping" -> link.send(JSONObject().put("t", "pong").put("id", m.opt("id")))
         }
+    }
+
+    private fun applyBrightness(d: Deck) {
+        val lp = window.attributes
+        lp.screenBrightness = d.brightness // -1 = brillo del sistema
+        window.attributes = lp
     }
 
     @Suppress("DEPRECATION")

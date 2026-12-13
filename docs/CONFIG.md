@@ -46,10 +46,22 @@ error, SDM Hub lo avisa y el móvil sigue con la versión anterior. El móvil gu
 | `command` | `command` | `{"type":"command","command":"gnome-calculator"}` |
 | `page` | `to` (1 = primera página) | `{"type":"page","to":2}` |
 | `multi` | `actions`, `delay_ms` | `{"type":"multi","actions":[…],"delay_ms":100}` |
+| `sound` | `file` | `{"type":"sound","file":"/ruta/aplausos.mp3"}` |
+| `counter` | `step` | `{"type":"counter","step":1}` (muestra el número en la tecla) |
+| `clock` | — | `{"type":"clock"}` (muestra la hora) |
+
+Opciones extra: `"hold": true` en `hotkey` (mantiene las teclas mientras pulsas), `"ptt": true` en
+`ToggleInputMute` (pulsar para hablar), `"to": "back"` en `page` (volver atrás), `"image"` en una tecla
+(imagen propia), `"brightness"` (0,05–1) en la raíz (brillo del móvil). Dentro de `multi`, un paso
+`{"type":"wait","ms":500}` hace una pausa.
+
+Las teclas de OBS se iluminan solas con un aro blanco cuando su estado está activo: directo y
+grabación (con el tiempo), escena actual, micro silenciado, cámara virtual, búfer de repetición y
+fuentes visibles.
 
 Peticiones de OBS útiles: `ToggleStream`, `ToggleRecord`, `ToggleRecordPause`,
 `SaveReplayBuffer`, `ToggleInputMute` (`inputName`), `SetCurrentProgramScene` (`sceneName`),
-`SetSceneItemEnabled`. Lista completa: protocolo de obs-websocket 5.
+`ToggleSourceVisibility` (`sourceName`, propia de SDM), `TriggerStudioModeTransition`. Lista completa: protocolo de obs-websocket 5.
 
 Notas: en Ubuntu con Wayland los atajos de teclado (`hotkey`, `text`, `media`) solo llegan a
 algunas ventanas; OBS, webs y comandos funcionan siempre. En Mac, `hotkey` pide el permiso de

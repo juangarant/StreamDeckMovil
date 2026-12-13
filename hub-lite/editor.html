@@ -94,6 +94,10 @@ main { flex: 1; display: flex; flex-direction: column; align-items: center; padd
 }
 .key:hover { filter: brightness(1.08); }
 .key .ic { font-size: var(--icon); line-height: 1; }
+.key img.ic { height: calc(var(--icon) * 1.4); max-width: 80%; object-fit: contain; pointer-events: none; }
+.steps .row .n { width: 22px; height: 22px; border-radius: 50%; background: var(--card2); display: grid; place-items: center; font-size: 12px; font-weight: 600; flex: none; }
+.mini { padding: 4px 10px; border-radius: 8px; background: var(--card2); font-size: 13px; }
+input[type=range] { flex: 1; accent-color: var(--accent); }
 .key .lb { font-weight: 700; font-size: var(--label); text-align: center; line-height: 1.12; white-space: pre-line; width: 100%; overflow-wrap: break-word; }
 .key.lifted { z-index: 10; cursor: grabbing; box-shadow: 0 18px 40px rgba(0,0,0,.6); transition: box-shadow .18s; }
 .key.editing { outline: 3px solid var(--accent); outline-offset: 2px; }
@@ -256,7 +260,9 @@ const CATS = [
   { id: "obs", name: "OBS", icon: "🎬" }, { id: "media", name: "Multimedia", icon: "🎵" },
   { id: "hotkey", name: "Atajo", icon: "⌨️" }, { id: "text", name: "Texto", icon: "✍️" },
   { id: "url", name: "Web", icon: "🌐" }, { id: "command", name: "Programa", icon: "🚀" },
-  { id: "page", name: "Página", icon: "📄" }, { id: "none", name: "Nada", icon: "⭕" },
+  { id: "page", name: "Página", icon: "📄" }, { id: "sound", name: "Sonido", icon: "🔔" },
+  { id: "multi", name: "Varias", icon: "🧩" }, { id: "counter", name: "Contador", icon: "🔢" },
+  { id: "clock", name: "Reloj", icon: "🕒" }, { id: "none", name: "Nada", icon: "⭕" },
 ];
 const OBS_OPS = [
   { r: "ToggleStream", n: "Empezar / parar el directo", s: "Directo", i: "🔴" },
@@ -266,6 +272,8 @@ const OBS_OPS = [
   { r: "ToggleVirtualCam", n: "Cámara virtual", s: "Cámara virtual", i: "📷" },
   { r: "SetCurrentProgramScene", n: "Cambiar a una escena…", s: "Escena", i: "🎬", field: "sceneName", list: "scenes" },
   { r: "ToggleInputMute", n: "Silenciar / activar un audio…", s: "Micro", i: "🎙️", field: "inputName", list: "inputs" },
+  { r: "ToggleSourceVisibility", n: "Mostrar / ocultar una fuente…", s: "Fuente", i: "👁️", field: "sourceName", list: "inputs" },
+  { r: "TriggerStudioModeTransition", n: "Transición (modo estudio)", s: "Transición", i: "🔀" },
 ];
 const MEDIA = [
   { k: "play_pause", n: "Reproducir / pausar", i: "⏯️" }, { k: "next", n: "Siguiente", i: "⏭️" },
@@ -352,9 +360,9 @@ function occupied(exclude) {
 function keyEl(k, opts = {}) {
   const color = k.color || "#2A2F3A";
   const el = h("div", { class: "key", style: `background:${color};color:${k.text_color || textColorFor(color)}` },
-    k.icon ? h("div", { class: "ic" }, k.icon) : null,
+    k.image ? h("img", { class: "ic img", src: k.image, alt: "" }) : k.icon ? h("div", { class: "ic" }, k.icon) : null,
     k.label ? h("div", { class: "lb" }, k.label) : null);
-  if (!k.icon && !k.label) el.append(h("div", { class: "lb", style: "opacity:.5" }, "Sin nombre"));
+  if (!k.icon && !k.label && !k.image) el.append(h("div", { class: "lb", style: "opacity:.5" }, "Sin nombre"));
   if (k.action && k.action.type === "page") el.append(h("div", { class: "badge" }, "↗"));
   if (!opts.static) {
     el.dataset.pos = k.pos;
@@ -462,7 +470,7 @@ function closeSheet(silent) {
   if (sheetMode === "key" && editing && !editing.label && !editing.icon && (!editing.action || editing.action.type === "none")) {
     const k = editing; cfg.pages[page].keys = keys().filter(x => x !== k); if (!silent) save();
   }
-  editing = null; sheetMode = null;
+  editing = null; sheetMode = null; editingStep = null;
   $("#backdrop").classList.remove("open"); $("#sheet").classList.remove("open");
   render();
 }
@@ -482,7 +490,15 @@ function openKey(k, isNew) {
   });
   drawKeySheet();
 }
-function upd(fn, tag) { change(fn, tag); drawKeySheet(true); }
+let editingStep = null;
+function upd(fn, tag) {
+  change(fn, tag);
+  if (editingStep) { editingStep.sync(); drawStepSheet(); } else drawKeySheet(true);
+}
+function openKeySheetOnly(k) { editing = k; openSheetUI("Editar tecla", "Eliminar", () => {
+    change(() => { cfg.pages[page].keys = keys().filter(x => x !== k); });
+    editing = null; closeSheet(true); toast("Tecla eliminada · Ctrl+Z para recuperarla");
+  }); drawKeySheet(); }
 
 function drawKeySheet(keepScroll) {
   const k = editing; if (!k) return;
@@ -500,7 +516,20 @@ function drawKeySheet(keepScroll) {
   for (const x of EMOJIS) em.append(h("button", { class: k.icon === x ? "sel" : "", onclick: () => upd(() => { k.icon = x; }) }, x));
   const custom = h("input", { id: "f-icon", type: "text", placeholder: "Pega o escribe cualquier emoji", value: EMOJIS.includes(k.icon) ? "" : (k.icon || ""), maxlength: 8,
     oninput: e => upd(() => { k.icon = e.target.value.trim(); }, "icon") });
-  body.append(h("div", { class: "section" }, h("label", {}, "Icono"), h("div", { class: "card" }, em, h("div", { class: "row" }, h("span", {}, "Otro"), custom))));
+  const file = h("input", { type: "file", accept: "image/*", style: "display:none", onchange: e => {
+    const f = e.target.files[0]; if (!f) return;
+    const img = new Image(); img.onload = () => {
+      // Se reduce a 144 px para que la configuración siga siendo ligera.
+      const c = document.createElement("canvas"), sc = Math.min(144 / img.width, 144 / img.height, 1);
+      c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      upd(() => { k.image = c.toDataURL("image/png"); });
+    }; img.src = URL.createObjectURL(f);
+  } });
+  const imgRow = h("div", { class: "row" }, h("span", { class: "grow" }, k.image ? "Imagen propia" : "Usar una imagen tuya (PNG, JPG…)"),
+    k.image ? h("button", { class: "mini", onclick: () => upd(() => { delete k.image; }) }, "Quitar") : null,
+    h("button", { class: "mini", onclick: () => file.click() }, k.image ? "Cambiar" : "Elegir…"), file);
+  body.append(h("div", { class: "section" }, h("label", {}, "Icono"), h("div", { class: "card" }, em, h("div", { class: "row" }, h("span", {}, "Otro"), custom), imgRow)));
 
   // Color
   const cl = h("div", { class: "colors" });
@@ -548,9 +577,14 @@ function setCat(k, type) {
     else if (type === "url") k.action = { type: "url", url: "" };
     else if (type === "command") k.action = { type: "command", command: "" };
     else if (type === "page") k.action = { type: "page", to: Math.min(cfg.pages.length, page === 0 ? 2 : 1) };
+    else if (type === "sound") k.action = { type: "sound", file: "" };
+    else if (type === "multi") k.action = { type: "multi", actions: [], delay_ms: 50 };
+    else if (type === "counter") k.action = { type: "counter", step: 1 };
+    else if (type === "clock") k.action = { type: "clock" };
     // Si la tecla está vacía, le damos nombre e icono de partida.
     const preset = { obs: ["Directo", "🔴"], media: ["Play / Pausa", "⏯️"], hotkey: ["Atajo", "⌨️"], text: ["Texto", "✍️"],
-      url: ["Web", "🌐"], command: ["Programa", "🚀"], page: ["Página", "➡️"] }[type];
+      url: ["Web", "🌐"], command: ["Programa", "🚀"], page: ["Página", "➡️"], sound: ["Sonido", "🔔"],
+      multi: ["Varias", "🧩"], counter: ["Contador", ""], clock: ["Reloj", ""] }[type];
     if (preset && !k.label && !k.icon) { k.label = preset[0]; k.icon = preset[1]; }
   });
 }
@@ -563,7 +597,7 @@ function pickList(items, isSel, onPick) {
 function actionDetail(k) {
   const a = k.action; if (!a) return h("p", { class: "note" }, "Esta tecla todavía no hace nada. Elige una opción de arriba.");
   // Si el nombre lo puso el editor (no el usuario), se actualiza solo al cambiar de opción.
-  const auto = new Set(["", "Atajo", "Texto", "Web", "Programa", "Página", "Play / Pausa", ...OBS_OPS.map(o => o.s), ...MEDIA.map(m => m.n)]);
+  const auto = new Set(["", "Atajo", "Texto", "Web", "Programa", "Página", "Sonido", "Varias", "Play / Pausa", ...OBS_OPS.map(o => o.s), ...MEDIA.map(m => m.n)]);
   const smart = (label, icon) => { if (auto.has(k.label || "")) { k.label = label; k.icon = icon; } };
   if (a.type === "obs") {
     const op = OBS_OPS.find(o => o.r === a.request) || OBS_OPS[0];
@@ -593,6 +627,10 @@ function actionDetail(k) {
       // Siempre se vuelve a leer, por si has creado o renombrado algo en OBS.
       loadObs().then(res => { if (sel.isConnected) fill(res); });
       box.append(note);
+      if (op.r === "ToggleInputMute") box.append(h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" },
+        h("span", { class: "grow" }, "Pulsar para hablar (micro abierto solo mientras mantienes la tecla)"),
+        h("input", { type: "checkbox", class: "toggle", checked: !!a.ptt, onchange: e => upd(() => { if (e.target.checked) k.action.ptt = true; else delete k.action.ptt; }) }))));
+      if (op.r === "ToggleSourceVisibility") box.append(h("p", { class: "note" }, "Actúa sobre la fuente en la escena que se esté emitiendo en ese momento."));
     } else box.append(h("p", { class: "note" }, "Necesita OBS abierto con el servidor WebSocket activado (Herramientas → Ajustes del servidor WebSocket)."));
     return box;
   }
@@ -608,10 +646,77 @@ function actionDetail(k) {
     h("input", { id: "f-cmd", type: "text", placeholder: system === "Darwin" ? "open -a Spotify" : system === "Windows" ? "start spotify:" : "spotify", value: a.command || "",
       oninput: e => upd(() => { k.action.command = e.target.value; }, "cmd") }))),
     h("p", { class: "note" }, system === "Darwin" ? "Ejemplo para abrir una app en Mac: open -a \"Nombre de la app\"" : "Lo que escribirías en la terminal para abrir el programa."));
-  if (a.type === "page") return h("div", {}, pickList(cfg.pages.map((p, i) => ({ i: i === page ? "📍" : "📄", n: p.name || `Página ${i + 1}`, idx: i })),
-    p => p.idx === a.to - 1, p => upd(() => { k.action.to = p.idx + 1; k.label = p.n; k.icon = k.icon || "➡️"; })),
+  if (a.type === "page") return h("div", {}, pickList([{ i: "⬅️", n: "Atrás (página anterior)", idx: "back" },
+    ...cfg.pages.map((p, i) => ({ i: i === page ? "📍" : "📄", n: p.name || `Página ${i + 1}`, idx: i }))],
+    p => p.idx === "back" ? a.to === "back" : p.idx === a.to - 1,
+    p => upd(() => { if (p.idx === "back") { k.action.to = "back"; k.label = "Atrás"; k.icon = "⬅️"; } else { k.action.to = p.idx + 1; k.label = p.n; k.icon = k.icon || "➡️"; } })),
     h("p", { class: "note" }, "El cambio de página ocurre en el propio móvil, al instante."));
+  if (a.type === "sound") {
+    const file = h("input", { type: "file", accept: "audio/*", style: "display:none", onchange: async e => {
+      const f = e.target.files[0]; if (!f) return; toast("Subiendo…");
+      const r = await fetch("/api/upload?name=" + encodeURIComponent(f.name), { method: "POST", headers: { "X-SDM": "1" }, body: f }).then(x => x.json());
+      if (r.ok) upd(() => { k.action.file = r.file; if (auto.has(k.label || "")) k.label = f.name.replace(/\.[^.]+$/, "").slice(0, 20); }); else toast("⚠️ " + r.error);
+    } });
+    return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" },
+      h("span", { class: "grow" }, a.file ? "🔔 " + a.file.split(/[\\/]/).pop() : "Ningún sonido elegido"),
+      h("button", { class: "mini", onclick: () => file.click() }, a.file ? "Cambiar" : "Elegir sonido…"), file)),
+      h("p", { class: "note" }, "MP3, WAV u OGG. Se guarda una copia junto a tu configuración."));
+  }
+  if (a.type === "counter") return h("div", {}, h("div", { class: "card" },
+      h("div", { class: "row" }, h("span", { class: "grow" }, "Sumar en cada pulsación"), h("span", { class: "val" }, String(a.step || 1)),
+        h("div", { class: "stepper" }, h("button", { onclick: () => upd(() => { k.action.step = (a.step || 1) - 1 || -1; }) }, "−"),
+          h("button", { onclick: () => upd(() => { k.action.step = (a.step || 1) + 1 || 1; }) }, "+"))),
+      h("div", { class: "row" }, h("span", { class: "grow" }, "Poner el contador a cero"),
+        h("button", { class: "mini", onclick: async () => { await api("POST", "/api/counter", { id: `${page}:${k.pos}`, value: 0 }); toast("Contador a 0"); } }, "Reiniciar"))),
+    h("p", { class: "note" }, "La tecla muestra el número en grande. Útil para contar muertes, victorias, subs…"));
+  if (a.type === "clock") return h("p", { class: "note" }, "La tecla muestra la hora del ordenador (HH:MM).");
+  if (a.type === "multi") return multiDetail(k);
   return null;
+}
+
+// Acciones múltiples: lista de pasos que se ejecutan en orden.
+function multiDetail(k) {
+  const a = k.action; a.actions = a.actions || [];
+  const describe = st => {
+    if (st.type === "wait") return `Esperar ${(st.ms || 500) / 1000} s`;
+    if (st.type === "obs") { const o = OBS_OPS.find(x => x.r === st.request); const d = st.data && Object.values(st.data)[0]; return `OBS · ${o ? o.s : st.request}${d ? " · " + d : ""}`; }
+    if (st.type === "media") return "Multimedia · " + ((MEDIA.find(m => m.k === st.key) || {}).n || st.key);
+    if (st.type === "hotkey") return "Atajo · " + (st.keys || "—");
+    if (st.type === "text") return "Texto · " + (st.text || "").slice(0, 24);
+    if (st.type === "url") return "Web · " + (st.url || "—");
+    if (st.type === "command") return "Programa · " + (st.command || "—");
+    if (st.type === "sound") return "Sonido · " + (st.file || "—").split(/[\\/]/).pop();
+    return st.type;
+  };
+  const list = h("div", { class: "card steps" });
+  a.actions.forEach((st, i) => list.append(h("div", { class: "row" }, h("span", { class: "n" }, String(i + 1)), h("span", { class: "grow" }, describe(st)),
+    st.type === "wait" ? h("span", { class: "stepper" }, h("button", { onclick: () => upd(() => { st.ms = Math.max(100, (st.ms || 500) - 250); }) }, "−"),
+      h("button", { onclick: () => upd(() => { st.ms = (st.ms || 500) + 250; }) }, "+")) : h("button", { class: "mini", onclick: () => editStep(k, st) }, "Editar"),
+    h("button", { class: "mini", disabled: i === 0, onclick: () => upd(() => { a.actions.splice(i - 1, 0, a.actions.splice(i, 1)[0]); }) }, "↑"),
+    h("button", { class: "mini", style: "color:var(--red)", onclick: () => upd(() => { a.actions.splice(i, 1); }) }, "✕"))));
+  if (!a.actions.length) list.append(h("div", { class: "row" }, h("span", { class: "grow", style: "color:var(--muted)" }, "Todavía no hay pasos.")));
+  return h("div", {}, list,
+    h("div", { style: "display:flex;gap:8px;margin-top:10px" },
+      h("button", { class: "btn", style: "flex:2", onclick: () => { const st = { type: "obs", request: "SetCurrentProgramScene", data: { sceneName: "" } }; upd(() => a.actions.push(st)); editStep(k, st); } }, "+ Añadir paso"),
+      h("button", { class: "btn", style: "flex:1;margin-top:0", onclick: () => upd(() => a.actions.push({ type: "wait", ms: 500 })) }, "+ Pausa")),
+    h("p", { class: "note" }, "Ejemplo: cambiar a la escena «Pausa», silenciar el micro y poner música, todo con una tecla."));
+}
+// Editar un paso reutiliza la misma hoja, como una pantalla dentro de otra (con «‹ Volver»).
+function editStep(parent, st) {
+  const proxy = { pos: parent.pos, label: "", icon: "", action: st };
+  const sync = () => { Object.keys(st).forEach(x => delete st[x]); Object.assign(st, proxy.action); };
+  sheetMode = "step"; editingStep = { parent, proxy, sync };
+  openSheetUI("Paso", "‹ Volver", () => { editingStep = null; sheetMode = "key"; openKeySheetOnly(parent); });
+  drawStepSheet();
+}
+function drawStepSheet() {
+  const { proxy, sync } = editingStep;
+  const body = $("#sheetBody"); body.replaceChildren();
+  const cats = h("div", { class: "cats" });
+  for (const c of CATS.filter(c => !["page", "multi", "counter", "clock", "none"].includes(c.id)))
+    cats.append(h("button", { class: "cat" + (proxy.action.type === c.id ? " sel" : ""), onclick: () => { setCat(proxy, c.id); sync(); drawStepSheet(); } }, h("span", {}, c.icon), c.name));
+  body.append(h("div", { class: "section" }, h("label", {}, "Qué hace este paso"), cats, h("div", { class: "detail" }, actionDetail(proxy))));
+  body.append(h("button", { class: "btn", onclick: () => testAction(proxy.action) }, "▶︎  Probar este paso"));
 }
 
 // Atajo: se graba pulsando las teclas, como en los ajustes de iOS/macOS.
@@ -650,7 +755,9 @@ function hotkeyDetail(k) {
   }) });
   return h("div", {}, box,
     h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" }, h("span", { class: "grow" }, "En Mac, usar ⌘ en lugar de Ctrl"), tog)),
-    h("p", { class: "note" }, "Así, la misma tecla sirve en Windows/Linux y en Mac (por ejemplo, Ctrl+C y ⌘C)."));
+    h("p", { class: "note" }, "Así, la misma tecla sirve en Windows/Linux y en Mac (por ejemplo, Ctrl+C y ⌘C)."),
+    h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" }, h("span", { class: "grow" }, "Mantener mientras pulsas (p. ej. pulsar para hablar en Discord)"),
+      h("input", { type: "checkbox", class: "toggle", checked: !!a.hold, onchange: e => upd(() => { if (e.target.checked) k.action.hold = true; else delete k.action.hold; }) }))));
 }
 
 async function loadObs() {
@@ -709,6 +816,12 @@ function drawSettings(keepScroll) {
     size("Columnas", cols(), 2, 10, n => change(() => remapGrid(n, rows()))),
     size("Filas", rows(), 1, 6, n => change(() => remapGrid(cols(), n)))),
     h("p", { class: "note" }, `${cols()} × ${rows()} = ${cols() * rows()} teclas por página · ${total} teclas en total. Las teclas mantienen su sitio; si alguna no cabe, pasa al primer hueco libre.`)));
+  const br = cfg.brightness > 0 ? cfg.brightness : 0;
+  body.append(h("div", { class: "section" }, h("label", {}, "Pantalla del móvil"), h("div", { class: "card" },
+    h("div", { class: "row" }, h("span", {}, "☀️ Brillo"), h("input", { type: "range", min: 0, max: 100, value: Math.round(br * 100),
+      onchange: e => { const v = +e.target.value; change(() => { if (v === 0) delete cfg.brightness; else cfg.brightness = Math.max(.05, v / 100); }, "bright"); drawSettings(true); } }),
+      h("span", { class: "val", style: "min-width:56px;text-align:right" }, br ? Math.round(br * 100) + " %" : "Auto"))),
+    h("p", { class: "note" }, "Del todo a la izquierda = el brillo normal del móvil.")));
   const o = cfg.obs || (cfg.obs = { host: "localhost", port: 4455, password: "" });
   body.append(h("div", { class: "section" }, h("label", {}, "OBS"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", {}, "Equipo"), h("input", { id: "s-host", type: "text", value: o.host || "localhost", oninput: e => change(() => { o.host = e.target.value; }, "oh") })),

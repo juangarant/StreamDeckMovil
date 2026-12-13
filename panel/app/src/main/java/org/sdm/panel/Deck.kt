@@ -1,7 +1,10 @@
 package org.sdm.panel
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -16,14 +19,21 @@ class Key(
     val icon: String,
     val color: Int,
     val textColor: Int,
-    /** Si la tecla cambia de página, índice de destino (se resuelve en el móvil, sin esperar al ordenador). */
+    /** Si la tecla cambia de página, índice de destino (se resuelve en el móvil, sin esperar al ordenador). BACK = página anterior. */
     val gotoPage: Int?,
-)
+    /** Imagen propia (en lugar del emoji). */
+    val image: Bitmap?,
+) {
+    companion object { const val BACK = -2 }
+}
+
+/** Estado en vivo que manda el ordenador (p. ej. «grabando»): resalta la tecla y puede cambiar su texto o icono. */
+class KeyState(val on: Boolean, val label: String?, val icon: String?)
 
 class Page(val name: String, val keys: List<Key>)
 
 /** Configuración completa. raw es el JSON original, que se guarda tal cual en el móvil. */
-class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String) {
+class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String, val brightness: Float) {
 
     companion object {
         fun parse(text: String): Deck {
@@ -42,7 +52,7 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String)
                     if (pos < 0 || pos >= cols * rows) continue
                     val action = k.optJSONObject("action")
                     val goto = if (action != null && action.optString("type") == "page") {
-                        action.optInt("to", 1) - 1
+                        if (action.optString("to") == "back") Key.BACK else action.optInt("to", 1) - 1
                     } else null
                     keys.add(
                         Key(
@@ -54,13 +64,24 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String)
                             color = color(k.optString("color", ""), 0xFF2A2F3A.toInt()),
                             textColor = color(k.optString("text_color", ""), Color.WHITE),
                             gotoPage = goto,
+                            image = image(k.optString("image", "")),
                         )
                     )
                 }
                 pages.add(Page(p.optString("name", "Página ${i + 1}"), keys))
             }
             if (pages.isEmpty()) pages.add(Page("Inicio", emptyList()))
-            return Deck(cols, rows, pages, o.toString())
+            val bright = o.optDouble("brightness", -1.0).toFloat()
+            return Deck(cols, rows, pages, o.toString(), if (bright in 0.05f..1f) bright else -1f)
+        }
+
+        private fun image(s: String): Bitmap? {
+            val i = s.indexOf("base64,")
+            if (i < 0) return null
+            return try {
+                val b = Base64.decode(s.substring(i + 7), Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(b, 0, b.size)
+            } catch (_: Exception) { null }
         }
 
         private fun color(s: String, def: Int): Int =

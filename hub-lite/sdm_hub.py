@@ -75,9 +75,11 @@ def obs_password_from_obs():
 
 
 class OBS:
-    def __init__(self):
+    def __init__(self, quiet=False):
         self.ws = None
         self.lock = threading.Lock()
+        self.quiet = quiet        # el sondeo de estados no llena la terminal de avisos
+        self.down_until = 0       # tras un fallo, no reintenta en unos segundos
 
     def _connect(self, cfg):
         try:
@@ -101,6 +103,10 @@ class OBS:
         log(f"OBS conectado en {url}")
 
     def request(self, cfg, rtype, data=None):
+        if rtype == "ToggleSourceVisibility":
+            return self.toggle_source(cfg, (data or {}).get("sourceName", ""))
+        if self.quiet and time.time() < self.down_until:
+            return None
         with self.lock:
             for attempt in (1, 2):
                 try:
@@ -113,13 +119,57 @@ class OBS:
                         m = json.loads(self.ws.recv())
                         if m.get("op") == 7 and m["d"].get("requestId") == rid:
                             st = m["d"]["requestStatus"]
-                            if not st.get("result"):
+                            if not st.get("result") and not self.quiet:
                                 log(f"OBS: {rtype} falló: {st.get('comment', st.get('code'))}")
                             return m["d"].get("responseData")
                 except Exception as e:  # conexión caída u OBS cerrado: reintenta una vez
                     self.ws = None
                     if attempt == 2:
-                        log(f"OBS no disponible: {e}")
+                        self.down_until = time.time() + 5
+                        if not self.quiet:
+                            log(f"OBS no disponible: {e}")
+
+    def scene_item(self, cfg, source):
+        scene = (self.request(cfg, "GetCurrentProgramScene") or {}).get("currentProgramSceneName")
+        if not scene:
+            return None, None
+        r = self.request(cfg, "GetSceneItemId", {"sceneName": scene, "sourceName": source})
+        return scene, (r or {}).get("sceneItemId")
+
+    def toggle_source(self, cfg, source):
+        scene, item = self.scene_item(cfg, source)
+        if item is None:
+            log(f"OBS: la escena actual no tiene la fuente «{source}»")
+            return None
+        st = self.request(cfg, "GetSceneItemEnabled", {"sceneName": scene, "sceneItemId": item}) or {}
+        return self.request(cfg, "SetSceneItemEnabled", {"sceneName": scene, "sceneItemId": item,
+                                                         "sceneItemEnabled": not st.get("sceneItemEnabled", True)})
+
+
+# ---------------------------------------------------------------- Contadores (se guardan entre reinicios)
+
+class Counters:
+    def __init__(self):
+        self.path = os.path.join(os.path.dirname(config_path()), "contadores.json")
+        self.lock = threading.Lock()
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                self.values = json.load(f)
+        except (OSError, ValueError):
+            self.values = {}
+
+    def get(self, key_id):
+        return self.values.get(key_id, 0)
+
+    def bump(self, key_id, step=1, value=None):
+        with self.lock:
+            self.values[key_id] = value if value is not None else self.values.get(key_id, 0) + step
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            with open(self.path, "w", encoding="utf-8") as f:
+                json.dump(self.values, f)
+
+
+COUNTERS = Counters()
 
 
 # ---------------------------------------------------------------- Acciones
@@ -153,6 +203,12 @@ class Actions:
             raise ValueError(f"tecla desconocida: {name}")
         return k
 
+    def hold_keys(self, combo, down):
+        kb = self.kb()
+        keys = [self._key(p.strip()) for p in combo.split("+") if p.strip()]
+        for k in (keys if down else reversed(keys)):
+            (kb.press if down else kb.release)(k)
+
     def hotkey(self, combo):
         kb = self.kb()
         keys = [self._key(p.strip()) for p in combo.split("+") if p.strip()]
@@ -161,17 +217,72 @@ class Actions:
         for k in reversed(keys):
             kb.release(k)
 
-    def run(self, action, cfg):
+    # En Linux, música y volumen van por el sistema de audio: sin simular teclas, Ubuntu no pide permiso.
+    LINUX_MEDIA = {
+        "play_pause": [["playerctl", "play-pause"]], "next": [["playerctl", "next"]], "previous": [["playerctl", "previous"]],
+        "volume_up": [["wpctl", "set-volume", "-l", "1.5", "@DEFAULT_AUDIO_SINK@", "5%+"], ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "+5%"]],
+        "volume_down": [["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"], ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "-5%"]],
+        "mute": [["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"], ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"]],
+    }
+
+    def media(self, key):
+        if SYSTEM == "Linux":
+            for cmd in self.LINUX_MEDIA[key]:
+                if shutil.which(cmd[0]):
+                    subprocess.run(cmd, capture_output=True, timeout=5)
+                    return
+            if key in ("play_pause", "next", "previous"):
+                log("Para controlar la música sin permisos instala playerctl: sudo apt install playerctl")
+        from pynput.keyboard import Key
+        k = getattr(Key, self.MEDIA[key])
+        self.kb().press(k)
+        self.kb().release(k)
+
+    def sound(self, path):
+        if not os.path.isfile(path):
+            raise ValueError(f"no encuentro el sonido {path}")
+        if SYSTEM == "Darwin":
+            subprocess.Popen(["afplay", path])
+        elif SYSTEM == "Windows":
+            ps = ("Add-Type -AssemblyName presentationCore; $p = New-Object System.Windows.Media.MediaPlayer; "
+                  f"$p.Open([uri]'{path}'); $p.Play(); Start-Sleep -Milliseconds 300; "
+                  "while (-not $p.NaturalDuration.HasTimeSpan) { Start-Sleep -Milliseconds 50 }; "
+                  "Start-Sleep -Milliseconds ($p.NaturalDuration.TimeSpan.TotalMilliseconds)")
+            subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
+        else:
+            for player in (["pw-play"], ["paplay"], ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"], ["aplay", "-q"]):
+                if shutil.which(player[0]):
+                    subprocess.Popen(player + [path])
+                    return
+            raise RuntimeError("no hay reproductor de audio (instala pipewire-bin o ffmpeg)")
+
+    def run(self, action, cfg, phase="down", key_id=""):
+        """phase: "down" al tocar, "up" al soltar (para las teclas de «mantener pulsado»)."""
         t = action.get("type")
+        hold = action.get("hold") or action.get("ptt")
+        if phase == "up" and not hold:
+            return
         if t == "obs":
-            self.obs.request(cfg.get("obs", {}), action["request"], action.get("data"))
+            if action.get("ptt") and action.get("request") == "ToggleInputMute":
+                # Pulsar para hablar: el micro se abre mientras mantienes la tecla.
+                name = (action.get("data") or {}).get("inputName", "")
+                self.obs.request(cfg.get("obs", {}), "SetInputMute", {"inputName": name, "inputMuted": phase == "up"})
+            else:
+                self.obs.request(cfg.get("obs", {}), action["request"], action.get("data"))
         elif t == "hotkey":
-            self.hotkey(action.get("mac") if SYSTEM == "Darwin" and action.get("mac") else action["keys"])
+            combo = action.get("mac") if SYSTEM == "Darwin" and action.get("mac") else action["keys"]
+            if action.get("hold"):
+                self.hold_keys(combo, phase == "down")
+            else:
+                self.hotkey(combo)
         elif t == "media":
-            from pynput.keyboard import Key
-            k = getattr(Key, self.MEDIA[action["key"]])
-            self.kb().press(k)
-            self.kb().release(k)
+            self.media(action["key"])
+        elif t == "sound":
+            self.sound(action.get("file", ""))
+        elif t == "counter":
+            COUNTERS.bump(key_id, int(action.get("step", 1)))
+        elif t == "clock":
+            pass
         elif t == "text":
             self.kb().type(action["text"])
         elif t == "url":
@@ -180,7 +291,10 @@ class Actions:
             subprocess.Popen(action["command"], shell=True)
         elif t == "multi":
             for a in action.get("actions", []):
-                self.run(a, cfg)
+                if a.get("type") == "wait":
+                    time.sleep(a.get("ms", 500) / 1000)
+                    continue
+                self.run(a, cfg, "down", key_id)
                 time.sleep(action.get("delay_ms", 50) / 1000)
         elif t == "page":
             pass  # lo resuelve el móvil
@@ -199,6 +313,8 @@ class Session:
         self.cfg = {}
         self.send_lock = threading.Lock()
         self.jobs = queue.Queue()
+        self.poke = threading.Event()
+        self.state_obs = OBS(quiet=True)
         self.alive = True
 
     def send(self, obj):
@@ -230,6 +346,77 @@ class Session:
                 json.dump(phone, f, ensure_ascii=False, indent=2)
             self.cfg = phone
             log(f"Configuración copiada desde el móvil a {self.path}")
+
+    def compute_states(self):
+        """Qué teclas están «activas» ahora (grabando, en directo, silenciado…) y qué texto muestran."""
+        cfg = self.cfg
+        obs_cfg = cfg.get("obs", {})
+        keys = [(pi, k) for pi, p in enumerate(cfg.get("pages", [])) for k in p.get("keys", []) if k.get("action")]
+        need = {k["action"].get("request") for _, k in keys if k["action"].get("type") == "obs"}
+        cache = {}
+
+        def q(rtype, data=None):
+            ck = rtype + json.dumps(data or {}, sort_keys=True)
+            if ck not in cache:
+                cache[ck] = self.state_obs.request(obs_cfg, rtype, data)
+            return cache[ck]
+
+        out = {}
+        if need:
+            q("GetVersion")  # ¿OBS abierto? Si no, el resto se salta solo durante unos segundos.
+        for pi, k in keys:
+            a, kid = k["action"], f"{pi}:{k.get('pos')}"
+            t = a.get("type")
+            if t == "counter":
+                out[kid] = {"on": False, "icon": str(COUNTERS.get(kid))}
+            elif t == "clock":
+                out[kid] = {"on": False, "icon": time.strftime("%H:%M")}
+            elif t == "obs":
+                r, d = a.get("request"), a.get("data") or {}
+                if r == "ToggleStream":
+                    st = q("GetStreamStatus") or {}
+                    if st.get("outputActive"):
+                        out[kid] = {"on": True, "label": "EN DIRECTO\n" + st.get("outputTimecode", "")[:8]}
+                elif r in ("ToggleRecord", "ToggleRecordPause"):
+                    st = q("GetRecordStatus") or {}
+                    if r == "ToggleRecord" and st.get("outputActive"):
+                        out[kid] = {"on": True, "label": ("⏸ " if st.get("outputPaused") else "● ") + st.get("outputTimecode", "")[:8]}
+                    elif r == "ToggleRecordPause" and st.get("outputPaused"):
+                        out[kid] = {"on": True, "label": "En pausa"}
+                elif r == "SaveReplayBuffer":
+                    if (q("GetReplayBufferStatus") or {}).get("outputActive"):
+                        out[kid] = {"on": True}
+                elif r == "ToggleVirtualCam":
+                    if (q("GetVirtualCamStatus") or {}).get("outputActive"):
+                        out[kid] = {"on": True}
+                elif r == "SetCurrentProgramScene":
+                    if (q("GetCurrentProgramScene") or {}).get("currentProgramSceneName") == d.get("sceneName"):
+                        out[kid] = {"on": True}
+                elif r == "ToggleInputMute":
+                    if (q("GetInputMute", {"inputName": d.get("inputName", "")}) or {}).get("inputMuted"):
+                        out[kid] = {"on": True, "icon": "🔇", "label": "Silenciado"}
+                elif r == "ToggleSourceVisibility":
+                    scene = (q("GetCurrentProgramScene") or {}).get("currentProgramSceneName")
+                    if scene:
+                        item = (q("GetSceneItemId", {"sceneName": scene, "sourceName": d.get("sourceName", "")}) or {}).get("sceneItemId")
+                        if item is not None and (q("GetSceneItemEnabled", {"sceneName": scene, "sceneItemId": item}) or {}).get("sceneItemEnabled"):
+                            out[kid] = {"on": True}
+        return out
+
+    def states_loop(self):
+        last = None
+        while self.alive:
+            try:
+                st = self.compute_states()
+                if st != last:
+                    self.send({"t": "state", "keys": st})
+                    last = st
+            except OSError:
+                return
+            except Exception as e:
+                log(f"Estados: {e}")
+            self.poke.wait(0.5)
+            self.poke.clear()
 
     def update_loop(self):
         while self.alive:
@@ -281,14 +468,15 @@ class Session:
     def worker(self):
         while self.alive:
             try:
-                page, pos = self.jobs.get(timeout=0.5)
+                page, pos, phase = self.jobs.get(timeout=0.5)
             except queue.Empty:
                 continue
             try:
                 keys = self.cfg.get("pages", [])[page].get("keys", [])
                 key = next((k for k in keys if k.get("pos") == pos), None)
                 if key and key.get("action"):
-                    self.actions.run(key["action"], self.cfg)
+                    self.actions.run(key["action"], self.cfg, phase, f"{page}:{pos}")
+                    self.poke.set()  # actualiza enseguida el estado de las teclas
             except Exception as e:
                 log(f"Error en la tecla (página {page + 1}, posición {pos}): {e}")
 
@@ -308,12 +496,13 @@ class Session:
             threading.Thread(target=self.update_loop, daemon=True).start()
         threading.Thread(target=self.watch, daemon=True).start()
         threading.Thread(target=self.worker, daemon=True).start()
+        threading.Thread(target=self.states_loop, daemon=True).start()
         try:
             for line in f:
                 m = json.loads(line)
                 t = m.get("t")
-                if t == "down":
-                    self.jobs.put((m["page"], m["pos"]))
+                if t in ("down", "up"):
+                    self.jobs.put((m["page"], m["pos"], t))
                 elif t == "error":
                     log(f"El móvil informa de un error: {m.get('msg')}")
         finally:
@@ -410,10 +599,29 @@ def make_editor(path, actions):
         def do_POST(self):
             if not self.safe():
                 return
+            if self.path.startswith("/api/upload"):
+                # Guarda un sonido junto a la configuración y devuelve su ruta.
+                from urllib.parse import parse_qs, urlparse
+                name = os.path.basename(parse_qs(urlparse(self.path).query).get("name", ["sonido"])[0]) or "sonido"
+                folder = os.path.join(os.path.dirname(path), "sonidos")
+                os.makedirs(folder, exist_ok=True)
+                dest = os.path.join(folder, name)
+                n = int(self.headers.get("Content-Length", 0))
+                with open(dest, "wb") as f:
+                    f.write(self.rfile.read(n))
+                return self.reply(200, {"ok": True, "file": dest})
+            if self.path == "/api/counter":
+                b = self.body()
+                COUNTERS.bump(b["id"], value=int(b.get("value", 0)))
+                return self.reply(200, {"ok": True})
             if self.path != "/api/test":
                 return self.reply(404, {"error": "no existe"})
             try:
-                actions.run(self.body(), self.load())
+                a = self.body()
+                actions.run(a, self.load())
+                if a.get("hold") or a.get("ptt"):
+                    time.sleep(0.4)
+                    actions.run(a, self.load(), "up")
                 self.reply(200, {"ok": True})
             except Exception as e:
                 self.reply(200, {"error": str(e)})
