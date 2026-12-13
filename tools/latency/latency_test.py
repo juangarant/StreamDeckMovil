@@ -39,8 +39,10 @@ def rtt_test(n=300):
 def watch_touches():
     print("Toca la pantalla del móvil (Ctrl+C para terminar).")
     print("Cada toque debería aparecer aquí al instante.\n")
+    # stdin=DEVNULL evita que adb deje la terminal en modo "crudo" (líneas en escalera).
     p = subprocess.Popen(["adb", "shell", "-tt", "getevent", "-l"],
-                         stdout=subprocess.PIPE, text=True, bufsize=1)
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         text=True, bufsize=1)
     count, last = 0, None
     try:
         for line in p.stdout:
