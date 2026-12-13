@@ -62,6 +62,7 @@ header {
   transition: background .2s, box-shadow .2s;
 }
 .seg button.sel { background: var(--card); box-shadow: 0 2px 8px rgba(0,0,0,.12); font-weight: 600; }
+.seg button.droptab { background: var(--accent); color: #fff; transform: scale(1.08); }
 .seg button.add { color: var(--accent); font-weight: 600; padding: 6px 12px; }
 
 /* ---------- Móvil */
@@ -245,7 +246,7 @@ kbd {
 
 <main>
   <div class="device"><div class="screen"><div class="grid" id="grid"></div><div class="footer" id="dots"></div></div></div>
-  <p class="hint"><b>Toca</b> una tecla para editarla · <b>Arrástrala</b> para moverla · Toca un hueco para <b>crear</b> una nueva<br>Todo se guarda solo y aparece en el móvil al instante. En el móvil, <b>desliza con dos dedos</b> para cambiar de página.</p>
+  <p class="hint"><b>Toca</b> una tecla para editarla · <b>Arrástrala</b> para moverla (o sobre una pestaña para cambiarla de página) · Toca un hueco para <b>crear</b> una nueva<br>Todo se guarda solo y aparece en el móvil al instante. En el móvil, <b>desliza con dos dedos</b> para cambiar de página.</p>
 </main>
 
 <div class="backdrop" id="backdrop"></div>
@@ -446,7 +447,7 @@ function render() {
       h("span", {}, "📁 " + (cfg.pages[page].name || "Carpeta")));
   } else {
     seg.className = "seg";
-    main.forEach(i => seg.append(h("button", { class: i === page ? "sel" : "", onclick: () => { page = i; closeSheet(true); render(); },
+    main.forEach(i => seg.append(h("button", { class: i === page ? "sel" : "", "data-page": i, onclick: () => { page = i; closeSheet(true); render(); },
       ondblclick: () => openSettings() }, cfg.pages[i].name || `Página ${i + 1}`)));
     seg.append(h("button", { class: "add", title: "Nueva página", onclick: addPage }, "+ Página"));
   }
@@ -468,8 +469,13 @@ function startDrag(e, k, el) {
   const offC = start.c - k.pos % cols(), offR = start.r - Math.floor(k.pos / cols());
   let dragging = false, drop = null, target = null;
   el.setPointerCapture(e.pointerId);
+  let lastX = 0, lastY = 0;
+  const tabAt = (x, y) => { const b = document.elementsFromPoint(x, y).map(t => t.closest("[data-page]")).find(Boolean); return b ? +b.dataset.page : null; };
   const move = ev => {
     const dx = ev.clientX - sx, dy = ev.clientY - sy;
+    lastX = ev.clientX; lastY = ev.clientY;
+    // Sobre una pestaña: se resalta para soltar la tecla en esa página.
+    document.querySelectorAll("[data-page]").forEach(b => b.classList.toggle("droptab", dragging && +b.dataset.page === tabAt(lastX, lastY) && +b.dataset.page !== page));
     if (!dragging && Math.hypot(dx, dy) > 6) { dragging = true; el.classList.add("lifted"); drop = h("div", { class: "drop" }); $("#grid").append(drop); }
     if (!dragging) return;
     el.style.transform = `translate(${dx}px, ${dy}px) scale(1.06)`;
@@ -483,6 +489,8 @@ function startDrag(e, k, el) {
   const up = () => {
     el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
     if (!dragging) { openKey(k); return; }
+    const tab = tabAt(lastX, lastY);
+    if (tab !== null && tab !== page) { moveToPage(k, tab); return; }
     if (target === null || target === k.pos || !canPlace(k, target)) {
       render(); if (target !== null && target !== k.pos) { const n = $(`.key[data-pos="${k.pos}"]`, $("#grid")); n && n.classList.add("shake"); toast("No cabe ahí"); }
       return;
@@ -490,6 +498,21 @@ function startDrag(e, k, el) {
     place(k, target);
   };
   el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+}
+// Mueve una tecla a otra página (al primer hueco donde quepa; si no cabe, a 1×1 en cualquier hueco).
+function moveToPage(k, dest) {
+  const target = cfg.pages[dest], n = cols() * rows();
+  const occ = new Set(); for (const o of target.keys) for (let y = 0; y < (o.h || 1); y++) for (let x = 0; x < (o.w || 1); x++) occ.add(o.pos + y * cols() + x);
+  const fitsAt = (pos, w, hh) => pos % cols() + w <= cols() && Math.floor(pos / cols()) + hh <= rows() && cellsOf(pos, w, hh).every(c => !occ.has(c));
+  let w = k.w || 1, hh = k.h || 1, pos = [...Array(n).keys()].find(i => fitsAt(i, w, hh));
+  if (pos === undefined) { w = 1; hh = 1; pos = [...Array(n).keys()].find(i => !occ.has(i)); }
+  if (pos === undefined) { render(); toast(`«${target.name}» está llena`); return; }
+  change(() => {
+    cfg.pages[page].keys = keys().filter(x => x !== k);
+    delete k.orig_r; delete k.orig_c; delete k.orig_w; delete k.orig_h;
+    Object.assign(k, { pos, w, h: hh }); target.keys.push(k);
+  });
+  toast(`Movida a «${target.name}»`); importantUntil = Date.now() + 2500;
 }
 function cellsOf(pos, w, hh) { const s = []; for (let y = 0; y < hh; y++) for (let x = 0; x < w; x++) s.push(pos + y * cols() + x); return s; }
 function hitKeys(pos, w, hh, exclude) {
@@ -844,40 +867,59 @@ function addPage() {
   toast("Página creada · Doble clic en su nombre para renombrarla");
 }
 function remapGrid(nc, nr) {
-  // Conserva fila y columna de cada tecla; las que no caben van al primer hueco libre
-  // y, si no queda ninguno, a una página nueva. Nunca se pierde una tecla.
+  // Cada tecla recuerda su fila y columna originales (orig_r/orig_c) y la página de donde salió (orig_page).
+  // Al reducir, las que no caben van a un hueco libre o a una página extra; al ampliar, vuelven solas a su sitio.
   const oc = cols(), report = [];
-  for (const p of [...cfg.pages]) {
-    const lost = [], kept = [];
-    for (const k of p.keys) {
-      const c = k.pos % oc, r = Math.floor(k.pos / oc);
-      k.w = Math.min(k.w || 1, nc); k.h = Math.min(k.h || 1, nr);
-      if (c + k.w <= nc && r + k.h <= nr) { k.pos = r * nc + c; kept.push(k); } else lost.push(k);
+  const rc = k => k.orig_r !== undefined ? [k.orig_r, k.orig_c] : [Math.floor(k.pos / oc), k.pos % oc];
+  const fits = (r, c, w, h) => c + w <= nc && r + h <= nr;
+  // 1) Recoge todas las teclas de cada página «de verdad», incluidas las que se fueron a páginas extra.
+  const homes = cfg.pages.filter(p => !p.overflow_of);
+  const pool = new Map(homes.map(p => [p, []]));
+  for (const p of cfg.pages) for (const k of p.keys) {
+    const home = p.overflow_of ? homes.find(x => x.name === p.overflow_of) || p : p;
+    const [r, c] = rc(k);
+    if (!pool.has(home)) pool.set(home, []);
+    pool.get(home).push({ k, r, c, w: k.orig_w || k.w || 1, h: k.orig_h || k.h || 1 });
+  }
+  // 2) Coloca cada página: primero las teclas en su sitio original, luego las demás en huecos libres.
+  const extraPages = [];
+  for (const [p, items] of pool) {
+    const occ = new Set(), kept = [], homeless = [];
+    const take = (pos, w, h) => { for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) occ.add(pos + y * nc + x); };
+    const free = (pos, w, h) => { for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (occ.has(pos + y * nc + x)) return false; return true; };
+    for (const it of items) {
+      const { k, r, c, w, h } = it;
+      if (fits(r, c, w, h) && free(r * nc + c, w, h)) {
+        k.pos = r * nc + c; k.w = w; k.h = h; take(k.pos, w, h);
+        delete k.orig_r; delete k.orig_c; delete k.orig_w; delete k.orig_h; kept.push(k);
+      } else homeless.push(it);
     }
-    const occ = new Set(); for (const k of kept) for (let y = 0; y < k.h; y++) for (let x = 0; x < k.w; x++) occ.add(k.pos + y * nc + x);
     const extra = [];
-    for (const k of lost) {
-      const free = [...Array(nc * nr).keys()].find(i => !occ.has(i));
-      k.w = 1; k.h = 1;
-      if (free === undefined) { extra.push(k); continue; }
-      k.pos = free; occ.add(free); kept.push(k);
+    for (const it of homeless) {
+      const { k, r, c, w, h } = it;
+      Object.assign(k, { orig_r: r, orig_c: c, orig_w: w, orig_h: h, w: 1, h: 1 });
+      const pos = [...Array(nc * nr).keys()].find(i => !occ.has(i));
+      if (pos === undefined) { extra.push(k); continue; }
+      k.pos = pos; take(pos, 1, 1); kept.push(k);
     }
     p.keys = kept;
     for (let i = 0, n = 2; i < extra.length; i += nc * nr, n++) {
-      const chunk = extra.slice(i, i + nc * nr);
-      chunk.forEach((k, j) => { k.pos = j; });
-      const name = `${p.name || "Página"} ${n}`;
-      cfg.pages.push({ name, keys: chunk });
-      report.push(`${chunk.length} de «${p.name}» → «${name}»`);
+      const chunk = extra.slice(i, i + nc * nr); chunk.forEach((k, j) => { k.pos = j; });
+      extraPages.push({ name: `${p.name || "Página"} ${n}`, overflow_of: p.name, keys: chunk });
+      report.push(`${chunk.length} de «${p.name}» → «${p.name} ${n}»`);
     }
   }
+  // 3) Quita las páginas extra antiguas (sus teclas ya se han recolocado) y añade las nuevas.
+  for (let i = cfg.pages.length - 1; i >= 0; i--) if (cfg.pages[i].overflow_of) { cfg.pages[i].keys = []; removePage(i); }
+  cfg.pages.push(...extraPages);
   cfg.cols = nc; cfg.rows = nr;
+  if (page >= cfg.pages.length) page = 0;
   return report;
 }
 function resizeGrid(nc, nr) {
   let report = [];
   change(() => { report = remapGrid(nc, nr); });
-  if (report.length) { toast("No cabían todas: " + report.join(" · ")); importantUntil = Date.now() + 4000; }
+  if (report.length) { toast("No cabían todas: " + report.join(" · ") + ". Volverán a su sitio si amplías."); importantUntil = Date.now() + 5000; }
 }
 function openSettings() {
   sheetMode = "settings"; editing = null; render();
