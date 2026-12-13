@@ -1,5 +1,7 @@
 package org.sdm.panel
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
@@ -11,15 +13,28 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
 import kotlin.math.abs
 
 /** Dibuja la cuadrícula directamente en el Canvas (sin layouts ni listas) y reacciona al tocar, no al soltar. */
 class DeckView(ctx: Context) : View(ctx) {
 
     var deck: Deck = Deck.parse("{}")
-        set(v) { field = v; page = page.coerceIn(0, v.pages.size - 1); pressed.clear(); invalidate() }
+        set(v) {
+            field = v
+            if (page !in v.pages.indices || v.pages[page].isFolder) page = mainPages().firstOrNull() ?: 0
+            folder = folder?.takeIf { it in v.pages.indices && v.pages[it].isFolder }
+            pressed.clear(); invalidate()
+        }
+    /** Página principal visible (las carpetas se abren encima). */
     var page = 0
         private set
+    /** Carpeta abierta (índice de página) o null. */
+    var folder: Int? = null
+        private set
+    /** Página cuyos botones reciben los toques ahora mismo. */
+    val activePage get() = folder ?: page
+
     /** Estados en vivo por "página:posición". */
     var states: Map<String, KeyState> = emptyMap()
         set(v) { field = v; invalidate() }
@@ -40,11 +55,16 @@ class DeckView(ctx: Context) : View(ctx) {
     private var slide = 0f
     private var anim: ValueAnimator? = null
 
+    // Carpeta: progreso de la animación (0 = cerrada en su tecla, 1 = abierta) y tecla de origen
+    private var folderT = 0f
+    private var folderAnim: ValueAnimator? = null
+    private var folderFrom: Key? = null
+
     private val dp = resources.displayMetrics.density
     private val gap = 8 * dp
     private val bottom = 14 * dp
     private val radius = 14 * dp
-    private val pressed = HashMap<Int, Key>() // id de dedo -> tecla
+    private val pressed = HashMap<Int, Pair<Int, Key>>() // id de dedo -> (página, tecla)
     private val r = RectF()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; isFakeBoldText = true }
@@ -56,11 +76,22 @@ class DeckView(ctx: Context) : View(ctx) {
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val dst = RectF()
+    private val panel = RectF()
+    private val from = RectF()
+    private val cur = RectF()
+    private val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; isFakeBoldText = true; color = Color.WHITE }
+
+    // Zona donde se dibuja la cuadrícula actual (toda la pantalla, o el panel de la carpeta)
+    private val area = RectF()
 
     init { isHapticFeedbackEnabled = true }
 
+    private fun mainPages() = deck.pages.indices.filter { !deck.pages[it].isFolder }
+
     fun showPage(p: Int) {
         val n = p.coerceIn(0, deck.pages.size - 1)
+        if (deck.pages[n].isFolder) { openFolder(n, null); return }
+        if (folder != null) closeFolder(animated = false)
         if (n == page) return
         history.add(page)
         if (history.size > 20) history.removeAt(0)
@@ -77,42 +108,119 @@ class DeckView(ctx: Context) : View(ctx) {
         }
     }
 
-    /** Vuelve a la página anterior (tecla «Atrás» de una carpeta). */
+    /** Vuelve atrás: cierra la carpeta abierta o vuelve a la página anterior. */
     fun back() {
+        if (folder != null) { closeFolder(); return }
         val p = if (history.isEmpty()) 0 else history.removeAt(history.size - 1)
         showPage(p)
         if (history.isNotEmpty()) history.removeAt(history.size - 1) // showPage la habrá apilado
     }
 
-    private fun cellW() = (width - gap * (deck.cols + 1)) / deck.cols
-    private fun cellH() = (height - bottom - gap * (deck.rows + 1)) / deck.rows
+    /** Abre una carpeta creciendo desde su tecla, como en iOS. */
+    fun openFolder(p: Int, fromKey: Key?) {
+        if (p !in deck.pages.indices) return
+        releaseAll()
+        folder = p
+        folderFrom = fromKey
+        animateFolder(1f, 300, null)
+    }
+
+    fun closeFolder(animated: Boolean = true) {
+        if (folder == null) return
+        releaseAll()
+        if (!animated) { folderAnim?.cancel(); folderT = 0f; folder = null; invalidate(); return }
+        animateFolder(0f, 220) { folder = null; folderFrom = null }
+    }
+
+    private fun animateFolder(to: Float, ms: Long, end: (() -> Unit)?) {
+        folderAnim?.cancel()
+        folderAnim = ValueAnimator.ofFloat(folderT, to).apply {
+            duration = ms
+            interpolator = PathInterpolator(0.2f, 0.9f, 0.25f, 1f)
+            addUpdateListener { folderT = it.animatedValue as Float; invalidate() }
+            if (end != null) addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: Animator) { if (folderT == 0f) end() ; invalidate() }
+            })
+            start()
+        }
+    }
+
+    // ---------------------------------------------------------------- geometría
+
+    private fun useScreenArea() = area.set(0f, 0f, width.toFloat(), height - bottom)
+
+    private fun panelRect(out: RectF) {
+        // Panel de la carpeta: deja ver un poco la página de fondo alrededor.
+        val mx = width * 0.05f
+        val top = height * 0.10f
+        out.set(mx, top, width - mx, height - bottom - height * 0.03f)
+    }
 
     private fun rectOf(pos: Int, w: Int, h: Int, out: RectF) {
-        val cw = cellW(); val ch = cellH()
+        val cw = (area.width() - gap * (deck.cols + 1)) / deck.cols
+        val ch = (area.height() - gap * (deck.rows + 1)) / deck.rows
         val c = pos % deck.cols; val rr = pos / deck.cols
-        out.left = gap + c * (cw + gap)
-        out.top = gap + rr * (ch + gap)
+        out.left = area.left + gap + c * (cw + gap)
+        out.top = area.top + gap + rr * (ch + gap)
         out.right = out.left + w * cw + (w - 1) * gap
         out.bottom = out.top + h * ch + (h - 1) * gap
     }
+
+    // ---------------------------------------------------------------- dibujo
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(bg)
         canvas.save()
         canvas.translate(slide, 0f)
-        val keys = deck.pages[page].keys
+        useScreenArea()
+        drawPage(canvas, page, folderFrom.takeIf { folder != null })
+        canvas.restore()
+        drawFooter(canvas)
+
+        val f = folder ?: return
+        val t = folderT
+        // Fondo oscurecido.
+        fill.color = Color.argb((t * 170).toInt(), 0, 0, 0)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
+        // El panel crece desde la tecla de la carpeta hasta su tamaño final.
+        panelRect(panel)
+        val src = folderFrom
+        if (src != null) { useScreenArea(); rectOf(src.pos, src.w, src.h, from) } else from.set(panel.centerX() - 1, panel.centerY() - 1, panel.centerX() + 1, panel.centerY() + 1)
+        cur.set(lerp(from.left, panel.left, t), lerp(from.top, panel.top, t), lerp(from.right, panel.right, t), lerp(from.bottom, panel.bottom, t))
+        fill.color = Color.argb((t * 235).toInt().coerceIn(0, 235), 0x22, 0x26, 0x30)
+        val rad = lerp(radius, radius * 2.2f, t)
+        canvas.drawRoundRect(cur, rad, rad, fill)
+        // Nombre de la carpeta encima del panel.
+        title.alpha = (t * 255).toInt()
+        title.textSize = 18 * dp
+        canvas.drawText(deck.pages[f].name, width / 2f, panel.top - 14 * dp, title)
+        // Contenido: la cuadrícula de la carpeta, escalada al tamaño actual del panel.
+        val save = canvas.saveLayerAlpha(cur, (t * 255).toInt().coerceIn(0, 255))
+        canvas.translate(cur.left, cur.top)
+        canvas.scale(cur.width() / panel.width(), cur.height() / panel.height())
+        canvas.translate(-panel.left, -panel.top)
+        area.set(panel)
+        drawPage(canvas, f, null)
+        canvas.restoreToCount(save)
+    }
+
+    private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
+
+    private fun drawPage(canvas: Canvas, p: Int, hidden: Key?) {
+        val keys = deck.pages[p].keys
         val used = HashSet<Int>()
         for (k in keys) for (dy in 0 until k.h) for (dx in 0 until k.w) used.add(k.pos + dy * deck.cols + dx)
         for (pos in 0 until deck.cols * deck.rows) if (pos !in used) {
             rectOf(pos, 1, 1, r); canvas.drawRoundRect(r, radius, radius, emptyStroke)
         }
-        val down = pressed.values.toSet()
+        val down = pressed.values.filter { it.first == p }.map { it.second }.toSet()
         for (k in keys) {
             rectOf(k.pos, k.w, k.h, r)
+            if (k === hidden && folderT > 0.02f) continue // la carpeta «sale» de su tecla
             fill.color = if (k in down) lighten(k.color) else k.color
             if (k in down) r.inset(2 * dp, 2 * dp)
             canvas.drawRoundRect(r, radius, radius, fill)
-            val st = states["$page:${k.pos}"]
+            val st = states["$p:${k.pos}"]
             if (st != null && st.on) {
                 // Tecla «activa» (grabando, en directo, silenciado…): aro blanco bien visible.
                 ring.strokeWidth = 3.5f * dp
@@ -120,10 +228,42 @@ class DeckView(ctx: Context) : View(ctx) {
                 canvas.drawRoundRect(r, radius, radius, ring)
                 r.inset(-ring.strokeWidth / 2, -ring.strokeWidth / 2)
             }
-            drawContent(canvas, k, st)
+            if (k.folderPage != null && k.icon.isEmpty() && k.image == null) drawFolderIcon(canvas, k)
+            else drawContent(canvas, k, st)
         }
-        canvas.restore()
-        drawFooter(canvas)
+    }
+
+    /** Icono de carpeta estilo iOS: miniaturas de las teclas que contiene. */
+    private fun drawFolderIcon(canvas: Canvas, k: Key) {
+        val fp = k.folderPage ?: return
+        val inner = deck.pages.getOrNull(fp)?.keys ?: emptyList()
+        val label = k.label
+        text.color = k.textColor
+        text.textSize = (minOf(r.height(), r.width()) * 0.15f).coerceIn(10 * dp, 22 * dp)
+        val maxW = r.width() - 12 * dp
+        while (text.measureText(label) > maxW && text.textSize > 8 * dp) text.textSize -= dp
+        val labelH = if (label.isEmpty()) 0f else text.textSize * 1.3f
+        val side = minOf(r.width() * 0.62f, (r.height() - labelH) * 0.78f)
+        val cx = r.centerX()
+        val cy = r.top + (r.height() - labelH) / 2
+        dst.set(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
+        fill.color = Color.argb(70, 255, 255, 255)
+        canvas.drawRoundRect(dst, side * 0.22f, side * 0.22f, fill)
+        val cell = (side - side * 0.16f) / 3
+        val g = side * 0.04f
+        val sorted = inner.sortedBy { it.pos }.take(9)
+        for ((i, ik) in sorted.withIndex()) {
+            val x = dst.left + side * 0.06f + (i % 3) * (cell + g)
+            val y = dst.top + side * 0.06f + (i / 3) * (cell + g)
+            val m = RectF(x, y, x + cell, y + cell)
+            fill.color = ik.color
+            canvas.drawRoundRect(m, cell * 0.25f, cell * 0.25f, fill)
+            if (ik.icon.isNotEmpty()) {
+                icon.textSize = cell * 0.62f
+                canvas.drawText(ik.icon, m.centerX(), m.centerY() + icon.textSize * 0.35f, icon)
+            }
+        }
+        if (label.isNotEmpty()) canvas.drawText(label, cx, r.bottom - 8 * dp, text)
     }
 
     private fun drawContent(canvas: Canvas, k: Key, st: KeyState?) {
@@ -140,17 +280,17 @@ class DeckView(ctx: Context) : View(ctx) {
         val lineH = text.textSize * 1.15f
         val labelH = lines.size * lineH
         if (hasIcon) {
-            val area = (minOf(r.height() - labelH, r.width()) * 0.5f).coerceAtLeast(12 * dp)
+            val ar = (minOf(r.height() - labelH, r.width()) * 0.5f).coerceAtLeast(12 * dp)
             val iconCy = r.top + (r.height() - labelH) / 2
             if (img != null) {
-                val side = area * 1.5f
+                val side = ar * 1.5f
                 val sc = minOf(side / img.width, side / img.height)
                 val w = img.width * sc; val h = img.height * sc
                 dst.set(cx - w / 2, iconCy - h / 2, cx + w / 2, iconCy + h / 2)
                 canvas.drawBitmap(img, null, dst, bmpPaint)
             } else {
                 icon.color = k.textColor
-                icon.textSize = area
+                icon.textSize = ar
                 // Textos como un contador o un reloj se encogen hasta caber.
                 while (icon.measureText(iconText) > maxW && icon.textSize > 10 * dp) icon.textSize -= dp
                 canvas.drawText(iconText, cx, iconCy + icon.textSize * 0.35f, icon)
@@ -165,11 +305,11 @@ class DeckView(ctx: Context) : View(ctx) {
 
     private fun drawFooter(canvas: Canvas) {
         val y = height - bottom / 2 - 2 * dp
-        val n = deck.pages.size
-        if (n > 1) {
+        val main = mainPages()
+        if (main.size > 1) {
             val step = 12 * dp
-            var x = width / 2f - (n - 1) * step / 2
-            for (i in 0 until n) {
+            var x = width / 2f - (main.size - 1) * step / 2
+            for (i in main) {
                 fill.color = if (i == page) Color.WHITE else 0xFF3A404C.toInt()
                 canvas.drawCircle(x, y, 3 * dp, fill); x += step
             }
@@ -184,10 +324,20 @@ class DeckView(ctx: Context) : View(ctx) {
         return Color.argb(255, ch(Color.red(c)), ch(Color.green(c)), ch(Color.blue(c)))
     }
 
-    private fun hit(x: Float, y: Float): Key? {
-        for (k in deck.pages[page].keys) {
+    // ---------------------------------------------------------------- toques
+
+    /** Devuelve la tecla bajo el dedo, o null. Con una carpeta abierta, tocar fuera del panel la cierra. */
+    private fun hit(x: Float, y: Float): Pair<Int, Key>? {
+        val f = folder
+        if (f != null) {
+            panelRect(panel)
+            if (!panel.contains(x, y)) { closeFolder(); return null }
+            area.set(panel)
+        } else useScreenArea()
+        val p = f ?: page
+        for (k in deck.pages[p].keys) {
             rectOf(k.pos, k.w, k.h, r)
-            if (r.contains(x, y)) return k
+            if (r.contains(x, y)) return p to k
         }
         return null
     }
@@ -200,7 +350,7 @@ class DeckView(ctx: Context) : View(ctx) {
         val ks = pressed.values.toList()
         pressed.clear()
         invalidate()
-        for (k in ks) onUp?.invoke(page, k)
+        for ((p, k) in ks) onUp?.invoke(p, k)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -228,9 +378,11 @@ class DeckView(ctx: Context) : View(ctx) {
                     val dy = avgY(e) - gy
                     if (abs(dx) > 50 * dp && abs(dx) > 1.5f * abs(dy)) {
                         gestureDone = true
-                        val target = page + if (dx < 0) 1 else -1
-                        if (target in deck.pages.indices) {
-                            showPage(target)
+                        if (folder != null) { closeFolder(); return true }
+                        val main = mainPages()
+                        val idx = main.indexOf(page) + if (dx < 0) 1 else -1
+                        if (idx in main.indices) {
+                            showPage(main[idx])
                             performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             onSwipePage?.invoke(page)
                         }
@@ -238,8 +390,8 @@ class DeckView(ctx: Context) : View(ctx) {
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                val k = pressed.remove(e.getPointerId(e.actionIndex))
-                if (k != null) { invalidate(); onUp?.invoke(page, k) }
+                val pk = pressed.remove(e.getPointerId(e.actionIndex))
+                if (pk != null) { invalidate(); onUp?.invoke(pk.first, pk.second) }
                 if (e.actionMasked == MotionEvent.ACTION_UP) gesture = false
             }
             MotionEvent.ACTION_CANCEL -> { gesture = false; releaseAll() }
@@ -248,10 +400,11 @@ class DeckView(ctx: Context) : View(ctx) {
     }
 
     private fun press(e: MotionEvent, i: Int) {
-        val k = hit(e.getX(i), e.getY(i)) ?: return
-        val p = page
-        pressed[e.getPointerId(i)] = k
+        val (p, k) = hit(e.getX(i), e.getY(i)) ?: return
         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        val fp = k.folderPage
+        if (fp != null) { openFolder(fp, k); return }
+        pressed[e.getPointerId(i)] = p to k
         invalidate()
         onDown?.invoke(p, k)
     }

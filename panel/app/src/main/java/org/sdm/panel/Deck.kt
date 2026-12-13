@@ -23,6 +23,8 @@ class Key(
     val gotoPage: Int?,
     /** Imagen propia (en lugar del emoji). */
     val image: Bitmap?,
+    /** Si la tecla es una carpeta, índice de la página que contiene. */
+    val folderPage: Int?,
 ) {
     companion object { const val BACK = -2 }
 }
@@ -30,7 +32,7 @@ class Key(
 /** Estado en vivo que manda el ordenador (p. ej. «grabando»): resalta la tecla y puede cambiar su texto o icono. */
 class KeyState(val on: Boolean, val label: String?, val icon: String?)
 
-class Page(val name: String, val keys: List<Key>)
+class Page(val name: String, val keys: List<Key>, val isFolder: Boolean)
 
 /** Configuración completa. raw es el JSON original, que se guarda tal cual en el móvil. */
 class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String, val brightness: Float) {
@@ -65,12 +67,13 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String,
                             textColor = color(k.optString("text_color", ""), Color.WHITE),
                             gotoPage = goto,
                             image = image(k.optString("image", "")),
+                            folderPage = if (action != null && action.optString("type") == "folder") action.optInt("page", 0) - 1 else null,
                         )
                     )
                 }
-                pages.add(Page(p.optString("name", "Página ${i + 1}"), keys))
+                pages.add(Page(p.optString("name", "Página ${i + 1}"), keys, p.optBoolean("folder", false)))
             }
-            if (pages.isEmpty()) pages.add(Page("Inicio", emptyList()))
+            if (pages.none { !it.isFolder }) pages.add(0, Page("Inicio", emptyList(), false))
             val bright = o.optDouble("brightness", -1.0).toFloat()
             return Deck(cols, rows, pages, o.toString(), if (bright in 0.05f..1f) bright else -1f)
         }

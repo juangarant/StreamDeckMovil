@@ -49,6 +49,7 @@ error, SDM Hub lo avisa y el móvil sigue con la versión anterior. El móvil gu
 | `sound` | `file` | `{"type":"sound","file":"/ruta/aplausos.mp3"}` |
 | `counter` | `step` | `{"type":"counter","step":1}` (muestra el número en la tecla) |
 | `clock` | — | `{"type":"clock"}` (muestra la hora) |
+| `folder` | `page` (página con `"folder": true`) | `{"type":"folder","page":3}` (se abre encima, como en iOS) |
 
 Opciones extra: `"hold": true` en `hotkey` (mantiene las teclas mientras pulsas), `"ptt": true` en
 `ToggleInputMute` (pulsar para hablar), `"to": "back"` en `page` (volver atrás), `"image"` en una tecla

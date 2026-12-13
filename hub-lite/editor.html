@@ -104,6 +104,12 @@ input[type=range] { flex: 1; accent-color: var(--accent); }
 .key .badge {
   position: absolute; top: 6%; right: 7%; font-size: calc(var(--label) * .8); opacity: .65;
 }
+.mini-folder { width: calc(var(--icon) * 1.55); aspect-ratio: 1; border-radius: 22%; background: rgba(255,255,255,.28);
+  display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 5%; padding: 7%; flex: none; }
+.mini-folder i { border-radius: 26%; display: grid; place-items: center; font-style: normal; font-size: calc(var(--icon) * .28); line-height: 1; overflow: hidden; }
+.crumbs { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; padding: 6px 4px; }
+.crumbs button { color: var(--accent); font-weight: 500; }
+.screen.infolder { background: #161a22; }
 .drop { border-radius: var(--r); border: 2px solid var(--accent); background: rgba(10,132,255,.18); pointer-events: none; z-index: 5; }
 .drop.bad { border-color: var(--red); background: rgba(255,59,48,.15); }
 @keyframes shake { 0%,100% { transform: translateX(0) } 25% { transform: translateX(-6px) } 75% { transform: translateX(6px) } }
@@ -262,7 +268,8 @@ const CATS = [
   { id: "url", name: "Web", icon: "🌐" }, { id: "command", name: "Programa", icon: "🚀" },
   { id: "page", name: "Página", icon: "📄" }, { id: "sound", name: "Sonido", icon: "🔔" },
   { id: "multi", name: "Varias", icon: "🧩" }, { id: "counter", name: "Contador", icon: "🔢" },
-  { id: "clock", name: "Reloj", icon: "🕒" }, { id: "none", name: "Nada", icon: "⭕" },
+  { id: "clock", name: "Reloj", icon: "🕒" }, { id: "folder", name: "Carpeta", icon: "📁" },
+  { id: "none", name: "Nada", icon: "⭕" },
 ];
 const OBS_OPS = [
   { r: "ToggleStream", n: "Empezar / parar el directo", s: "Directo", i: "🔴" },
@@ -357,10 +364,48 @@ function occupied(exclude) {
   for (const k of keys()) if (k !== exclude) for (let y = 0; y < (k.h || 1); y++) for (let x = 0; x < (k.w || 1); x++) set.add(k.pos + y * cols() + x);
   return set;
 }
+function folderOf(k) { return k && k.action && k.action.type === "folder" ? cfg.pages[k.action.page - 1] : null; }
+const isFolderPage = i => !!(cfg.pages[i] && cfg.pages[i].folder);
+let folderParent = 0;
+// Abre una carpeta en el editor creciendo desde su tecla (como en iOS).
+function openFolderEditor(k) {
+  const idx = k.action.page - 1; if (!cfg.pages[idx]) return;
+  const el = $(`.key[data-pos="${k.pos}"]`, $("#grid")), g = $("#grid").getBoundingClientRect();
+  const r = el ? el.getBoundingClientRect() : g;
+  folderParent = page; closeSheet(true); page = idx; render();
+  const grid = $("#grid");
+  grid.style.transformOrigin = `${r.left + r.width / 2 - g.left}px ${r.top + r.height / 2 - g.top}px`;
+  grid.animate([{ transform: "scale(.12)", opacity: 0 }, { transform: "scale(1)", opacity: 1 }], { duration: 340, easing: "cubic-bezier(.2,.9,.25,1)" });
+}
+function closeFolderEditor() {
+  const grid = $("#grid");
+  const a = grid.animate([{ transform: "scale(1)", opacity: 1 }, { transform: "scale(.12)", opacity: 0 }], { duration: 220, easing: "cubic-bezier(.4,0,.6,1)" });
+  a.onfinish = () => { page = isFolderPage(folderParent) ? 0 : folderParent; closeSheet(true); render(); };
+}
+// Al borrar una página, se corrigen las teclas que apuntaban a ella o a las siguientes.
+function removePage(idx) {
+  cfg.pages.splice(idx, 1);
+  for (const p of cfg.pages) for (const k of p.keys) {
+    const a = k.action; if (!a) continue;
+    const f = a.type === "page" && typeof a.to === "number" ? "to" : a.type === "folder" ? "page" : null;
+    if (!f) continue;
+    if (a[f] === idx + 1) delete k.action; else if (a[f] > idx + 1) a[f]--;
+  }
+}
+function deleteKey(k) {
+  change(() => {
+    const fp = folderOf(k); cfg.pages[page].keys = keys().filter(x => x !== k);
+    if (fp) removePage(cfg.pages.indexOf(fp));
+  });
+}
+
 function keyEl(k, opts = {}) {
   const color = k.color || "#2A2F3A";
+  const fp = folderOf(k);
   const el = h("div", { class: "key", style: `background:${color};color:${k.text_color || textColorFor(color)}` },
-    k.image ? h("img", { class: "ic img", src: k.image, alt: "" }) : k.icon ? h("div", { class: "ic" }, k.icon) : null,
+    k.image ? h("img", { class: "ic img", src: k.image, alt: "" }) : k.icon ? h("div", { class: "ic" }, k.icon)
+      : fp ? h("div", { class: "mini-folder" }, fp.keys.slice().sort((a, b) => a.pos - b.pos).slice(0, 9)
+          .map(x => h("i", { style: `background:${x.color || "#2A2F3A"}` }, x.icon || ""))) : null,
     k.label ? h("div", { class: "lb" }, k.label) : null);
   if (!k.icon && !k.label && !k.image) el.append(h("div", { class: "lb", style: "opacity:.5" }, "Sin nombre"));
   if (k.action && k.action.type === "page") el.append(h("div", { class: "badge" }, "↗"));
@@ -391,10 +436,20 @@ function render() {
   for (const k of keys()) if (k.pos < cols() * rows()) grid.append(keyEl(k));
   // páginas
   const seg = $("#pages"); seg.replaceChildren();
-  cfg.pages.forEach((p, i) => seg.append(h("button", { class: i === page ? "sel" : "", onclick: () => { page = i; closeSheet(true); render(); },
-    ondblclick: () => openSettings() }, p.name || `Página ${i + 1}`)));
-  seg.append(h("button", { class: "add", title: "Nueva página", onclick: addPage }, "+ Página"));
-  $("#dots").replaceChildren(...(cfg.pages.length > 1 ? cfg.pages.map((_, i) => h("i", { class: i === page ? "sel" : "" })) : []));
+  const main = cfg.pages.map((p, i) => i).filter(i => !isFolderPage(i));
+  $(".screen").classList.toggle("infolder", isFolderPage(page));
+  if (isFolderPage(page)) {
+    const parent = cfg.pages[isFolderPage(folderParent) ? 0 : folderParent];
+    seg.className = "crumbs";
+    seg.append(h("button", { onclick: closeFolderEditor }, "‹ " + (parent ? parent.name : "Volver")), h("span", { style: "color:var(--muted)" }, "/"),
+      h("span", {}, "📁 " + (cfg.pages[page].name || "Carpeta")));
+  } else {
+    seg.className = "seg";
+    main.forEach(i => seg.append(h("button", { class: i === page ? "sel" : "", onclick: () => { page = i; closeSheet(true); render(); },
+      ondblclick: () => openSettings() }, cfg.pages[i].name || `Página ${i + 1}`)));
+    seg.append(h("button", { class: "add", title: "Nueva página", onclick: addPage }, "+ Página"));
+  }
+  $("#dots").replaceChildren(...(main.length > 1 && !isFolderPage(page) ? main.map(i => h("i", { class: i === page ? "sel" : "" })) : []));
   $("#undo").disabled = !history.length; $("#redo").disabled = !future.length;
 }
 window.addEventListener("resize", () => cfg && render());
@@ -485,7 +540,7 @@ function newKey(pos) {
 function openKey(k, isNew) {
   editing = k; sheetMode = "key"; render();
   openSheetUI(isNew ? "Nueva tecla" : "Editar tecla", "Eliminar", () => {
-    change(() => { cfg.pages[page].keys = keys().filter(x => x !== k); });
+    deleteKey(k);
     editing = null; closeSheet(true); toast("Tecla eliminada · Ctrl+Z para recuperarla");
   });
   drawKeySheet();
@@ -496,7 +551,7 @@ function upd(fn, tag) {
   if (editingStep) { editingStep.sync(); drawStepSheet(); } else drawKeySheet(true);
 }
 function openKeySheetOnly(k) { editing = k; openSheetUI("Editar tecla", "Eliminar", () => {
-    change(() => { cfg.pages[page].keys = keys().filter(x => x !== k); });
+    deleteKey(k);
     editing = null; closeSheet(true); toast("Tecla eliminada · Ctrl+Z para recuperarla");
   }); drawKeySheet(); }
 
@@ -507,7 +562,7 @@ function drawKeySheet(keepScroll) {
   body.replaceChildren();
   const preview = keyEl(k, { static: true });
   const name = h("input", { id: "f-label", type: "text", placeholder: "Nombre de la tecla", value: k.label || "", maxlength: 40,
-    oninput: e => upd(() => { k.label = e.target.value; }, "label") });
+    oninput: e => upd(() => { k.label = e.target.value; const fp = folderOf(k); if (fp) fp.name = e.target.value || "Carpeta"; }, "label") });
   body.append(h("div", { class: "hero" }, preview, name));
 
   // Icono
@@ -569,6 +624,8 @@ function drawKeySheet(keepScroll) {
 function setCat(k, type) {
   if ((k.action || { type: "none" }).type === type) return;
   upd(() => {
+    const oldFolder = folderOf(k);
+    if (oldFolder) removePage(cfg.pages.indexOf(oldFolder));
     if (type === "none") delete k.action;
     else if (type === "obs") k.action = { type: "obs", request: "ToggleStream" };
     else if (type === "media") k.action = { type: "media", key: "play_pause" };
@@ -581,6 +638,12 @@ function setCat(k, type) {
     else if (type === "multi") k.action = { type: "multi", actions: [], delay_ms: 50 };
     else if (type === "counter") k.action = { type: "counter", step: 1 };
     else if (type === "clock") k.action = { type: "clock" };
+    else if (type === "folder") {
+      cfg.pages.push({ name: k.label || "Carpeta", folder: true, keys: [] });
+      k.action = { type: "folder", page: cfg.pages.length };
+      if (!k.label) k.label = "Carpeta";
+      if (EMOJIS.includes(k.icon) || !k.icon) k.icon = ""; // sin icono: se ven las miniaturas de dentro
+    }
     // Si la tecla está vacía, le damos nombre e icono de partida.
     const preset = { obs: ["Directo", "🔴"], media: ["Play / Pausa", "⏯️"], hotkey: ["Atajo", "⌨️"], text: ["Texto", "✍️"],
       url: ["Web", "🌐"], command: ["Programa", "🚀"], page: ["Página", "➡️"], sound: ["Sonido", "🔔"],
@@ -647,7 +710,7 @@ function actionDetail(k) {
       oninput: e => upd(() => { k.action.command = e.target.value; }, "cmd") }))),
     h("p", { class: "note" }, system === "Darwin" ? "Ejemplo para abrir una app en Mac: open -a \"Nombre de la app\"" : "Lo que escribirías en la terminal para abrir el programa."));
   if (a.type === "page") return h("div", {}, pickList([{ i: "⬅️", n: "Atrás (página anterior)", idx: "back" },
-    ...cfg.pages.map((p, i) => ({ i: i === page ? "📍" : "📄", n: p.name || `Página ${i + 1}`, idx: i }))],
+    ...cfg.pages.map((p, i) => ({ i: i === page ? "📍" : "📄", n: p.name || `Página ${i + 1}`, idx: i })).filter(x => !isFolderPage(x.idx))],
     p => p.idx === "back" ? a.to === "back" : p.idx === a.to - 1,
     p => upd(() => { if (p.idx === "back") { k.action.to = "back"; k.label = "Atrás"; k.icon = "⬅️"; } else { k.action.to = p.idx + 1; k.label = p.n; k.icon = k.icon || "➡️"; } })),
     h("p", { class: "note" }, "El cambio de página ocurre en el propio móvil, al instante."));
@@ -670,6 +733,9 @@ function actionDetail(k) {
         h("button", { class: "mini", onclick: async () => { await api("POST", "/api/counter", { id: `${page}:${k.pos}`, value: 0 }); toast("Contador a 0"); } }, "Reiniciar"))),
     h("p", { class: "note" }, "La tecla muestra el número en grande. Útil para contar muertes, victorias, subs…"));
   if (a.type === "clock") return h("p", { class: "note" }, "La tecla muestra la hora del ordenador (HH:MM).");
+  if (a.type === "folder") { const fp = folderOf(k); return h("div", {},
+    h("button", { class: "btn primary", onclick: () => openFolderEditor(k) }, `📂  Abrir la carpeta (${fp ? fp.keys.length : 0} teclas)`),
+    h("p", { class: "note" }, "Dentro pones las teclas que quieras. En el móvil, la carpeta se abre al tocarla y se cierra tocando fuera. Si le pones un icono, se verá el icono en lugar de las miniaturas.")); }
   if (a.type === "multi") return multiDetail(k);
   return null;
 }
@@ -713,7 +779,7 @@ function drawStepSheet() {
   const { proxy, sync } = editingStep;
   const body = $("#sheetBody"); body.replaceChildren();
   const cats = h("div", { class: "cats" });
-  for (const c of CATS.filter(c => !["page", "multi", "counter", "clock", "none"].includes(c.id)))
+  for (const c of CATS.filter(c => !["page", "multi", "counter", "clock", "folder", "none"].includes(c.id)))
     cats.append(h("button", { class: "cat" + (proxy.action.type === c.id ? " sel" : ""), onclick: () => { setCat(proxy, c.id); sync(); drawStepSheet(); } }, h("span", {}, c.icon), c.name));
   body.append(h("div", { class: "section" }, h("label", {}, "Qué hace este paso"), cats, h("div", { class: "detail" }, actionDetail(proxy))));
   body.append(h("button", { class: "btn", onclick: () => testAction(proxy.action) }, "▶︎  Probar este paso"));
@@ -833,7 +899,7 @@ function drawSettings(keepScroll) {
       toast(r.ok ? `OBS conectado ✓ · ${r.scenes.length} escenas` : "⚠️ " + r.error); } }, "Comprobar conexión con OBS")));
   if (cfg.pages.length > 1) body.append(h("button", { class: "btn danger", onclick: () => {
     if (!confirm(`¿Eliminar la página «${p.name}» y sus ${p.keys.length} teclas?`)) return;
-    change(() => { cfg.pages.splice(page, 1); page = Math.max(0, page - 1); }); closeSheet(true); toast("Página eliminada · Ctrl+Z para recuperarla");
+    change(() => { removePage(page); page = 0; }); closeSheet(true); toast("Página eliminada · Ctrl+Z para recuperarla");
   } }, "Eliminar esta página"));
   if (keepScroll) { body.scrollTop = scroll; if (fid) { const f = document.getElementById(fid); f && f.focus(); } }
 }

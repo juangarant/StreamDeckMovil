@@ -13,7 +13,7 @@ android {
         targetSdk = 34
         // En GitHub cada compilación sube el número de versión; así SDM Hub sabe si hay una nueva.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.plus(100) ?: 2
-        versionName = "0.4.0"
+        versionName = "0.5.0"
     }
 
     // Clave de depuración fija (pública a propósito) para que cada APK nuevo

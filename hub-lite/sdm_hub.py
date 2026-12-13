@@ -281,8 +281,8 @@ class Actions:
             self.sound(action.get("file", ""))
         elif t == "counter":
             COUNTERS.bump(key_id, int(action.get("step", 1)))
-        elif t == "clock":
-            pass
+        elif t in ("clock", "folder"):
+            pass  # el reloj lo pinta el estado; la carpeta la abre el móvil
         elif t == "text":
             self.kb().type(action["text"])
         elif t == "url":
