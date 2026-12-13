@@ -573,20 +573,22 @@ function actionDetail(k) {
         h("option", { value: "" }, "Elige…"));
       const row = h("div", { class: "row" }, h("span", { class: "grow" }, op.field === "sceneName" ? "Escena" : "Audio"), sel);
       box.append(h("div", { class: "section", style: "margin-top:12px" }, h("div", { class: "card" }, row)));
-      const fill = list => {
+      const note = h("p", { class: "note" });
+      const what = op.field === "sceneName" ? "escena" : "audio";
+      const fill = res => {
+        sel.replaceChildren(h("option", { value: "" }, "Elige…"));
+        const list = res && res.ok ? res[op.list] : [];
         for (const n of list) sel.append(h("option", { value: n, selected: n === cur }, n));
-        if (cur && !list.includes(cur)) sel.append(h("option", { value: cur, selected: true }, cur));
+        if (cur && !list.includes(cur)) sel.append(h("option", { value: cur, selected: true }, `${cur} — no existe en OBS`));
+        if (!res) note.textContent = "Leyendo tu OBS…";
+        else if (!res.ok) note.textContent = res.error + ". Abre OBS y vuelve a tocar la tecla.";
+        else if (cur && !list.includes(cur)) note.textContent = `⚠️ Tu OBS no tiene ninguna ${what} llamada «${cur}». Elige una de la lista o créala en OBS.`;
+        else note.textContent = `Lista leída de tu OBS (${list.length}). Si creas más en OBS, aparecerán al volver a abrir esta tecla.`;
       };
-      if (obsCache && obsCache.ok) fill(obsCache[op.list]);
-      else {
-        fill([]);
-        loadObs().then(res => {
-          if (res.ok) { sel.replaceChildren(h("option", { value: "" }, "Elige…")); fill(res[op.list]); }
-          else row.after(h("div", { class: "row" }, h("input", { type: "text", style: "text-align:left", placeholder: "Escribe el nombre exacto",
-            value: cur, oninput: e => upd(() => { k.action.data = { [op.field]: e.target.value }; }, "obsname") })));
-        });
-      }
-      box.append(h("p", { class: "note", id: "obsnote" }, obsCache && !obsCache.ok ? obsCache.error + ". Puedes escribir el nombre a mano." : "Los nombres se leen de tu OBS."));
+      fill(obsCache);
+      // Siempre se vuelve a leer, por si has creado o renombrado algo en OBS.
+      loadObs().then(res => { if (sel.isConnected) fill(res); });
+      box.append(note);
     } else box.append(h("p", { class: "note" }, "Necesita OBS abierto con el servidor WebSocket activado (Herramientas → Ajustes del servidor WebSocket)."));
     return box;
   }
