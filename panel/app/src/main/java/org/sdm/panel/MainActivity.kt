@@ -51,6 +51,7 @@ class MainActivity : Activity() {
         view.onUp = { p, k ->
             if (k.gotoPage == null) link.send(JSONObject().put("t", "up").put("page", p).put("pos", k.pos))
         }
+        view.onSwipePage = { p -> link.send(JSONObject().put("t", "page").put("page", p)) }
         link.start()
     }
 

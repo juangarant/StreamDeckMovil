@@ -1,5 +1,6 @@
 package org.sdm.panel
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -9,6 +10,8 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.animation.DecelerateInterpolator
+import kotlin.math.abs
 
 /** Dibuja la cuadrícula directamente en el Canvas (sin layouts ni listas) y reacciona al tocar, no al soltar. */
 class DeckView(ctx: Context) : View(ctx) {
@@ -22,6 +25,16 @@ class DeckView(ctx: Context) : View(ctx) {
 
     var onDown: ((Int, Key) -> Unit)? = null
     var onUp: ((Int, Key) -> Unit)? = null
+    /** Página cambiada con el gesto de dos dedos. */
+    var onSwipePage: ((Int) -> Unit)? = null
+
+    // Gesto de dos dedos para cambiar de página
+    private var gesture = false
+    private var gestureDone = false
+    private var gx = 0f
+    private var gy = 0f
+    private var slide = 0f
+    private var anim: ValueAnimator? = null
 
     private val dp = resources.displayMetrics.density
     private val gap = 8 * dp
@@ -41,7 +54,18 @@ class DeckView(ctx: Context) : View(ctx) {
 
     fun showPage(p: Int) {
         val n = p.coerceIn(0, deck.pages.size - 1)
-        if (n != page) { page = n; pressed.clear(); invalidate() }
+        if (n == page) return
+        val dir = if (n > page) 1 else -1
+        page = n
+        pressed.clear()
+        // La página nueva ya se ve en el primer fotograma; solo entra con un pequeño deslizamiento.
+        anim?.cancel()
+        anim = ValueAnimator.ofFloat(dir * width * 0.25f, 0f).apply {
+            duration = 160
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { slide = it.animatedValue as Float; invalidate() }
+            start()
+        }
     }
 
     private fun cellW() = (width - gap * (deck.cols + 1)) / deck.cols
@@ -58,6 +82,8 @@ class DeckView(ctx: Context) : View(ctx) {
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(bg)
+        canvas.save()
+        canvas.translate(slide, 0f)
         val keys = deck.pages[page].keys
         val used = HashSet<Int>()
         for (k in keys) for (dy in 0 until k.h) for (dx in 0 until k.w) used.add(k.pos + dy * deck.cols + dx)
@@ -72,6 +98,7 @@ class DeckView(ctx: Context) : View(ctx) {
             canvas.drawRoundRect(r, radius, radius, fill)
             drawContent(canvas, k)
         }
+        canvas.restore()
         drawFooter(canvas)
     }
 
@@ -126,31 +153,67 @@ class DeckView(ctx: Context) : View(ctx) {
         return null
     }
 
+    private fun avgX(e: MotionEvent): Float { var t = 0f; for (i in 0 until e.pointerCount) t += e.getX(i); return t / e.pointerCount }
+    private fun avgY(e: MotionEvent): Float { var t = 0f; for (i in 0 until e.pointerCount) t += e.getY(i); return t / e.pointerCount }
+
+    private fun releaseAll() {
+        if (pressed.isEmpty()) return
+        val ks = pressed.values.toList()
+        pressed.clear()
+        invalidate()
+        for (k in ks) onUp?.invoke(page, k)
+    }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                if (e.actionMasked == MotionEvent.ACTION_DOWN && Build.VERSION.SDK_INT >= 30) {
-                    requestUnbufferedDispatch(e) // entrega cada toque al momento, sin esperar al siguiente fotograma
+            MotionEvent.ACTION_DOWN -> {
+                gesture = false
+                if (Build.VERSION.SDK_INT >= 30) requestUnbufferedDispatch(e) // cada toque llega al momento
+                press(e, 0)
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (e.pointerCount == 2) {
+                    // Segundo dedo: empieza el gesto de cambiar de página; este dedo no pulsa teclas.
+                    gesture = true
+                    gestureDone = false
+                    gx = avgX(e)
+                    gy = avgY(e)
+                    releaseAll()
+                } else if (!gesture) {
+                    press(e, e.actionIndex)
                 }
-                val i = e.actionIndex
-                val k = hit(e.getX(i), e.getY(i))
-                if (k != null) {
-                    val p = page
-                    pressed[e.getPointerId(i)] = k
-                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    invalidate()
-                    onDown?.invoke(p, k)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (gesture && !gestureDone && e.pointerCount >= 2) {
+                    val dx = avgX(e) - gx
+                    val dy = avgY(e) - gy
+                    if (abs(dx) > 50 * dp && abs(dx) > 1.5f * abs(dy)) {
+                        gestureDone = true
+                        val target = page + if (dx < 0) 1 else -1
+                        if (target in deck.pages.indices) {
+                            showPage(target)
+                            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            onSwipePage?.invoke(page)
+                        }
+                    }
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val k = pressed.remove(e.getPointerId(e.actionIndex))
                 if (k != null) { invalidate(); onUp?.invoke(page, k) }
+                if (e.actionMasked == MotionEvent.ACTION_UP) gesture = false
             }
-            MotionEvent.ACTION_CANCEL -> {
-                val ks = pressed.values.toList(); pressed.clear(); invalidate()
-                for (k in ks) onUp?.invoke(page, k)
-            }
+            MotionEvent.ACTION_CANCEL -> { gesture = false; releaseAll() }
         }
         return true
+    }
+
+    private fun press(e: MotionEvent, i: Int) {
+        val k = hit(e.getX(i), e.getY(i)) ?: return
+        val p = page
+        pressed[e.getPointerId(i)] = k
+        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        invalidate()
+        onDown?.invoke(p, k)
     }
 }
