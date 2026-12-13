@@ -333,7 +333,8 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     const r = await api("PUT", "/api/config", cfg).catch(() => ({ error: "sin conexión con SDM Hub" }));
-    toast(r.ok ? "Guardado ✓" : "No se ha podido guardar: " + r.error);
+    if (!r.ok) toast("No se ha podido guardar: " + r.error);
+    else if (Date.now() > importantUntil) toast("Guardado ✓");
   }, 250);
 }
 async function status() {
@@ -843,9 +844,10 @@ function addPage() {
   toast("Página creada · Doble clic en su nombre para renombrarla");
 }
 function remapGrid(nc, nr) {
-  // Conserva fila y columna de cada tecla; las que ya no caben van al primer hueco libre.
-  const oc = cols();
-  for (const p of cfg.pages) {
+  // Conserva fila y columna de cada tecla; las que no caben van al primer hueco libre
+  // y, si no queda ninguno, a una página nueva. Nunca se pierde una tecla.
+  const oc = cols(), report = [];
+  for (const p of [...cfg.pages]) {
     const lost = [], kept = [];
     for (const k of p.keys) {
       const c = k.pos % oc, r = Math.floor(k.pos / oc);
@@ -853,14 +855,29 @@ function remapGrid(nc, nr) {
       if (c + k.w <= nc && r + k.h <= nr) { k.pos = r * nc + c; kept.push(k); } else lost.push(k);
     }
     const occ = new Set(); for (const k of kept) for (let y = 0; y < k.h; y++) for (let x = 0; x < k.w; x++) occ.add(k.pos + y * nc + x);
+    const extra = [];
     for (const k of lost) {
       const free = [...Array(nc * nr).keys()].find(i => !occ.has(i));
-      if (free === undefined) continue;
-      k.pos = free; k.w = 1; k.h = 1; occ.add(free); kept.push(k);
+      k.w = 1; k.h = 1;
+      if (free === undefined) { extra.push(k); continue; }
+      k.pos = free; occ.add(free); kept.push(k);
     }
     p.keys = kept;
+    for (let i = 0, n = 2; i < extra.length; i += nc * nr, n++) {
+      const chunk = extra.slice(i, i + nc * nr);
+      chunk.forEach((k, j) => { k.pos = j; });
+      const name = `${p.name || "Página"} ${n}`;
+      cfg.pages.push({ name, keys: chunk });
+      report.push(`${chunk.length} de «${p.name}» → «${name}»`);
+    }
   }
   cfg.cols = nc; cfg.rows = nr;
+  return report;
+}
+function resizeGrid(nc, nr) {
+  let report = [];
+  change(() => { report = remapGrid(nc, nr); });
+  if (report.length) { toast("No cabían todas: " + report.join(" · ")); importantUntil = Date.now() + 4000; }
 }
 function openSettings() {
   sheetMode = "settings"; editing = null; render();
@@ -879,9 +896,9 @@ function drawSettings(keepScroll) {
     h("div", { class: "row" }, h("span", {}, "Nombre"), h("input", { id: "s-name", type: "text", value: p.name || "", maxlength: 24,
       oninput: e => { change(() => { p.name = e.target.value; }, "pname"); } })))));
   body.append(h("div", { class: "section" }, h("label", {}, "Cuadrícula (todas las páginas)"), h("div", { class: "card" },
-    size("Columnas", cols(), 2, 10, n => change(() => remapGrid(n, rows()))),
-    size("Filas", rows(), 1, 6, n => change(() => remapGrid(cols(), n)))),
-    h("p", { class: "note" }, `${cols()} × ${rows()} = ${cols() * rows()} teclas por página · ${total} teclas en total. Las teclas mantienen su sitio; si alguna no cabe, pasa al primer hueco libre.`)));
+    size("Columnas", cols(), 2, 10, n => resizeGrid(n, rows())),
+    size("Filas", rows(), 1, 6, n => resizeGrid(cols(), n))),
+    h("p", { class: "note" }, `${cols()} × ${rows()} = ${cols() * rows()} teclas por página · ${total} teclas en total. Las teclas mantienen su sitio; si alguna no cabe, pasa a un hueco libre o a una página nueva. Nunca se pierde ninguna (y Ctrl+Z lo deshace).`)));
   const br = cfg.brightness > 0 ? cfg.brightness : 0;
   body.append(h("div", { class: "section" }, h("label", {}, "Pantalla del móvil"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", {}, "☀️ Brillo"), h("input", { type: "range", min: 0, max: 100, value: Math.round(br * 100),
@@ -915,10 +932,10 @@ document.addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }
   if ((e.key === "Delete" || e.key === "Backspace") && editing) { $("#sheetLeft").click(); }
 });
-let toastTimer;
+let toastTimer, importantUntil = 0;
 function toast(msg) {
   const t = $("#toast"); t.textContent = msg; t.classList.add("show");
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), Math.max(1800, msg.length * 60));
 }
 
 load().catch(() => { cfg = defaults(); render(); toast("⚠️ No encuentro SDM Hub. ¿Está en marcha?"); });
