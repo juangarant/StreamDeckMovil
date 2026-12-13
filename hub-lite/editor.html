@@ -1,0 +1,743 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SDM · Editor</title>
+<style>
+:root {
+  --bg: #f2f2f7; --card: #ffffff; --card2: #f7f7fa; --line: rgba(60,60,67,.14);
+  --text: #111114; --muted: #6e6e76; --accent: #0a84ff; --red: #ff3b30; --green: #34c759;
+  --glass: rgba(255,255,255,.72); --shadow: 0 10px 40px rgba(0,0,0,.12);
+  --deck: #0b0d11; --empty: #1e222a; --bezel: #1b1c20;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000; --card: #1c1c1e; --card2: #2c2c2e; --line: rgba(235,235,245,.12);
+    --text: #f5f5f7; --muted: #98989f; --glass: rgba(28,28,30,.72); --shadow: 0 10px 40px rgba(0,0,0,.5);
+    --bezel: #2a2b30; color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--text);
+  font: 15px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Ubuntu, Roboto, sans-serif;
+  display: flex; flex-direction: column; overflow-x: hidden;
+}
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+input, textarea, select { font: inherit; color: inherit; }
+
+/* ---------- Barra superior */
+header {
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px;
+  padding: 12px 20px; background: var(--glass); backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px); border-bottom: 1px solid var(--line);
+}
+.brand { font-weight: 700; font-size: 17px; letter-spacing: -.01em; white-space: nowrap; }
+.brand small { display: block; font-weight: 500; font-size: 12px; color: var(--muted); }
+.spacer { flex: 1; }
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 99px;
+  background: var(--card); font-size: 13px; font-weight: 500; white-space: nowrap;
+}
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #8e8e93; }
+.pill.on .dot { background: var(--green); box-shadow: 0 0 0 4px rgba(52,199,89,.2); }
+.icon-btn {
+  width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--card); font-size: 17px; transition: transform .15s, opacity .15s;
+}
+.icon-btn:active { transform: scale(.92); }
+.icon-btn:disabled { opacity: .35; cursor: default; }
+
+/* ---------- Páginas (control segmentado) */
+.pages { display: flex; justify-content: center; padding: 18px 16px 0; }
+.seg {
+  display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: rgba(118,118,128,.16);
+  max-width: 100%; overflow-x: auto; scrollbar-width: none;
+}
+.seg button {
+  padding: 6px 16px; border-radius: 8px; font-size: 14px; font-weight: 500; white-space: nowrap;
+  transition: background .2s, box-shadow .2s;
+}
+.seg button.sel { background: var(--card); box-shadow: 0 2px 8px rgba(0,0,0,.12); font-weight: 600; }
+.seg button.add { color: var(--accent); font-weight: 600; padding: 6px 12px; }
+
+/* ---------- Móvil */
+main { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 22px 16px 40px; }
+.device {
+  width: min(100%, 980px); aspect-ratio: 2340 / 1080; padding: 1.4%; border-radius: 6% / 13%;
+  background: var(--bezel); box-shadow: var(--shadow), inset 0 0 0 2px rgba(255,255,255,.06);
+  position: relative;
+}
+.device::before { /* cámara */
+  content: ""; position: absolute; left: .55%; top: 50%; width: .9%; aspect-ratio: 1;
+  transform: translateY(-50%); border-radius: 50%; background: #050506;
+}
+.screen { width: 100%; height: 100%; border-radius: 4.5% / 10%; background: var(--deck); position: relative; overflow: hidden; }
+.grid { position: absolute; inset: 0 0 5% 0; display: grid; padding: var(--gap); gap: var(--gap); }
+.footer { position: absolute; left: 0; right: 0; bottom: 0; height: 5%; display: flex; justify-content: center; align-items: center; gap: 8px; }
+.footer i { width: 6px; height: 6px; border-radius: 50%; background: #3a404c; }
+.footer i.sel { background: #fff; }
+
+.slot {
+  border-radius: var(--r); border: 1.5px dashed #262b35; display: grid; place-items: center;
+  color: transparent; font-size: 26px; cursor: pointer; transition: color .15s, border-color .15s, background .15s;
+}
+.slot:hover { color: #5b6472; border-color: #3a4150; background: rgba(255,255,255,.02); }
+.key {
+  border-radius: var(--r); display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; padding: 6px; cursor: grab; user-select: none; touch-action: none; position: relative;
+  transition: transform .18s cubic-bezier(.2,.8,.2,1), box-shadow .18s, filter .18s;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 2px 6px rgba(0,0,0,.35); overflow: hidden;
+}
+.key:hover { filter: brightness(1.08); }
+.key .ic { font-size: var(--icon); line-height: 1; }
+.key .lb { font-weight: 700; font-size: var(--label); text-align: center; line-height: 1.12; white-space: pre-line; width: 100%; overflow-wrap: break-word; }
+.key.lifted { z-index: 10; cursor: grabbing; box-shadow: 0 18px 40px rgba(0,0,0,.6); transition: box-shadow .18s; }
+.key.editing { outline: 3px solid var(--accent); outline-offset: 2px; }
+.key .badge {
+  position: absolute; top: 6%; right: 7%; font-size: calc(var(--label) * .8); opacity: .65;
+}
+.drop { border-radius: var(--r); border: 2px solid var(--accent); background: rgba(10,132,255,.18); pointer-events: none; z-index: 5; }
+.drop.bad { border-color: var(--red); background: rgba(255,59,48,.15); }
+@keyframes shake { 0%,100% { transform: translateX(0) } 25% { transform: translateX(-6px) } 75% { transform: translateX(6px) } }
+.shake { animation: shake .25s 2; }
+
+.hint { margin-top: 18px; color: var(--muted); font-size: 13px; text-align: center; }
+.hint b { color: var(--text); font-weight: 600; }
+
+/* ---------- Hoja inferior */
+.backdrop {
+  position: fixed; inset: 0; background: rgba(0,0,0,.32); opacity: 0; pointer-events: none;
+  transition: opacity .3s; z-index: 20;
+}
+.backdrop.open { opacity: 1; pointer-events: auto; }
+.sheet {
+  position: fixed; left: 50%; bottom: 0; width: min(100%, 620px); max-height: 88vh; z-index: 21;
+  transform: translate(-50%, 105%); transition: transform .38s cubic-bezier(.2,.9,.25,1);
+  background: var(--bg); border-radius: 14px 14px 0 0; box-shadow: var(--shadow);
+  display: flex; flex-direction: column;
+}
+.sheet.open { transform: translate(-50%, 0); }
+.grabber { width: 36px; height: 5px; border-radius: 3px; background: rgba(128,128,128,.4); margin: 8px auto 0; }
+.sheet-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 8px 16px 10px; }
+.sheet-head h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.sheet-head .l { justify-self: start; color: var(--red); }
+.sheet-head .r { justify-self: end; color: var(--accent); font-weight: 600; }
+.sheet-body { overflow-y: auto; padding: 4px 16px 28px; }
+
+.hero { display: flex; gap: 14px; align-items: center; margin: 6px 0 18px; }
+.hero .key { width: 96px; height: 96px; flex: none; padding: 8px; cursor: default; --icon: 34px; --label: 13px; --r: 18px; }
+.hero input {
+  flex: 1; min-width: 0; padding: 12px 14px; border-radius: 12px; border: 0; background: var(--card); font-size: 17px; font-weight: 600; outline: none;
+}
+.hero input:focus { box-shadow: 0 0 0 3px rgba(10,132,255,.35); }
+
+.section { margin-bottom: 18px; }
+.section > label, .section-title {
+  display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 4px 6px;
+}
+.card { background: var(--card); border-radius: 12px; overflow: hidden; }
+.row { display: flex; align-items: center; gap: 10px; padding: 11px 14px; min-height: 44px; }
+.row + .row { border-top: 1px solid var(--line); }
+.row .grow { flex: 1; }
+.row.pick { cursor: pointer; }
+.row.pick .check { color: var(--accent); font-weight: 700; opacity: 0; }
+.row.pick.sel .check { opacity: 1; }
+.row input[type=text], .row input[type=url], .row input[type=password], .row input[type=number], .row select, .row textarea {
+  flex: 1; min-width: 0; border: 0; background: transparent; outline: none; padding: 2px 0; text-align: right;
+}
+.row textarea { text-align: left; resize: vertical; min-height: 70px; }
+.row select { cursor: pointer; }
+.note { font-size: 12.5px; color: var(--muted); margin: 6px 4px 0; }
+
+.emojis { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; padding: 8px; }
+.emojis button { height: 40px; border-radius: 10px; font-size: 22px; transition: background .15s, transform .1s; }
+.emojis button:hover { background: var(--card2); }
+.emojis button.sel { background: rgba(10,132,255,.18); box-shadow: inset 0 0 0 2px var(--accent); }
+.emojis button:active { transform: scale(.9); }
+
+.colors { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px 14px; }
+.colors button { width: 32px; height: 32px; border-radius: 50%; position: relative; transition: transform .15s; }
+.colors button.sel::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2.5px solid var(--accent); }
+.colors button:active { transform: scale(.9); }
+.colors label { width: 32px; height: 32px; border-radius: 50%; overflow: hidden; position: relative; cursor: pointer;
+  background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
+.colors label input { opacity: 0; position: absolute; inset: 0; cursor: pointer; }
+
+.stepper { display: inline-flex; border-radius: 9px; background: rgba(118,118,128,.16); overflow: hidden; }
+.stepper button { width: 44px; height: 30px; font-size: 18px; font-weight: 500; }
+.stepper button + button { border-left: 1px solid var(--line); }
+.stepper button:disabled { opacity: .3; }
+.val { min-width: 24px; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); }
+
+.cats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.cat {
+  background: var(--card); border-radius: 14px; padding: 12px 4px 10px; display: flex; flex-direction: column;
+  align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; transition: transform .12s, box-shadow .15s;
+}
+.cat span { font-size: 24px; }
+.cat.sel { box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); }
+.cat:active { transform: scale(.95); }
+.detail { margin-top: 12px; }
+
+.capture {
+  display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 64px; padding: 12px;
+  border-radius: 12px; background: var(--card); border: 2px dashed var(--line); cursor: pointer; outline: none;
+  color: var(--muted); flex-wrap: wrap; text-align: center;
+}
+.capture:focus { border-color: var(--accent); color: var(--accent); }
+kbd {
+  display: inline-block; min-width: 34px; padding: 6px 10px; border-radius: 8px; background: var(--card2);
+  border: 1px solid var(--line); border-bottom-width: 3px; font-family: inherit; font-weight: 600; font-size: 14px; line-height: 1; color: var(--text); text-align: center;
+}
+.toggle { appearance: none; width: 51px; height: 31px; border-radius: 99px; background: rgba(120,120,128,.32); position: relative; cursor: pointer; transition: background .2s; flex: none; }
+.toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,.25); transition: transform .2s; }
+.toggle:checked { background: var(--green); }
+.toggle:checked::after { transform: translateX(20px); }
+
+.btn {
+  width: 100%; padding: 13px; border-radius: 12px; background: var(--card); color: var(--accent); font-weight: 600; font-size: 16px;
+  transition: transform .1s;
+}
+.btn:active { transform: scale(.98); }
+.btn.primary { background: var(--accent); color: #fff; }
+.btn.danger { color: var(--red); }
+.btn + .btn { margin-top: 8px; }
+
+.toast {
+  position: fixed; left: 50%; top: 70px; transform: translate(-50%, -20px); opacity: 0; z-index: 40;
+  background: var(--glass); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  padding: 9px 16px; border-radius: 99px; box-shadow: var(--shadow); font-size: 14px; font-weight: 500;
+  transition: opacity .25s, transform .25s; pointer-events: none;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+@media (max-width: 640px) {
+  header { padding: 10px 12px; }
+  .brand small, .pill .txt { display: none; }
+  .cats { grid-template-columns: repeat(4, 1fr); }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">SDM <small>Editor de teclas</small></div>
+  <div class="spacer"></div>
+  <span class="pill" id="status"><span class="dot"></span><span class="txt">Buscando el móvil…</span></span>
+  <button class="icon-btn" id="undo" title="Deshacer (Ctrl+Z)" disabled>↶</button>
+  <button class="icon-btn" id="redo" title="Rehacer (Ctrl+Shift+Z)" disabled>↷</button>
+  <button class="icon-btn" id="settingsBtn" title="Ajustes">⚙︎</button>
+</header>
+
+<div class="pages"><div class="seg" id="pages"></div></div>
+
+<main>
+  <div class="device"><div class="screen"><div class="grid" id="grid"></div><div class="footer" id="dots"></div></div></div>
+  <p class="hint"><b>Toca</b> una tecla para editarla · <b>Arrástrala</b> para moverla · Toca un hueco para <b>crear</b> una nueva<br>Todo se guarda solo y aparece en el móvil al instante.</p>
+</main>
+
+<div class="backdrop" id="backdrop"></div>
+<section class="sheet" id="sheet" role="dialog" aria-modal="true">
+  <div class="grabber"></div>
+  <div class="sheet-head"><button class="l" id="sheetLeft"></button><h2 id="sheetTitle"></h2><button class="r" id="sheetDone">Listo</button></div>
+  <div class="sheet-body" id="sheetBody"></div>
+</section>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+// ------------------------------------------------------------------ Datos
+const EMOJIS = ["🔴","⏺️","⏸️","🎙️","🔇","🎬","🎥","📷","🖥️","☕","💬","⭐","❤️","🔥","🎮","🎵","⏯️","⏭️","⏮️","🔊","🔉","🔈",
+  "🌐","📋","📥","↩️","✂️","💾","📁","🔒","🌙","💡","✍️","😂","👏","🎉","⚡","🚀","✅","❌","⬅️","➡️","🏠","📞","📧","🗓️","🧮","🎨"];
+const COLORS = ["#E5484D","#F76B15","#E2A400","#30A46C","#12A594","#0091FF","#3E63DD","#6E56CF","#8E4EC6","#D6409F","#7A5C3E","#2A2F3A","#4A5160"];
+const CATS = [
+  { id: "obs", name: "OBS", icon: "🎬" }, { id: "media", name: "Multimedia", icon: "🎵" },
+  { id: "hotkey", name: "Atajo", icon: "⌨️" }, { id: "text", name: "Texto", icon: "✍️" },
+  { id: "url", name: "Web", icon: "🌐" }, { id: "command", name: "Programa", icon: "🚀" },
+  { id: "page", name: "Página", icon: "📄" }, { id: "none", name: "Nada", icon: "⭕" },
+];
+const OBS_OPS = [
+  { r: "ToggleStream", n: "Empezar / parar el directo", s: "Directo", i: "🔴" },
+  { r: "ToggleRecord", n: "Empezar / parar la grabación", s: "Grabar", i: "⏺️" },
+  { r: "ToggleRecordPause", n: "Pausar / seguir grabando", s: "Pausar grab.", i: "⏸️" },
+  { r: "SaveReplayBuffer", n: "Guardar repetición", s: "Repetición", i: "⏪" },
+  { r: "ToggleVirtualCam", n: "Cámara virtual", s: "Cámara virtual", i: "📷" },
+  { r: "SetCurrentProgramScene", n: "Cambiar a una escena…", s: "Escena", i: "🎬", field: "sceneName", list: "scenes" },
+  { r: "ToggleInputMute", n: "Silenciar / activar un audio…", s: "Micro", i: "🎙️", field: "inputName", list: "inputs" },
+];
+const MEDIA = [
+  { k: "play_pause", n: "Reproducir / pausar", i: "⏯️" }, { k: "next", n: "Siguiente", i: "⏭️" },
+  { k: "previous", n: "Anterior", i: "⏮️" }, { k: "volume_up", n: "Subir volumen", i: "🔊" },
+  { k: "volume_down", n: "Bajar volumen", i: "🔉" }, { k: "mute", n: "Silenciar", i: "🔇" },
+];
+
+let cfg = null, page = 0, editing = null, sheetMode = null, system = "";
+let history = [], future = [], lastTag = null, lastTime = 0, saveTimer = null, obsCache = null;
+const $ = (s, el = document) => el.querySelector(s);
+const h = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) { if (typeof v === "function") e.addEventListener(k.slice(2), v); }
+    else if (k === "style") e.style.cssText = v;
+    else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c != null) e.append(c.nodeType ? c : document.createTextNode(c));
+  return e;
+};
+const keys = () => cfg.pages[page].keys;
+const cols = () => cfg.cols, rows = () => cfg.rows;
+
+function textColorFor(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || ""); if (!m) return "#FFFFFF";
+  const n = parseInt(m[1], 16), r = n >> 16 & 255, g = n >> 8 & 255, b = n & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 170 ? "#111111" : "#FFFFFF";
+}
+
+// ------------------------------------------------------------------ API
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: { "Content-Type": "application/json", "X-SDM": "1" },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  return r.json();
+}
+function defaults() {
+  return { version: 1, cols: 6, rows: 3, obs: { host: "localhost", port: 4455, password: "" },
+    pages: [{ name: "Inicio", keys: [] }] };
+}
+async function load() {
+  const c = await api("GET", "/api/config");
+  cfg = c && Array.isArray(c.pages) && c.pages.length ? c : defaults();
+  cfg.cols = cfg.cols || 6; cfg.rows = cfg.rows || 3;
+  for (const p of cfg.pages) p.keys = p.keys || [];
+  render();
+}
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    const r = await api("PUT", "/api/config", cfg).catch(() => ({ error: "sin conexión con SDM Hub" }));
+    toast(r.ok ? "Guardado ✓" : "No se ha podido guardar: " + r.error);
+  }, 250);
+}
+async function status() {
+  try {
+    const s = await api("GET", "/api/status"); system = s.system;
+    const el = $("#status"); el.classList.toggle("on", s.connected);
+    $(".txt", el).textContent = s.connected ? "Móvil conectado" : "Móvil sin conectar";
+  } catch { $(".txt", $("#status")).textContent = "SDM Hub cerrado"; $("#status").classList.remove("on"); }
+}
+
+// ------------------------------------------------------------------ Cambios con deshacer
+function change(fn, tag) {
+  const now = Date.now();
+  if (!(tag && tag === lastTag && now - lastTime < 1500)) { history.push(JSON.stringify(cfg)); future = []; if (history.length > 200) history.shift(); }
+  lastTag = tag; lastTime = now;
+  fn(); render(); save();
+}
+function undo() { if (!history.length) return; future.push(JSON.stringify(cfg)); cfg = JSON.parse(history.pop()); lastTag = null; afterRestore(); toast("Deshecho"); }
+function redo() { if (!future.length) return; history.push(JSON.stringify(cfg)); cfg = JSON.parse(future.pop()); lastTag = null; afterRestore(); toast("Rehecho"); }
+function afterRestore() { page = Math.min(page, cfg.pages.length - 1); closeSheet(true); render(); save(); }
+
+// ------------------------------------------------------------------ Dibujo
+function occupied(exclude) {
+  const set = new Set();
+  for (const k of keys()) if (k !== exclude) for (let y = 0; y < (k.h || 1); y++) for (let x = 0; x < (k.w || 1); x++) set.add(k.pos + y * cols() + x);
+  return set;
+}
+function keyEl(k, opts = {}) {
+  const color = k.color || "#2A2F3A";
+  const el = h("div", { class: "key", style: `background:${color};color:${k.text_color || textColorFor(color)}` },
+    k.icon ? h("div", { class: "ic" }, k.icon) : null,
+    k.label ? h("div", { class: "lb" }, k.label) : null);
+  if (!k.icon && !k.label) el.append(h("div", { class: "lb", style: "opacity:.5" }, "Sin nombre"));
+  if (k.action && k.action.type === "page") el.append(h("div", { class: "badge" }, "↗"));
+  if (!opts.static) {
+    el.dataset.pos = k.pos;
+    el.style.gridColumn = `${k.pos % cols() + 1} / span ${k.w || 1}`;
+    el.style.gridRow = `${Math.floor(k.pos / cols()) + 1} / span ${k.h || 1}`;
+    el.addEventListener("pointerdown", e => startDrag(e, k, el));
+    if (k === editing) el.classList.add("editing");
+  }
+  return el;
+}
+function render() {
+  const grid = $("#grid"), dev = $(".device");
+  const w = dev.clientWidth || 900, cw = w / cols(), ch = (w * 1080 / 2340) / rows();
+  grid.style.setProperty("--gap", `${Math.max(4, w * .0085)}px`);
+  grid.style.setProperty("--r", `${Math.max(8, Math.min(cw, ch) * .14)}px`);
+  grid.style.setProperty("--icon", `${Math.min(cw, ch) * .34}px`);
+  grid.style.setProperty("--label", `${Math.max(9, Math.min(cw, ch) * .12)}px`);
+  grid.style.gridTemplateColumns = `repeat(${cols()}, 1fr)`;
+  grid.style.gridTemplateRows = `repeat(${rows()}, 1fr)`;
+  grid.replaceChildren();
+  const occ = occupied();
+  for (let pos = 0; pos < cols() * rows(); pos++) if (!occ.has(pos)) {
+    grid.append(h("div", { class: "slot", style: `grid-column:${pos % cols() + 1};grid-row:${Math.floor(pos / cols()) + 1}`,
+      title: "Crear tecla", onclick: () => newKey(pos) }, "+"));
+  }
+  for (const k of keys()) if (k.pos < cols() * rows()) grid.append(keyEl(k));
+  // páginas
+  const seg = $("#pages"); seg.replaceChildren();
+  cfg.pages.forEach((p, i) => seg.append(h("button", { class: i === page ? "sel" : "", onclick: () => { page = i; closeSheet(true); render(); },
+    ondblclick: () => openSettings() }, p.name || `Página ${i + 1}`)));
+  seg.append(h("button", { class: "add", title: "Nueva página", onclick: addPage }, "+ Página"));
+  $("#dots").replaceChildren(...(cfg.pages.length > 1 ? cfg.pages.map((_, i) => h("i", { class: i === page ? "sel" : "" })) : []));
+  $("#undo").disabled = !history.length; $("#redo").disabled = !future.length;
+}
+window.addEventListener("resize", () => cfg && render());
+
+// ------------------------------------------------------------------ Arrastrar
+function cellAt(e) {
+  const g = $("#grid").getBoundingClientRect(), cs = getComputedStyle($("#grid"));
+  const gap = parseFloat(cs.columnGap) || 0, pad = parseFloat(cs.paddingLeft) || 0;
+  const cw = (g.width - 2 * pad - gap * (cols() - 1)) / cols(), ch = (g.height - 2 * pad - gap * (rows() - 1)) / rows();
+  return { c: Math.floor((e.clientX - g.left - pad + gap / 2) / (cw + gap)), r: Math.floor((e.clientY - g.top - pad + gap / 2) / (ch + gap)) };
+}
+function startDrag(e, k, el) {
+  if (e.button !== 0) return;
+  const sx = e.clientX, sy = e.clientY, start = cellAt(e);
+  const offC = start.c - k.pos % cols(), offR = start.r - Math.floor(k.pos / cols());
+  let dragging = false, drop = null, target = null;
+  el.setPointerCapture(e.pointerId);
+  const move = ev => {
+    const dx = ev.clientX - sx, dy = ev.clientY - sy;
+    if (!dragging && Math.hypot(dx, dy) > 6) { dragging = true; el.classList.add("lifted"); drop = h("div", { class: "drop" }); $("#grid").append(drop); }
+    if (!dragging) return;
+    el.style.transform = `translate(${dx}px, ${dy}px) scale(1.06)`;
+    const cell = cellAt(ev), c = cell.c - offC, r = cell.r - offR, w = k.w || 1, hh = k.h || 1;
+    const inside = c >= 0 && r >= 0 && c + w <= cols() && r + hh <= rows();
+    target = inside ? r * cols() + c : null;
+    drop.style.gridColumn = `${Math.max(0, Math.min(c, cols() - w)) + 1} / span ${w}`;
+    drop.style.gridRow = `${Math.max(0, Math.min(r, rows() - hh)) + 1} / span ${hh}`;
+    drop.classList.toggle("bad", !inside || !canPlace(k, target));
+  };
+  const up = () => {
+    el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
+    if (!dragging) { openKey(k); return; }
+    if (target === null || target === k.pos || !canPlace(k, target)) {
+      render(); if (target !== null && target !== k.pos) { const n = $(`.key[data-pos="${k.pos}"]`, $("#grid")); n && n.classList.add("shake"); toast("No cabe ahí"); }
+      return;
+    }
+    place(k, target);
+  };
+  el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+}
+function cellsOf(pos, w, hh) { const s = []; for (let y = 0; y < hh; y++) for (let x = 0; x < w; x++) s.push(pos + y * cols() + x); return s; }
+function hitKeys(pos, w, hh, exclude) {
+  const cells = new Set(cellsOf(pos, w, hh));
+  return keys().filter(o => o !== exclude && cellsOf(o.pos, o.w || 1, o.h || 1).some(c => cells.has(c)));
+}
+function canPlace(k, target) {
+  if (target === null) return false;
+  const others = hitKeys(target, k.w || 1, k.h || 1, k);
+  if (!others.length) return true;
+  if (others.length > 1) return false;
+  const o = others[0], oc = k.pos % cols() + (o.w || 1), or = Math.floor(k.pos / cols()) + (o.h || 1);
+  if (oc > cols() || or > rows()) return false;
+  // intercambio: la otra tecla pasa al sitio de la que movemos
+  const cells = new Set(cellsOf(target, k.w || 1, k.h || 1));
+  return !cellsOf(k.pos, o.w || 1, o.h || 1).some(c => cells.has(c)) && hitKeys(k.pos, o.w || 1, o.h || 1, o).every(x => x === k);
+}
+function place(k, target) {
+  change(() => {
+    const o = hitKeys(target, k.w || 1, k.h || 1, k)[0];
+    if (o) o.pos = k.pos;
+    k.pos = target;
+  });
+  if (navigator.vibrate) navigator.vibrate(10);
+}
+
+// ------------------------------------------------------------------ Hoja (sheet)
+function openSheetUI(title, left, onLeft) {
+  $("#sheetTitle").textContent = title;
+  const l = $("#sheetLeft"); l.textContent = left || ""; l.onclick = onLeft || null;
+  $("#backdrop").classList.add("open"); $("#sheet").classList.add("open");
+}
+function closeSheet(silent) {
+  if (sheetMode === "key" && editing && !editing.label && !editing.icon && (!editing.action || editing.action.type === "none")) {
+    const k = editing; cfg.pages[page].keys = keys().filter(x => x !== k); if (!silent) save();
+  }
+  editing = null; sheetMode = null;
+  $("#backdrop").classList.remove("open"); $("#sheet").classList.remove("open");
+  render();
+}
+$("#backdrop").onclick = () => closeSheet();
+$("#sheetDone").onclick = () => closeSheet();
+
+function newKey(pos) {
+  const k = { pos, label: "", icon: "", color: COLORS[(pos * 5) % COLORS.length] };
+  history.push(JSON.stringify(cfg)); future = []; lastTag = null;
+  keys().push(k); openKey(k, true);
+}
+function openKey(k, isNew) {
+  editing = k; sheetMode = "key"; render();
+  openSheetUI(isNew ? "Nueva tecla" : "Editar tecla", "Eliminar", () => {
+    change(() => { cfg.pages[page].keys = keys().filter(x => x !== k); });
+    editing = null; closeSheet(true); toast("Tecla eliminada · Ctrl+Z para recuperarla");
+  });
+  drawKeySheet();
+}
+function upd(fn, tag) { change(fn, tag); drawKeySheet(true); }
+
+function drawKeySheet(keepScroll) {
+  const k = editing; if (!k) return;
+  const body = $("#sheetBody"), scroll = body.scrollTop, focusedId = document.activeElement && document.activeElement.id;
+  const caret = document.activeElement && document.activeElement.selectionStart;
+  body.replaceChildren();
+  const preview = keyEl(k, { static: true });
+  const name = h("input", { id: "f-label", type: "text", placeholder: "Nombre de la tecla", value: k.label || "", maxlength: 40,
+    oninput: e => upd(() => { k.label = e.target.value; }, "label") });
+  body.append(h("div", { class: "hero" }, preview, name));
+
+  // Icono
+  const em = h("div", { class: "emojis" });
+  em.append(h("button", { class: !k.icon ? "sel" : "", title: "Sin icono", style: "font-size:13px;color:var(--muted)", onclick: () => upd(() => { k.icon = ""; }) }, "Nada"));
+  for (const x of EMOJIS) em.append(h("button", { class: k.icon === x ? "sel" : "", onclick: () => upd(() => { k.icon = x; }) }, x));
+  const custom = h("input", { id: "f-icon", type: "text", placeholder: "Pega o escribe cualquier emoji", value: EMOJIS.includes(k.icon) ? "" : (k.icon || ""), maxlength: 8,
+    oninput: e => upd(() => { k.icon = e.target.value.trim(); }, "icon") });
+  body.append(h("div", { class: "section" }, h("label", {}, "Icono"), h("div", { class: "card" }, em, h("div", { class: "row" }, h("span", {}, "Otro"), custom))));
+
+  // Color
+  const cl = h("div", { class: "colors" });
+  for (const c of COLORS) cl.append(h("button", { class: (k.color || "").toUpperCase() === c ? "sel" : "", style: `background:${c}`, title: c,
+    onclick: () => upd(() => { k.color = c; k.text_color = textColorFor(c); }) }));
+  const picker = h("input", { type: "color", value: k.color || "#2A2F3A", onchange: e => upd(() => { k.color = e.target.value.toUpperCase(); k.text_color = textColorFor(k.color); }, "color") });
+  cl.append(h("label", { title: "Cualquier color" }, picker));
+  body.append(h("div", { class: "section" }, h("label", {}, "Color"), h("div", { class: "card" }, cl)));
+
+  // Tamaño
+  const col = k.pos % cols(), row = Math.floor(k.pos / cols());
+  const fits = (w, hh) => col + w <= cols() && row + hh <= rows() && hitKeys(k.pos, w, hh, k).length === 0;
+  const stepper = (val, dec, inc) => h("div", { class: "stepper" },
+    h("button", { disabled: !dec, onclick: dec }, "−"), h("button", { disabled: !inc, onclick: inc }, "+"));
+  const w = k.w || 1, hh = k.h || 1;
+  body.append(h("div", { class: "section" }, h("label", {}, "Tamaño"), h("div", { class: "card" },
+    h("div", { class: "row" }, h("span", { class: "grow" }, "Ancho"), h("span", { class: "val" }, `${w}`),
+      stepper(w, w > 1 && (() => upd(() => { k.w = w - 1; })), fits(w + 1, hh) && (() => upd(() => { k.w = w + 1; })))),
+    h("div", { class: "row" }, h("span", { class: "grow" }, "Alto"), h("span", { class: "val" }, `${hh}`),
+      stepper(hh, hh > 1 && (() => upd(() => { k.h = hh - 1; })), fits(w, hh + 1) && (() => upd(() => { k.h = hh + 1; })))))));
+
+  // Acción
+  const a = k.action || { type: "none" };
+  const cats = h("div", { class: "cats" });
+  for (const c of CATS) cats.append(h("button", { class: "cat" + (a.type === c.id ? " sel" : ""), onclick: () => setCat(k, c.id) }, h("span", {}, c.icon), c.name));
+  body.append(h("div", { class: "section" }, h("label", {}, "Qué hace al pulsarla"), cats, h("div", { class: "detail" }, actionDetail(k))));
+
+  if (a.type !== "none" && a.type !== "page")
+    body.append(h("button", { class: "btn", onclick: () => testAction(a) }, "▶︎  Probar en el ordenador"));
+
+  if (keepScroll) {
+    body.scrollTop = scroll;
+    if (focusedId) { const f = document.getElementById(focusedId); if (f) { f.focus(); try { f.setSelectionRange(caret, caret); } catch {} } }
+  } else body.scrollTop = 0;
+}
+
+function setCat(k, type) {
+  if ((k.action || { type: "none" }).type === type) return;
+  upd(() => {
+    if (type === "none") delete k.action;
+    else if (type === "obs") k.action = { type: "obs", request: "ToggleStream" };
+    else if (type === "media") k.action = { type: "media", key: "play_pause" };
+    else if (type === "hotkey") k.action = { type: "hotkey", keys: "" };
+    else if (type === "text") k.action = { type: "text", text: "" };
+    else if (type === "url") k.action = { type: "url", url: "" };
+    else if (type === "command") k.action = { type: "command", command: "" };
+    else if (type === "page") k.action = { type: "page", to: Math.min(cfg.pages.length, page === 0 ? 2 : 1) };
+    // Si la tecla está vacía, le damos nombre e icono de partida.
+    const preset = { obs: ["Directo", "🔴"], media: ["Play / Pausa", "⏯️"], hotkey: ["Atajo", "⌨️"], text: ["Texto", "✍️"],
+      url: ["Web", "🌐"], command: ["Programa", "🚀"], page: ["Página", "➡️"] }[type];
+    if (preset && !k.label && !k.icon) { k.label = preset[0]; k.icon = preset[1]; }
+  });
+}
+
+function pickList(items, isSel, onPick) {
+  return h("div", { class: "card" }, items.map(it => h("div", { class: "row pick" + (isSel(it) ? " sel" : ""), onclick: () => onPick(it) },
+    h("span", {}, it.i), h("span", { class: "grow" }, it.n), h("span", { class: "check" }, "✓"))));
+}
+
+function actionDetail(k) {
+  const a = k.action; if (!a) return h("p", { class: "note" }, "Esta tecla todavía no hace nada. Elige una opción de arriba.");
+  // Si el nombre lo puso el editor (no el usuario), se actualiza solo al cambiar de opción.
+  const auto = new Set(["", "Atajo", "Texto", "Web", "Programa", "Página", "Play / Pausa", ...OBS_OPS.map(o => o.s), ...MEDIA.map(m => m.n)]);
+  const smart = (label, icon) => { if (auto.has(k.label || "")) { k.label = label; k.icon = icon; } };
+  if (a.type === "obs") {
+    const op = OBS_OPS.find(o => o.r === a.request) || OBS_OPS[0];
+    const box = h("div", {}, pickList(OBS_OPS, o => o.r === a.request, o => upd(() => {
+      k.action = { type: "obs", request: o.r }; if (o.field) k.action.data = { [o.field]: "" };
+      smart(o.s, o.i);
+    })));
+    if (op.field) {
+      const cur = (a.data || {})[op.field] || "";
+      const sel = h("select", { onchange: e => upd(() => { k.action.data = { [op.field]: e.target.value }; if (op.field === "sceneName") k.label = e.target.value; }) },
+        h("option", { value: "" }, "Elige…"));
+      const row = h("div", { class: "row" }, h("span", { class: "grow" }, op.field === "sceneName" ? "Escena" : "Audio"), sel);
+      box.append(h("div", { class: "section", style: "margin-top:12px" }, h("div", { class: "card" }, row)));
+      const fill = list => {
+        for (const n of list) sel.append(h("option", { value: n, selected: n === cur }, n));
+        if (cur && !list.includes(cur)) sel.append(h("option", { value: cur, selected: true }, cur));
+      };
+      if (obsCache && obsCache.ok) fill(obsCache[op.list]);
+      else {
+        fill([]);
+        loadObs().then(res => {
+          if (res.ok) { sel.replaceChildren(h("option", { value: "" }, "Elige…")); fill(res[op.list]); }
+          else row.after(h("div", { class: "row" }, h("input", { type: "text", style: "text-align:left", placeholder: "Escribe el nombre exacto",
+            value: cur, oninput: e => upd(() => { k.action.data = { [op.field]: e.target.value }; }, "obsname") })));
+        });
+      }
+      box.append(h("p", { class: "note", id: "obsnote" }, obsCache && !obsCache.ok ? obsCache.error + ". Puedes escribir el nombre a mano." : "Los nombres se leen de tu OBS."));
+    } else box.append(h("p", { class: "note" }, "Necesita OBS abierto con el servidor WebSocket activado (Herramientas → Ajustes del servidor WebSocket)."));
+    return box;
+  }
+  if (a.type === "media") return pickList(MEDIA, m => m.k === a.key, m => upd(() => { k.action.key = m.k; smart(m.n, m.i); }));
+  if (a.type === "hotkey") return hotkeyDetail(k);
+  if (a.type === "text") return h("div", { class: "card" }, h("div", { class: "row" }, h("textarea", { id: "f-text", placeholder: "Escribe aquí el texto que se pegará…",
+    oninput: e => upd(() => { k.action.text = e.target.value; }, "text") }, a.text || "")));
+  if (a.type === "url") return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, "Dirección"),
+    h("input", { id: "f-url", type: "url", placeholder: "twitch.tv/tu_canal", value: a.url || "",
+      oninput: e => upd(() => { const v = e.target.value.trim(); k.action.url = v && !/^[a-z]+:/i.test(v) ? "https://" + v : v; }, "url") }))),
+    h("p", { class: "note" }, "Se abre en tu navegador."));
+  if (a.type === "command") return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, "Orden"),
+    h("input", { id: "f-cmd", type: "text", placeholder: system === "Darwin" ? "open -a Spotify" : system === "Windows" ? "start spotify:" : "spotify", value: a.command || "",
+      oninput: e => upd(() => { k.action.command = e.target.value; }, "cmd") }))),
+    h("p", { class: "note" }, system === "Darwin" ? "Ejemplo para abrir una app en Mac: open -a \"Nombre de la app\"" : "Lo que escribirías en la terminal para abrir el programa."));
+  if (a.type === "page") return h("div", {}, pickList(cfg.pages.map((p, i) => ({ i: i === page ? "📍" : "📄", n: p.name || `Página ${i + 1}`, idx: i })),
+    p => p.idx === a.to - 1, p => upd(() => { k.action.to = p.idx + 1; k.label = p.n; k.icon = k.icon || "➡️"; })),
+    h("p", { class: "note" }, "El cambio de página ocurre en el propio móvil, al instante."));
+  return null;
+}
+
+// Atajo: se graba pulsando las teclas, como en los ajustes de iOS/macOS.
+const KEYNAMES = { Control: "ctrl", Shift: "shift", Alt: "alt", AltGraph: "alt_gr", Meta: "cmd", OS: "cmd", Enter: "enter", Escape: "esc", Tab: "tab",
+  " ": "space", Backspace: "backspace", Delete: "delete", Home: "home", End: "end", PageUp: "page_up", PageDown: "page_down",
+  ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Insert: "insert", CapsLock: "caps_lock" };
+const PRETTY = { ctrl: "Ctrl", shift: "⇧", alt: "Alt", alt_gr: "AltGr", cmd: "⌘", enter: "↩", esc: "Esc", tab: "⇥", space: "Espacio", backspace: "⌫",
+  delete: "Supr", up: "↑", down: "↓", left: "←", right: "→", page_up: "RePág", page_down: "AvPág", home: "Inicio", end: "Fin" };
+function keyName(e) {
+  if (KEYNAMES[e.key]) return KEYNAMES[e.key];
+  if (/^F\d{1,2}$/.test(e.key)) return e.key.toLowerCase();
+  if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
+  if (/^Digit\d$/.test(e.code)) return e.code.slice(5);
+  return e.key.length === 1 ? e.key.toLowerCase() : null;
+}
+function caps(combo) { return combo ? combo.split("+").map(p => h("kbd", {}, PRETTY[p] || p.toUpperCase())) : []; }
+function hotkeyDetail(k) {
+  const a = k.action, macAuto = a.mac === undefined || a.mac === (a.keys || "").replace(/\bctrl\b/g, "cmd");
+  const box = h("div", { class: "capture", tabindex: 0, id: "f-capture" }, a.keys ? caps(a.keys) : "Haz clic aquí y pulsa la combinación");
+  box.addEventListener("focus", () => { if (!a.keys) box.textContent = "Pulsa la combinación ahora…"; });
+  box.addEventListener("keydown", e => {
+    e.preventDefault(); e.stopPropagation();
+    const mods = []; if (e.ctrlKey) mods.push("ctrl"); if (e.altKey) mods.push("alt"); if (e.shiftKey) mods.push("shift"); if (e.metaKey) mods.push("cmd");
+    const n = keyName(e);
+    if (!n || ["ctrl", "alt", "shift", "cmd", "alt_gr"].includes(n)) { box.replaceChildren(...caps(mods.join("+")), " …"); return; }
+    const combo = [...mods, n].join("+");
+    upd(() => {
+      k.action.keys = combo;
+      if (macAuto) k.action.mac = combo.replace(/\bctrl\b/g, "cmd"); else if (!k.action.mac) delete k.action.mac;
+      if (!k.label || k.label === "Atajo") k.label = combo.split("+").map(p => PRETTY[p] || p.toUpperCase()).join(" ");
+    });
+    $("#f-capture") && $("#f-capture").focus();
+  });
+  const tog = h("input", { type: "checkbox", class: "toggle", checked: macAuto, onchange: e => upd(() => {
+    if (e.target.checked) k.action.mac = (k.action.keys || "").replace(/\bctrl\b/g, "cmd"); else k.action.mac = k.action.keys;
+  }) });
+  return h("div", {}, box,
+    h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" }, h("span", { class: "grow" }, "En Mac, usar ⌘ en lugar de Ctrl"), tog)),
+    h("p", { class: "note" }, "Así, la misma tecla sirve en Windows/Linux y en Mac (por ejemplo, Ctrl+C y ⌘C)."));
+}
+
+async function loadObs() {
+  const r = await api("GET", "/api/obs").catch(() => ({ error: "SDM Hub no responde" }));
+  obsCache = r.error ? { ok: false, error: r.error } : { ok: true, scenes: r.scenes, inputs: r.inputs };
+  return obsCache;
+}
+async function testAction(a) {
+  toast("Probando…");
+  const r = await api("POST", "/api/test", a).catch(() => ({ error: "SDM Hub no responde" }));
+  toast(r.ok ? "Hecho ✓" : "⚠️ " + r.error);
+}
+
+// ------------------------------------------------------------------ Páginas y ajustes
+function addPage() {
+  change(() => { cfg.pages.push({ name: `Página ${cfg.pages.length + 1}`, keys: [] }); page = cfg.pages.length - 1; });
+  toast("Página creada · Doble clic en su nombre para renombrarla");
+}
+function remapGrid(nc, nr) {
+  // Conserva fila y columna de cada tecla; las que ya no caben van al primer hueco libre.
+  const oc = cols();
+  for (const p of cfg.pages) {
+    const lost = [], kept = [];
+    for (const k of p.keys) {
+      const c = k.pos % oc, r = Math.floor(k.pos / oc);
+      k.w = Math.min(k.w || 1, nc); k.h = Math.min(k.h || 1, nr);
+      if (c + k.w <= nc && r + k.h <= nr) { k.pos = r * nc + c; kept.push(k); } else lost.push(k);
+    }
+    const occ = new Set(); for (const k of kept) for (let y = 0; y < k.h; y++) for (let x = 0; x < k.w; x++) occ.add(k.pos + y * nc + x);
+    for (const k of lost) {
+      const free = [...Array(nc * nr).keys()].find(i => !occ.has(i));
+      if (free === undefined) continue;
+      k.pos = free; k.w = 1; k.h = 1; occ.add(free); kept.push(k);
+    }
+    p.keys = kept;
+  }
+  cfg.cols = nc; cfg.rows = nr;
+}
+function openSettings() {
+  sheetMode = "settings"; editing = null; render();
+  openSheetUI("Ajustes", "", null);
+  drawSettings();
+}
+function drawSettings(keepScroll) {
+  const body = $("#sheetBody"), scroll = body.scrollTop, fid = document.activeElement && document.activeElement.id;
+  body.replaceChildren();
+  const p = cfg.pages[page];
+  const size = (label, v, min, max, set) => h("div", { class: "row" }, h("span", { class: "grow" }, label), h("span", { class: "val" }, `${v}`),
+    h("div", { class: "stepper" }, h("button", { disabled: v <= min, onclick: () => { set(v - 1); drawSettings(true); } }, "−"),
+      h("button", { disabled: v >= max, onclick: () => { set(v + 1); drawSettings(true); } }, "+")));
+  const total = cfg.pages.reduce((n, q) => n + q.keys.length, 0);
+  body.append(h("div", { class: "section" }, h("label", {}, "Página actual"), h("div", { class: "card" },
+    h("div", { class: "row" }, h("span", {}, "Nombre"), h("input", { id: "s-name", type: "text", value: p.name || "", maxlength: 24,
+      oninput: e => { change(() => { p.name = e.target.value; }, "pname"); } })))));
+  body.append(h("div", { class: "section" }, h("label", {}, "Cuadrícula (todas las páginas)"), h("div", { class: "card" },
+    size("Columnas", cols(), 2, 10, n => change(() => remapGrid(n, rows()))),
+    size("Filas", rows(), 1, 6, n => change(() => remapGrid(cols(), n)))),
+    h("p", { class: "note" }, `${cols()} × ${rows()} = ${cols() * rows()} teclas por página · ${total} teclas en total. Las teclas mantienen su sitio; si alguna no cabe, pasa al primer hueco libre.`)));
+  const o = cfg.obs || (cfg.obs = { host: "localhost", port: 4455, password: "" });
+  body.append(h("div", { class: "section" }, h("label", {}, "OBS"), h("div", { class: "card" },
+    h("div", { class: "row" }, h("span", {}, "Equipo"), h("input", { id: "s-host", type: "text", value: o.host || "localhost", oninput: e => change(() => { o.host = e.target.value; }, "oh") })),
+    h("div", { class: "row" }, h("span", {}, "Puerto"), h("input", { id: "s-port", type: "number", value: o.port || 4455, oninput: e => change(() => { o.port = +e.target.value || 4455; }, "op") })),
+    h("div", { class: "row" }, h("span", {}, "Contraseña"), h("input", { id: "s-pass", type: "password", placeholder: "Automática", value: o.password || "",
+      oninput: e => change(() => { o.password = e.target.value; }, "ow") }))),
+    h("p", { class: "note" }, "Déjala en blanco: SDM la lee de tu OBS. Solo hace falta si OBS está en otro equipo."),
+    h("button", { class: "btn", style: "margin-top:10px", onclick: async () => { obsCache = null; const r = await loadObs();
+      toast(r.ok ? `OBS conectado ✓ · ${r.scenes.length} escenas` : "⚠️ " + r.error); } }, "Comprobar conexión con OBS")));
+  if (cfg.pages.length > 1) body.append(h("button", { class: "btn danger", onclick: () => {
+    if (!confirm(`¿Eliminar la página «${p.name}» y sus ${p.keys.length} teclas?`)) return;
+    change(() => { cfg.pages.splice(page, 1); page = Math.max(0, page - 1); }); closeSheet(true); toast("Página eliminada · Ctrl+Z para recuperarla");
+  } }, "Eliminar esta página"));
+  if (keepScroll) { body.scrollTop = scroll; if (fid) { const f = document.getElementById(fid); f && f.focus(); } }
+}
+$("#settingsBtn").onclick = openSettings;
+$("#undo").onclick = undo; $("#redo").onclick = redo;
+
+// ------------------------------------------------------------------ Teclado y avisos
+document.addEventListener("keydown", e => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.id === "f-capture";
+  if (e.key === "Escape" && $("#sheet").classList.contains("open")) { closeSheet(); return; }
+  if (typing) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }
+  if ((e.key === "Delete" || e.key === "Backspace") && editing) { $("#sheetLeft").click(); }
+});
+let toastTimer;
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
+}
+
+load().catch(() => { cfg = defaults(); render(); toast("⚠️ No encuentro SDM Hub. ¿Está en marcha?"); });
+status(); setInterval(status, 2000);
+</script>
+</body>
+</html>

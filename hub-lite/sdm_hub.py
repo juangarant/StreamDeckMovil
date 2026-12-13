@@ -24,8 +24,12 @@ import threading
 import time
 import uuid
 import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 7878
+EDITOR_PORT = 7879
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATE = {"connected": False}
 APP = "org.sdm.panel/.MainActivity"
 SYSTEM = platform.system()  # "Linux", "Darwin" (Mac) o "Windows"
 
@@ -223,11 +227,11 @@ class Session:
             log(f"Configuración copiada desde el móvil a {self.path}")
 
     def watch(self):
-        last = os.path.getmtime(self.path) if os.path.exists(self.path) else 0
+        last = os.stat(self.path).st_mtime_ns if os.path.exists(self.path) else 0
         while self.alive:
             time.sleep(0.5)
             try:
-                m = os.path.getmtime(self.path)
+                m = os.stat(self.path).st_mtime_ns
             except OSError:
                 continue
             if m == last:
@@ -268,6 +272,7 @@ class Session:
         hello = json.loads(line)
         self.sock.settimeout(None)
         log("Móvil conectado ✔")
+        STATE["connected"] = True
         self.sync(hello)
         threading.Thread(target=self.watch, daemon=True).start()
         threading.Thread(target=self.worker, daemon=True).start()
@@ -281,6 +286,107 @@ class Session:
                     log(f"El móvil informa de un error: {m.get('msg')}")
         finally:
             self.alive = False
+            STATE["connected"] = False
+
+
+# ---------------------------------------------------------------- Editor visual (http://127.0.0.1:7879)
+
+def write_atomic(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def make_editor(path, actions):
+    allowed_hosts = {f"127.0.0.1:{EDITOR_PORT}", f"localhost:{EDITOR_PORT}"}
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, code, body, ctype="application/json; charset=utf-8"):
+            if not isinstance(body, bytes):
+                body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def safe(self):
+            # Solo este equipo y solo la propia página (protege de webs que intenten cambiar tus teclas).
+            if self.headers.get("Host") not in allowed_hosts:
+                self.reply(403, {"error": "host"})
+                return False
+            if self.command != "GET" and self.headers.get("X-SDM") != "1":
+                self.reply(403, {"error": "origen"})
+                return False
+            return True
+
+        def body(self):
+            n = int(self.headers.get("Content-Length", 0))
+            return json.loads(self.rfile.read(n).decode("utf-8"))
+
+        def load(self):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    return json.load(f)
+            except (OSError, ValueError):
+                return {}
+
+        def do_GET(self):
+            if not self.safe():
+                return
+            if self.path in ("/", "/index.html"):
+                with open(os.path.join(HERE, "editor.html"), "rb") as f:
+                    self.reply(200, f.read(), "text/html; charset=utf-8")
+            elif self.path == "/api/config":
+                self.reply(200, self.load())
+            elif self.path == "/api/status":
+                self.reply(200, {"connected": STATE["connected"], "system": SYSTEM})
+            elif self.path == "/api/obs":
+                cfg = self.load().get("obs", {})
+                scenes = actions.obs.request(cfg, "GetSceneList")
+                inputs = actions.obs.request(cfg, "GetInputList")
+                if scenes is None:
+                    self.reply(200, {"error": "OBS no está abierto o no tiene activado el servidor WebSocket"})
+                else:
+                    self.reply(200, {"scenes": [x["sceneName"] for x in reversed(scenes.get("scenes", []))],
+                                     "inputs": [x["inputName"] for x in (inputs or {}).get("inputs", [])]})
+            else:
+                self.reply(404, {"error": "no existe"})
+
+        def do_PUT(self):
+            if not self.safe():
+                return
+            if self.path != "/api/config":
+                return self.reply(404, {"error": "no existe"})
+            try:
+                cfg = self.body()
+                if not isinstance(cfg, dict) or not isinstance(cfg.get("pages"), list):
+                    raise ValueError("formato")
+                write_atomic(path, cfg)
+                self.reply(200, {"ok": True})
+            except (ValueError, OSError) as e:
+                self.reply(400, {"error": str(e)})
+
+        def do_POST(self):
+            if not self.safe():
+                return
+            if self.path != "/api/test":
+                return self.reply(404, {"error": "no existe"})
+            try:
+                actions.run(self.body(), self.load())
+                self.reply(200, {"ok": True})
+            except Exception as e:
+                self.reply(200, {"error": str(e)})
+
+    return ThreadingHTTPServer(("127.0.0.1", EDITOR_PORT), H)
 
 
 def adb(*args, timeout=10):
@@ -291,12 +397,22 @@ def main():
     ap = argparse.ArgumentParser(description="SDM Hub mínimo")
     ap.add_argument("--config", default=config_path(), help="archivo de configuración")
     ap.add_argument("--sin-adb", action="store_true", help="conectar directamente a localhost (pruebas)")
+    ap.add_argument("--sin-navegador", action="store_true", help="no abrir el editor al arrancar")
     args = ap.parse_args()
 
     if not args.sin_adb and not shutil.which("adb"):
         sys.exit("No encuentro adb. Instálalo (Ubuntu: sudo apt install adb · Mac: brew install android-platform-tools).")
     log(f"Configuración: {args.config}")
     actions = Actions()
+    try:
+        server = make_editor(args.config, actions)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{EDITOR_PORT}"
+        log(f"Editor visual: {url}")
+        if not args.sin_navegador:
+            webbrowser.open(url)
+    except OSError as e:
+        log(f"No se pudo abrir el editor visual ({e}). ¿Hay otro SDM Hub en marcha?")
     waiting = False
     while True:
         try:
