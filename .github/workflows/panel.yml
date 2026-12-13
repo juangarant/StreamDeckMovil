@@ -33,7 +33,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp panel/app/build/outputs/apk/debug/app-debug.apk sdm-panel.apk
+          echo $(( GITHUB_RUN_NUMBER + 100 )) > version.txt
           gh release delete panel-dev --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
-          gh release create panel-dev sdm-panel.apk -R "$GITHUB_REPOSITORY" --prerelease \
+          gh release create panel-dev sdm-panel.apk version.txt -R "$GITHUB_REPOSITORY" --prerelease \
             --target "$GITHUB_SHA" --title "SDM Panel (desarrollo)" \
             --notes "Compilación automática de ${GITHUB_SHA::7} (rama ${GITHUB_REF_NAME})."

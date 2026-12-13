@@ -22,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +31,7 @@ PORT = 7878
 EDITOR_PORT = 7879
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = {"connected": False}
+RELEASE = "https://github.com/juangarant/StreamDeckMovil/releases/download/panel-dev/"
 APP = "org.sdm.panel/.MainActivity"
 SYSTEM = platform.system()  # "Linux", "Darwin" (Mac) o "Windows"
 
@@ -187,7 +189,8 @@ class Actions:
 # ---------------------------------------------------------------- Sesión con el móvil
 
 class Session:
-    def __init__(self, sock, path, actions):
+    def __init__(self, sock, path, actions, autoupdate=True):
+        self.autoupdate = autoupdate
         self.sock = sock
         self.path = path
         self.actions = actions
@@ -225,6 +228,21 @@ class Session:
                 json.dump(phone, f, ensure_ascii=False, indent=2)
             self.cfg = phone
             log(f"Configuración copiada desde el móvil a {self.path}")
+
+    def update_app(self, current):
+        """Si hay una versión nueva de la app en GitHub, se la pasa al móvil por el cable."""
+        try:
+            with urllib.request.urlopen(RELEASE + "version.txt", timeout=8) as r:
+                latest = int(r.read().decode().strip())
+            if latest <= current:
+                return
+            log(f"Hay una versión nueva de la app del móvil ({current} → {latest}). Descargando…")
+            with urllib.request.urlopen(RELEASE + "sdm-panel.apk", timeout=60) as r:
+                apk = r.read()
+            self.send({"t": "update", "version": latest, "apk": base64.b64encode(apk).decode()})
+            log("Enviada al móvil: toca «Actualizar» en la pantalla del móvil.")
+        except Exception as e:
+            log(f"No se pudo comprobar si hay actualización de la app ({e}).")
 
     def watch(self):
         last = os.stat(self.path).st_mtime_ns if os.path.exists(self.path) else 0
@@ -274,6 +292,8 @@ class Session:
         log("Móvil conectado ✔")
         STATE["connected"] = True
         self.sync(hello)
+        if self.autoupdate:
+            threading.Thread(target=self.update_app, args=(int(hello.get("version", 0)),), daemon=True).start()
         threading.Thread(target=self.watch, daemon=True).start()
         threading.Thread(target=self.worker, daemon=True).start()
         try:
@@ -389,6 +409,22 @@ def make_editor(path, actions):
     return ThreadingHTTPServer(("127.0.0.1", EDITOR_PORT), H)
 
 
+def self_update():
+    """Si SDM Hub está en una copia del repositorio (git clone), se pone al día y se reinicia."""
+    repo = os.path.dirname(HERE)
+    if not os.path.isdir(os.path.join(repo, ".git")) or not shutil.which("git"):
+        return
+    try:
+        head = lambda: subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        before = head()
+        subprocess.run(["git", "-C", repo, "pull", "--ff-only", "-q"], capture_output=True, timeout=20)
+        if head() != before:
+            log("SDM Hub actualizado. Reiniciando…")
+            os.execv(sys.executable, [sys.executable] + sys.argv)
+    except Exception as e:
+        log(f"No se pudo buscar actualizaciones de SDM Hub ({e}).")
+
+
 def adb(*args, timeout=10):
     return subprocess.run(["adb", *args], capture_output=True, text=True, timeout=timeout)
 
@@ -398,10 +434,13 @@ def main():
     ap.add_argument("--config", default=config_path(), help="archivo de configuración")
     ap.add_argument("--sin-adb", action="store_true", help="conectar directamente a localhost (pruebas)")
     ap.add_argument("--sin-navegador", action="store_true", help="no abrir el editor al arrancar")
+    ap.add_argument("--sin-actualizar", action="store_true", help="no buscar actualizaciones")
     args = ap.parse_args()
 
     if not args.sin_adb and not shutil.which("adb"):
         sys.exit("No encuentro adb. Instálalo (Ubuntu: sudo apt install adb · Mac: brew install android-platform-tools).")
+    if not args.sin_actualizar:
+        self_update()
     log(f"Configuración: {args.config}")
     actions = Actions()
     try:
@@ -430,7 +469,7 @@ def main():
                 try:
                     sock = socket.create_connection(("127.0.0.1", PORT), timeout=2)
                     sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                    Session(sock, args.config, actions).run()
+                    Session(sock, args.config, actions, not args.sin_actualizar).run()
                     break
                 except (OSError, ConnectionError, ValueError):
                     time.sleep(0.5)

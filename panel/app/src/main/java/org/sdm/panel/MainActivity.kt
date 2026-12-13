@@ -5,11 +5,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import org.json.JSONObject
+import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
 
@@ -34,7 +36,7 @@ class MainActivity : Activity() {
             port = PORT,
             hello = {
                 JSONObject().put("t", "hello").put("app", "sdm-panel").put("proto", PROTO)
-                    .put("page", view.page).put("layout", JSONObject(deck!!.raw))
+                    .put("page", view.page).put("version", appVersion()).put("layout", JSONObject(deck!!.raw))
             },
             onMessage = { m -> main.post { handle(m) } },
             onConnected = { c -> main.post { view.connected = c } },
@@ -70,8 +72,25 @@ class MainActivity : Activity() {
                 }
             }
             "page" -> view.showPage(m.optInt("page", 0))
+            "update" -> {
+                val data = m.optString("apk")
+                if (data.isEmpty()) return
+                thread(name = "sdm-update") {
+                    try {
+                        Updater.install(this, Base64.decode(data, Base64.DEFAULT))
+                    } catch (e: Exception) {
+                        link.send(JSONObject().put("t", "error").put("msg", "actualización: $e"))
+                    }
+                }
+            }
             "ping" -> link.send(JSONObject().put("t", "pong").put("id", m.opt("id")))
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun appVersion(): Long {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        return if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
