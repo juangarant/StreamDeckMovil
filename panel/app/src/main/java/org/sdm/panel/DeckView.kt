@@ -151,9 +151,10 @@ class DeckView(ctx: Context) : View(ctx) {
 
     private fun panelRect(out: RectF) {
         // Panel de la carpeta: deja ver un poco la página de fondo alrededor.
-        val mx = width * 0.05f
-        val top = height * 0.10f
-        out.set(mx, top, width - mx, height - bottom - height * 0.03f)
+        // Margen amplio alrededor para que sea fácil tocar fuera y cerrarla.
+        val mx = width * 0.13f
+        val top = height * 0.17f
+        out.set(mx, top, width - mx, height - bottom - height * 0.09f)
     }
 
     private fun rectOf(pos: Int, w: Int, h: Int, out: RectF) {
