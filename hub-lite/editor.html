@@ -273,6 +273,7 @@ const MEDIA = [
   { k: "volume_down", n: "Bajar volumen", i: "🔉" }, { k: "mute", n: "Silenciar", i: "🔇" },
 ];
 
+let build = "", pendingReload = false;
 let cfg = null, page = 0, editing = null, sheetMode = null, system = "";
 let history = [], future = [], lastTag = null, lastTime = 0, saveTimer = null, obsCache = null;
 const $ = (s, el = document) => el.querySelector(s);
@@ -323,6 +324,9 @@ function save() {
 async function status() {
   try {
     const s = await api("GET", "/api/status"); system = s.system;
+    // SDM Hub se ha actualizado solo: recargamos el editor (si no estás a mitad de editar una tecla).
+    if (s.build) { if (build && s.build !== build) pendingReload = true; build = s.build; }
+    if (pendingReload && !$("#sheet").classList.contains("open")) { location.reload(); return; }
     const el = $("#status"); el.classList.toggle("on", s.connected);
     $(".txt", el).textContent = s.connected ? "Móvil conectado" : "Móvil sin conectar";
   } catch { $(".txt", $("#status")).textContent = "SDM Hub cerrado"; $("#status").classList.remove("on"); }

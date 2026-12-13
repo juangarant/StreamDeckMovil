@@ -30,7 +30,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = 7878
 EDITOR_PORT = 7879
 HERE = os.path.dirname(os.path.abspath(__file__))
-STATE = {"connected": False}
+STATE = {"connected": False, "build": "", "app_version": 0}
+OFFERED = set()  # versiones de la app ya ofrecidas al móvil en esta ejecución
+CHECK_EVERY = 300  # segundos entre comprobaciones de actualizaciones
 RELEASE = "https://github.com/juangarant/StreamDeckMovil/releases/download/panel-dev/"
 APP = "org.sdm.panel/.MainActivity"
 SYSTEM = platform.system()  # "Linux", "Darwin" (Mac) o "Windows"
@@ -229,13 +231,22 @@ class Session:
             self.cfg = phone
             log(f"Configuración copiada desde el móvil a {self.path}")
 
+    def update_loop(self):
+        while self.alive:
+            self.update_app(STATE["app_version"])
+            for _ in range(CHECK_EVERY):
+                if not self.alive:
+                    return
+                time.sleep(1)
+
     def update_app(self, current):
         """Si hay una versión nueva de la app en GitHub, se la pasa al móvil por el cable."""
         try:
             with urllib.request.urlopen(RELEASE + "version.txt", timeout=8) as r:
                 latest = int(r.read().decode().strip())
-            if latest <= current:
+            if latest <= current or latest in OFFERED:
                 return
+            OFFERED.add(latest)
             log(f"Hay una versión nueva de la app del móvil ({current} → {latest}). Descargando…")
             with urllib.request.urlopen(RELEASE + "sdm-panel.apk", timeout=60) as r:
                 apk = r.read()
@@ -293,7 +304,8 @@ class Session:
         STATE["connected"] = True
         self.sync(hello)
         if self.autoupdate:
-            threading.Thread(target=self.update_app, args=(int(hello.get("version", 0)),), daemon=True).start()
+            STATE["app_version"] = int(hello.get("version", 0))
+            threading.Thread(target=self.update_loop, daemon=True).start()
         threading.Thread(target=self.watch, daemon=True).start()
         threading.Thread(target=self.worker, daemon=True).start()
         try:
@@ -368,7 +380,7 @@ def make_editor(path, actions):
             elif self.path == "/api/config":
                 self.reply(200, self.load())
             elif self.path == "/api/status":
-                self.reply(200, {"connected": STATE["connected"], "system": SYSTEM})
+                self.reply(200, {"connected": STATE["connected"], "system": SYSTEM, "build": STATE["build"]})
             elif self.path == "/api/obs":
                 cfg = self.load().get("obs", {})
                 scenes = actions.obs.request(cfg, "GetSceneList")
@@ -409,20 +421,33 @@ def make_editor(path, actions):
     return ThreadingHTTPServer(("127.0.0.1", EDITOR_PORT), H)
 
 
+def git(repo, *args, timeout=20):
+    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=timeout)
+
+
 def self_update():
-    """Si SDM Hub está en una copia del repositorio (git clone), se pone al día y se reinicia."""
+    """Si SDM Hub está en una copia del repositorio (git clone), se pone al día y se reinicia solo."""
     repo = os.path.dirname(HERE)
     if not os.path.isdir(os.path.join(repo, ".git")) or not shutil.which("git"):
         return
     try:
-        head = lambda: subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        before = head()
-        subprocess.run(["git", "-C", repo, "pull", "--ff-only", "-q"], capture_output=True, timeout=20)
-        if head() != before:
-            log("SDM Hub actualizado. Reiniciando…")
+        before = git(repo, "rev-parse", "HEAD").stdout.strip()
+        STATE["build"] = before
+        git(repo, "fetch", "-q")
+        if git(repo, "rev-parse", "@{u}").stdout.strip() in ("", before):
+            return
+        git(repo, "pull", "--ff-only", "-q")
+        if git(repo, "rev-parse", "HEAD").stdout.strip() != before:
+            log("Actualización de SDM Hub instalada. Reiniciando (el móvil se reconecta solo)…")
             os.execv(sys.executable, [sys.executable] + sys.argv)
     except Exception as e:
         log(f"No se pudo buscar actualizaciones de SDM Hub ({e}).")
+
+
+def self_update_loop():
+    while True:
+        time.sleep(CHECK_EVERY)
+        self_update()
 
 
 def adb(*args, timeout=10):
@@ -441,6 +466,7 @@ def main():
         sys.exit("No encuentro adb. Instálalo (Ubuntu: sudo apt install adb · Mac: brew install android-platform-tools).")
     if not args.sin_actualizar:
         self_update()
+        threading.Thread(target=self_update_loop, daemon=True).start()
     log(f"Configuración: {args.config}")
     actions = Actions()
     try:
