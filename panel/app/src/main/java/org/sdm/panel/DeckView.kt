@@ -46,6 +46,8 @@ class DeckView(ctx: Context) : View(ctx) {
     var onUp: ((Int, Key) -> Unit)? = null
     /** Página cambiada con el gesto de dos dedos. */
     var onSwipePage: ((Int) -> Unit)? = null
+    /** Botón ⚙︎ de abajo a la izquierda: abrir el editor. */
+    var onEdit: (() -> Unit)? = null
 
     // Gesto de dos dedos para cambiar de página
     private var gesture = false
@@ -62,7 +64,7 @@ class DeckView(ctx: Context) : View(ctx) {
 
     private val dp = resources.displayMetrics.density
     private val gap = 8 * dp
-    private val bottom = 14 * dp
+    private val bottom = 22 * dp
     private val radius = 14 * dp
     private val pressed = HashMap<Int, Pair<Int, Key>>() // id de dedo -> (página, tecla)
     private val r = RectF()
@@ -315,6 +317,12 @@ class DeckView(ctx: Context) : View(ctx) {
                 canvas.drawCircle(x, y, 3 * dp, fill); x += step
             }
         }
+        // Botón para editar (abajo a la izquierda).
+        title.alpha = 150
+        title.textSize = 13 * dp
+        title.textAlign = Paint.Align.LEFT
+        canvas.drawText("⚙︎  Editar", gap + 4 * dp, y + 4.5f * dp, title)
+        title.textAlign = Paint.Align.CENTER
         // Punto de estado: verde = ordenador conectado, gris = sin conexión.
         fill.color = if (connected) 0xFF2ECC71.toInt() else 0xFF555B66.toInt()
         canvas.drawCircle(width - gap - 4 * dp, y, 4 * dp, fill)
@@ -358,6 +366,7 @@ class DeckView(ctx: Context) : View(ctx) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 gesture = false
+                if (folder == null && e.y > height - bottom - 6 * dp && e.x < width * 0.18f) { onEdit?.invoke(); return true }
                 if (Build.VERSION.SDK_INT >= 30) requestUnbufferedDispatch(e) // cada toque llega al momento
                 press(e, 0)
             }

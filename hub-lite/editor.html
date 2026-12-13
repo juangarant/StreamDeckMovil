@@ -225,6 +225,21 @@ kbd {
   transition: opacity .25s, transform .25s; pointer-events: none;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+/* ---------- Dentro del móvil (SDM Panel): pantalla completa y hoja lateral */
+body.phone { font-size: 14px; }
+body.phone header { padding: 6px 12px; gap: 8px; }
+body.phone .brand small { display: none; }
+body.phone .pages { padding: 6px 12px 0; }
+body.phone main { padding: 8px 10px 10px; }
+body.phone .device { width: min(100%, calc((100vh - 120px) * 2340 / 1080)); padding: 0; border-radius: 16px; background: none; box-shadow: none; }
+body.phone .device::before, body.phone .hint { display: none; }
+body.phone .screen { border-radius: 16px; }
+body.phone .sheet { left: auto; right: 0; top: 0; bottom: 0; width: min(62vw, 560px); max-height: none; border-radius: 16px 0 0 16px; transform: translateX(105%); }
+body.phone .sheet.open { transform: translateX(0); }
+body.phone .grabber { display: none; }
+body.phone .toast { top: 12px; }
+.done-btn { display: none; padding: 7px 14px; border-radius: 99px; background: var(--accent); color: #fff; font-weight: 600; }
+body.phone .done-btn { display: inline-block; }
 @media (max-width: 640px) {
   header { padding: 10px 12px; }
   .brand small, .pill .txt { display: none; }
@@ -240,6 +255,7 @@ kbd {
   <button class="icon-btn" id="undo" title="Deshacer (Ctrl+Z)" disabled>↶</button>
   <button class="icon-btn" id="redo" title="Rehacer (Ctrl+Shift+Z)" disabled>↷</button>
   <button class="icon-btn" id="settingsBtn" title="Ajustes">⚙︎</button>
+  <button class="done-btn" id="doneBtn">Listo</button>
 </header>
 
 <div class="pages"><div class="seg" id="pages"></div></div>
@@ -289,6 +305,8 @@ const MEDIA = [
   { k: "volume_down", n: "Bajar volumen", i: "🔉" }, { k: "mute", n: "Silenciar", i: "🔇" },
 ];
 
+const PHONE = /SDMPanel/.test(navigator.userAgent) || location.search.includes("movil");
+if (PHONE) document.body.classList.add("phone");
 let build = "", pendingReload = false;
 let cfg = null, page = 0, editing = null, sheetMode = null, system = "";
 let history = [], future = [], lastTag = null, lastTime = 0, saveTimer = null, obsCache = null;
@@ -543,6 +561,7 @@ function place(k, target) {
 function openSheetUI(title, left, onLeft) {
   $("#sheetTitle").textContent = title;
   const l = $("#sheetLeft"); l.textContent = left || ""; l.onclick = onLeft || null;
+  sheetOpenedAt = Date.now();
   $("#backdrop").classList.add("open"); $("#sheet").classList.add("open");
 }
 function closeSheet(silent) {
@@ -553,7 +572,9 @@ function closeSheet(silent) {
   $("#backdrop").classList.remove("open"); $("#sheet").classList.remove("open");
   render();
 }
-$("#backdrop").onclick = () => closeSheet();
+// Con el dedo, tras abrir la hoja llega un «clic fantasma» al fondo: se ignora.
+let sheetOpenedAt = 0;
+$("#backdrop").onclick = () => { if (Date.now() - sheetOpenedAt > 450) closeSheet(); };
 $("#sheetDone").onclick = () => closeSheet();
 
 function newKey(pos) {
@@ -843,7 +864,12 @@ function hotkeyDetail(k) {
   const tog = h("input", { type: "checkbox", class: "toggle", checked: macAuto, onchange: e => upd(() => {
     if (e.target.checked) k.action.mac = (k.action.keys || "").replace(/\bctrl\b/g, "cmd"); else k.action.mac = k.action.keys;
   }) });
+  const typed = h("input", { id: "f-keys", type: "text", placeholder: "ctrl+shift+m", value: a.keys || "", autocapitalize: "off",
+    oninput: e => upd(() => { const v = e.target.value.toLowerCase().replace(/\s+/g, ""); k.action.keys = v; if (macAuto) k.action.mac = v.replace(/\bctrl\b/g, "cmd"); }, "keys") });
+  if (PHONE) box.style.display = "none";
   return h("div", {}, box,
+    h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" }, h("span", {}, PHONE ? "Combinación" : "O escríbela"), typed)),
+    h("p", { class: "note" }, "Teclas unidas con +: ctrl, shift, alt, cmd, enter, esc, tab, space, f1…f24, up, down…"),
     h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" }, h("span", { class: "grow" }, "En Mac, usar ⌘ en lugar de Ctrl"), tog)),
     h("p", { class: "note" }, "Así, la misma tecla sirve en Windows/Linux y en Mac (por ejemplo, Ctrl+C y ⌘C)."),
     h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" }, h("span", { class: "grow" }, "Mantener mientras pulsas (p. ej. pulsar para hablar en Discord)"),
@@ -963,6 +989,13 @@ function drawSettings(keepScroll) {
   if (keepScroll) { body.scrollTop = scroll; if (fid) { const f = document.getElementById(fid); f && f.focus(); } }
 }
 $("#settingsBtn").onclick = openSettings;
+$("#doneBtn").onclick = () => { if (window.SDM) SDM.close(); else history.back(); };
+// Botón «Atrás» del móvil: cierra la hoja, luego la carpeta; si no hay nada abierto, sale del editor.
+window.sdmBack = () => {
+  if ($("#sheet").classList.contains("open")) { if (editingStep) $("#sheetLeft").click(); else closeSheet(); return true; }
+  if (isFolderPage(page)) { closeFolderEditor(); return true; }
+  return false;
+};
 $("#undo").onclick = undo; $("#redo").onclick = redo;
 
 // ------------------------------------------------------------------ Teclado y avisos

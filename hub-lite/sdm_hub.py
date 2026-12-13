@@ -563,7 +563,7 @@ def make_editor(path, actions):
         def do_GET(self):
             if not self.safe():
                 return
-            if self.path in ("/", "/index.html"):
+            if self.path.split("?")[0] in ("/", "/index.html"):
                 with open(os.path.join(HERE, "editor.html"), "rb") as f:
                     self.reply(200, f.read(), "text/html; charset=utf-8")
             elif self.path == "/api/config":
@@ -703,6 +703,7 @@ def main():
                     continue
                 waiting = False
                 adb("forward", f"tcp:{PORT}", f"tcp:{PORT}")
+                adb("reverse", f"tcp:{EDITOR_PORT}", f"tcp:{EDITOR_PORT}")  # editor dentro del móvil
                 adb("shell", "am", "start", "-n", APP)
             for _ in range(20):  # la app puede tardar un poco en abrir el puerto
                 try:
