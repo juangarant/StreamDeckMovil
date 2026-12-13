@@ -1,0 +1,94 @@
+package org.sdm.panel
+
+import android.content.Context
+import android.graphics.Color
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+
+/** Una tecla de la cuadrícula. pos = fila * columnas + columna; w/h = celdas que ocupa. */
+class Key(
+    val pos: Int,
+    val w: Int,
+    val h: Int,
+    val label: String,
+    val icon: String,
+    val color: Int,
+    val textColor: Int,
+    /** Si la tecla cambia de página, índice de destino (se resuelve en el móvil, sin esperar al ordenador). */
+    val gotoPage: Int?,
+)
+
+class Page(val name: String, val keys: List<Key>)
+
+/** Configuración completa. raw es el JSON original, que se guarda tal cual en el móvil. */
+class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String) {
+
+    companion object {
+        fun parse(text: String): Deck {
+            val o = JSONObject(text)
+            val cols = o.optInt("cols", 6).coerceIn(1, 12)
+            val rows = o.optInt("rows", 3).coerceIn(1, 8)
+            val pj = o.optJSONArray("pages") ?: JSONArray()
+            val pages = ArrayList<Page>()
+            for (i in 0 until pj.length()) {
+                val p = pj.optJSONObject(i) ?: continue
+                val kj = p.optJSONArray("keys") ?: JSONArray()
+                val keys = ArrayList<Key>()
+                for (j in 0 until kj.length()) {
+                    val k = kj.optJSONObject(j) ?: continue
+                    val pos = k.optInt("pos", j)
+                    if (pos < 0 || pos >= cols * rows) continue
+                    val action = k.optJSONObject("action")
+                    val goto = if (action != null && action.optString("type") == "page") {
+                        action.optInt("to", 1) - 1
+                    } else null
+                    keys.add(
+                        Key(
+                            pos = pos,
+                            w = k.optInt("w", 1).coerceIn(1, cols - pos % cols),
+                            h = k.optInt("h", 1).coerceIn(1, rows - pos / cols),
+                            label = k.optString("label", ""),
+                            icon = k.optString("icon", ""),
+                            color = color(k.optString("color", ""), 0xFF2A2F3A.toInt()),
+                            textColor = color(k.optString("text_color", ""), Color.WHITE),
+                            gotoPage = goto,
+                        )
+                    )
+                }
+                pages.add(Page(p.optString("name", "Página ${i + 1}"), keys))
+            }
+            if (pages.isEmpty()) pages.add(Page("Inicio", emptyList()))
+            return Deck(cols, rows, pages, o.toString())
+        }
+
+        private fun color(s: String, def: Int): Int =
+            if (s.isEmpty()) def else try { Color.parseColor(s) } catch (e: IllegalArgumentException) { def }
+    }
+}
+
+/** La "memoria": la última configuración recibida se guarda en el móvil y sobrevive a reinicios. */
+object Store {
+    private const val NAME = "layout.json"
+
+    fun load(ctx: Context): Deck {
+        for (f in listOf(File(ctx.filesDir, NAME), File(ctx.filesDir, "$NAME.prev"))) {
+            if (f.exists()) try { return Deck.parse(f.readText()) } catch (_: Exception) { }
+        }
+        return Deck.parse(ctx.assets.open("layout_default.json").bufferedReader().use { it.readText() })
+    }
+
+    /** Escritura atómica: si se corta la luz a mitad, queda la versión anterior intacta. */
+    fun save(ctx: Context, deck: Deck) {
+        val dir = ctx.filesDir
+        val cur = File(dir, NAME)
+        val tmp = File(dir, "$NAME.tmp")
+        FileOutputStream(tmp).use {
+            it.write(deck.raw.toByteArray(Charsets.UTF_8))
+            it.fd.sync()
+        }
+        if (cur.exists()) cur.copyTo(File(dir, "$NAME.prev"), overwrite = true)
+        tmp.renameTo(cur)
+    }
+}

@@ -1,0 +1,56 @@
+# Configurar las teclas (MVP)
+
+La configuración es un archivo JSON. SDM Hub te dice dónde está al arrancar:
+
+| Sistema | Ruta |
+|---|---|
+| Ubuntu | `~/.config/sdm/layout.json` |
+| Mac | `~/Library/Application Support/SDM/layout.json` |
+| Windows | `%APPDATA%\SDM\layout.json` |
+
+Edítalo con cualquier editor y **guarda**: el móvil cambia al instante. Si el archivo tiene un
+error, SDM Hub lo avisa y el móvil sigue con la versión anterior. El móvil guarda siempre la
+última configuración buena: en un ordenador nuevo, SDM Hub la copia desde el móvil.
+(El editor visual de arrastrar y soltar llega en la fase 3.)
+
+## Estructura
+
+```json
+{
+  "cols": 6, "rows": 3,
+  "obs": { "host": "localhost", "port": 4455, "password": "" },
+  "pages": [
+    { "name": "Streaming", "keys": [
+      { "pos": 0, "label": "Directo", "icon": "🔴", "color": "#C0392B",
+        "action": { "type": "obs", "request": "ToggleStream" } }
+    ] }
+  ]
+}
+```
+
+- `pos`: posición, contando desde 0 de izquierda a derecha y de arriba abajo (en 6×3: la fila
+  de arriba es 0–5, la del medio 6–11, la de abajo 12–17).
+- `w`, `h` (opcionales): cuántas celdas ocupa a lo ancho y a lo alto.
+- `label` (`\n` para dos líneas), `icon` (un emoji), `color`, `text_color`.
+- `obs.password`: déjalo vacío y SDM Hub lo lee de la configuración de OBS.
+
+## Acciones
+
+| `type` | Campos | Ejemplo |
+|---|---|---|
+| `obs` | `request`, `data` | `{"type":"obs","request":"SetCurrentProgramScene","data":{"sceneName":"Pausa"}}` |
+| `hotkey` | `keys`, `mac` (opcional) | `{"type":"hotkey","keys":"ctrl+shift+m","mac":"cmd+shift+m"}` |
+| `media` | `key`: `play_pause`, `next`, `previous`, `volume_up`, `volume_down`, `mute` | `{"type":"media","key":"mute"}` |
+| `text` | `text` | `{"type":"text","text":"¡Gracias por el follow!"}` |
+| `url` | `url` | `{"type":"url","url":"https://twitch.tv"}` |
+| `command` | `command` | `{"type":"command","command":"gnome-calculator"}` |
+| `page` | `to` (1 = primera página) | `{"type":"page","to":2}` |
+| `multi` | `actions`, `delay_ms` | `{"type":"multi","actions":[…],"delay_ms":100}` |
+
+Peticiones de OBS útiles: `ToggleStream`, `ToggleRecord`, `ToggleRecordPause`,
+`SaveReplayBuffer`, `ToggleInputMute` (`inputName`), `SetCurrentProgramScene` (`sceneName`),
+`SetSceneItemEnabled`. Lista completa: protocolo de obs-websocket 5.
+
+Notas: en Ubuntu con Wayland los atajos de teclado (`hotkey`, `text`, `media`) solo llegan a
+algunas ventanas; OBS, webs y comandos funcionan siempre. En Mac, `hotkey` pide el permiso de
+Accesibilidad para la terminal. Ambas limitaciones desaparecen cuando el móvil haga de teclado USB (fase 3).

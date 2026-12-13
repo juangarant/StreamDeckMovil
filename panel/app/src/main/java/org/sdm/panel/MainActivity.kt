@@ -1,0 +1,100 @@
+package org.sdm.panel
+
+import android.app.Activity
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import org.json.JSONObject
+
+class MainActivity : Activity() {
+
+    companion object { const val PORT = 7878; const val PROTO = 1 }
+
+    private lateinit var view: DeckView
+    private lateinit var link: HostLink
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile private var deck: Deck? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        view = DeckView(this)
+        val d = Store.load(this)
+        deck = d
+        view.deck = d
+        setContentView(view)
+        hideSystemBars()
+
+        link = HostLink(
+            port = PORT,
+            hello = {
+                JSONObject().put("t", "hello").put("app", "sdm-panel").put("proto", PROTO)
+                    .put("page", view.page).put("layout", JSONObject(deck!!.raw))
+            },
+            onMessage = { m -> main.post { handle(m) } },
+            onConnected = { c -> main.post { view.connected = c } },
+        )
+        view.onDown = { p, k ->
+            val goto = k.gotoPage
+            if (goto != null) {
+                view.showPage(goto)
+                link.send(JSONObject().put("t", "page").put("page", view.page))
+            } else {
+                link.send(JSONObject().put("t", "down").put("page", p).put("pos", k.pos))
+            }
+        }
+        view.onUp = { p, k ->
+            if (k.gotoPage == null) link.send(JSONObject().put("t", "up").put("page", p).put("pos", k.pos))
+        }
+        link.start()
+    }
+
+    private fun handle(m: JSONObject) {
+        when (m.optString("t")) {
+            "layout" -> {
+                val raw = m.optJSONObject("layout") ?: return
+                try {
+                    val d = Deck.parse(raw.toString())
+                    Store.save(this, d)
+                    deck = d
+                    view.deck = d
+                    link.send(JSONObject().put("t", "layout_ok"))
+                } catch (e: Exception) {
+                    link.send(JSONObject().put("t", "error").put("msg", e.toString()))
+                }
+            }
+            "page" -> view.showPage(m.optInt("page", 0))
+            "ping" -> link.send(JSONObject().put("t", "pong").put("id", m.opt("id")))
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hideSystemBars() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.let {
+                it.hide(WindowInsets.Type.systemBars())
+                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
+        }
+    }
+
+    override fun onDestroy() {
+        link.stop()
+        super.onDestroy()
+    }
+}

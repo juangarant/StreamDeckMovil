@@ -1,0 +1,39 @@
+name: SDM Panel (APK)
+
+on:
+  push:
+    paths: ["panel/**", ".github/workflows/panel.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Compilar
+        working-directory: panel
+        run: gradle assembleDebug --no-daemon
+      - name: Guardar el APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdm-panel
+          path: panel/app/build/outputs/apk/debug/app-debug.apk
+      - name: Publicar como versión de desarrollo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp panel/app/build/outputs/apk/debug/app-debug.apk sdm-panel.apk
+          gh release delete panel-dev --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create panel-dev sdm-panel.apk -R "$GITHUB_REPOSITORY" --prerelease \
+            --target "$GITHUB_SHA" --title "SDM Panel (desarrollo)" \
+            --notes "Compilación automática de ${GITHUB_SHA::7} (rama ${GITHUB_REF_NAME})."

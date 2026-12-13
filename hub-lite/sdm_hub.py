@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+"""SDM Hub (versión mínima): une el móvil (SDM Panel) con el ordenador por el cable USB.
+
+- Abre el canal por ADB, lanza la app en el móvil y recibe las pulsaciones.
+- Ejecuta la acción de cada tecla: OBS, atajos de teclado, multimedia, texto, webs y comandos.
+- La configuración vive en un archivo JSON. Si lo editas y guardas, el móvil se actualiza al momento.
+- Si este ordenador no tiene configuración, adopta la que lleva guardada el móvil (su "memoria").
+
+Uso:  python3 sdm_hub.py            (Ctrl+C para salir)
+Requisitos: adb en el PATH. Opcionales: pip install pynput websocket-client
+"""
+import argparse
+import base64
+import hashlib
+import json
+import os
+import platform
+import queue
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import uuid
+import webbrowser
+
+PORT = 7878
+APP = "org.sdm.panel/.MainActivity"
+SYSTEM = platform.system()  # "Linux", "Darwin" (Mac) o "Windows"
+
+
+def config_path():
+    if SYSTEM == "Windows":
+        base = os.environ.get("APPDATA", os.path.expanduser("~"))
+        return os.path.join(base, "SDM", "layout.json")
+    if SYSTEM == "Darwin":
+        return os.path.expanduser("~/Library/Application Support/SDM/layout.json")
+    return os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "sdm", "layout.json")
+
+
+def log(msg):
+    print(time.strftime("%H:%M:%S"), msg, flush=True)
+
+
+# ---------------------------------------------------------------- OBS (obs-websocket v5)
+
+def obs_password_from_obs():
+    """Lee la contraseña del servidor WebSocket de OBS para no tener que copiarla a mano."""
+    if SYSTEM == "Windows":
+        base = os.path.join(os.environ.get("APPDATA", ""), "obs-studio")
+    elif SYSTEM == "Darwin":
+        base = os.path.expanduser("~/Library/Application Support/obs-studio")
+    else:
+        base = os.path.expanduser("~/.config/obs-studio")
+    for p in (os.path.join(base, "plugin_config", "obs-websocket", "config.json"),
+              os.path.expanduser("~/.var/app/com.obsproject.Studio/config/obs-studio/plugin_config/obs-websocket/config.json")):
+        try:
+            with open(p, encoding="utf-8") as f:
+                c = json.load(f)
+            if c.get("auth_required", True):
+                return c.get("server_password", "")
+            return ""
+        except (OSError, ValueError):
+            continue
+    return ""
+
+
+class OBS:
+    def __init__(self):
+        self.ws = None
+        self.lock = threading.Lock()
+
+    def _connect(self, cfg):
+        try:
+            import websocket  # pip install websocket-client
+        except ImportError:
+            raise RuntimeError("falta el paquete websocket-client (pip install websocket-client)")
+        url = f"ws://{cfg.get('host', 'localhost')}:{cfg.get('port', 4455)}"
+        ws = websocket.create_connection(url, timeout=3)
+        hello = json.loads(ws.recv())["d"]
+        ident = {"rpcVersion": 1, "eventSubscriptions": 0}
+        if "authentication" in hello:
+            pw = cfg.get("password") or obs_password_from_obs()
+            a = hello["authentication"]
+            secret = base64.b64encode(hashlib.sha256((pw + a["salt"]).encode()).digest()).decode()
+            ident["authentication"] = base64.b64encode(
+                hashlib.sha256((secret + a["challenge"]).encode()).digest()).decode()
+        ws.send(json.dumps({"op": 1, "d": ident}))
+        if json.loads(ws.recv()).get("op") != 2:
+            raise RuntimeError("OBS rechazó la conexión (¿contraseña?)")
+        self.ws = ws
+        log(f"OBS conectado en {url}")
+
+    def request(self, cfg, rtype, data=None):
+        with self.lock:
+            for attempt in (1, 2):
+                try:
+                    if self.ws is None:
+                        self._connect(cfg)
+                    rid = uuid.uuid4().hex
+                    self.ws.send(json.dumps({"op": 6, "d": {"requestType": rtype, "requestId": rid,
+                                                            "requestData": data or {}}}))
+                    while True:
+                        m = json.loads(self.ws.recv())
+                        if m.get("op") == 7 and m["d"].get("requestId") == rid:
+                            st = m["d"]["requestStatus"]
+                            if not st.get("result"):
+                                log(f"OBS: {rtype} falló: {st.get('comment', st.get('code'))}")
+                            return m["d"].get("responseData")
+                except Exception as e:  # conexión caída u OBS cerrado: reintenta una vez
+                    self.ws = None
+                    if attempt == 2:
+                        log(f"OBS no disponible: {e}")
+
+
+# ---------------------------------------------------------------- Acciones
+
+class Actions:
+    MEDIA = {"play_pause": "media_play_pause", "next": "media_next", "previous": "media_previous",
+             "volume_up": "media_volume_up", "volume_down": "media_volume_down", "mute": "media_volume_mute"}
+    ALIASES = {"control": "ctrl", "win": "cmd", "super": "cmd", "meta": "cmd", "command": "cmd",
+               "option": "alt", "return": "enter", "escape": "esc", "del": "delete"}
+
+    def __init__(self):
+        self.obs = OBS()
+        self._kb = None
+
+    def kb(self):
+        if self._kb is None:
+            try:
+                from pynput.keyboard import Controller
+            except ImportError:
+                raise RuntimeError("falta el paquete pynput (pip install pynput)")
+            self._kb = Controller()
+        return self._kb
+
+    def _key(self, name):
+        from pynput.keyboard import Key
+        n = self.ALIASES.get(name.lower(), name.lower())
+        if len(n) == 1:
+            return n
+        k = getattr(Key, n, None)
+        if k is None:
+            raise ValueError(f"tecla desconocida: {name}")
+        return k
+
+    def hotkey(self, combo):
+        kb = self.kb()
+        keys = [self._key(p.strip()) for p in combo.split("+") if p.strip()]
+        for k in keys:
+            kb.press(k)
+        for k in reversed(keys):
+            kb.release(k)
+
+    def run(self, action, cfg):
+        t = action.get("type")
+        if t == "obs":
+            self.obs.request(cfg.get("obs", {}), action["request"], action.get("data"))
+        elif t == "hotkey":
+            self.hotkey(action.get("mac") if SYSTEM == "Darwin" and action.get("mac") else action["keys"])
+        elif t == "media":
+            from pynput.keyboard import Key
+            k = getattr(Key, self.MEDIA[action["key"]])
+            self.kb().press(k)
+            self.kb().release(k)
+        elif t == "text":
+            self.kb().type(action["text"])
+        elif t == "url":
+            webbrowser.open(action["url"])
+        elif t == "command":
+            subprocess.Popen(action["command"], shell=True)
+        elif t == "multi":
+            for a in action.get("actions", []):
+                self.run(a, cfg)
+                time.sleep(action.get("delay_ms", 50) / 1000)
+        elif t == "page":
+            pass  # lo resuelve el móvil
+        else:
+            raise ValueError(f"tipo de acción desconocido: {t}")
+
+
+# ---------------------------------------------------------------- Sesión con el móvil
+
+class Session:
+    def __init__(self, sock, path, actions):
+        self.sock = sock
+        self.path = path
+        self.actions = actions
+        self.cfg = {}
+        self.send_lock = threading.Lock()
+        self.jobs = queue.Queue()
+        self.alive = True
+
+    def send(self, obj):
+        data = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
+        with self.send_lock:
+            self.sock.sendall(data)
+
+    def load_file(self):
+        with open(self.path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def sync(self, hello):
+        phone = hello.get("layout") or {}
+        if os.path.exists(self.path):
+            try:
+                self.cfg = self.load_file()
+            except ValueError as e:
+                log(f"Tu configuración tiene un error y no se ha cargado: {e}")
+                self.cfg = phone
+                return
+            if self.cfg != phone:
+                self.send({"t": "layout", "layout": self.cfg})
+                log("Configuración de este ordenador enviada al móvil.")
+            else:
+                log("El móvil ya tiene la misma configuración.")
+        else:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            with open(self.path, "w", encoding="utf-8") as f:
+                json.dump(phone, f, ensure_ascii=False, indent=2)
+            self.cfg = phone
+            log(f"Configuración copiada desde el móvil a {self.path}")
+
+    def watch(self):
+        last = os.path.getmtime(self.path) if os.path.exists(self.path) else 0
+        while self.alive:
+            time.sleep(0.5)
+            try:
+                m = os.path.getmtime(self.path)
+            except OSError:
+                continue
+            if m == last:
+                continue
+            last = m
+            try:
+                new = self.load_file()
+            except ValueError as e:
+                log(f"No se aplica el cambio: el archivo tiene un error ({e})")
+                continue
+            self.cfg = new
+            try:
+                self.send({"t": "layout", "layout": new})
+                log("Cambio guardado → móvil actualizado.")
+            except OSError:
+                return
+
+    def worker(self):
+        while self.alive:
+            try:
+                page, pos = self.jobs.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            try:
+                keys = self.cfg.get("pages", [])[page].get("keys", [])
+                key = next((k for k in keys if k.get("pos") == pos), None)
+                if key and key.get("action"):
+                    self.actions.run(key["action"], self.cfg)
+            except Exception as e:
+                log(f"Error en la tecla (página {page + 1}, posición {pos}): {e}")
+
+    def run(self):
+        f = self.sock.makefile("r", encoding="utf-8")
+        self.sock.settimeout(5)
+        line = f.readline()
+        if not line:
+            raise ConnectionError("el móvil no respondió")
+        hello = json.loads(line)
+        self.sock.settimeout(None)
+        log("Móvil conectado ✔")
+        self.sync(hello)
+        threading.Thread(target=self.watch, daemon=True).start()
+        threading.Thread(target=self.worker, daemon=True).start()
+        try:
+            for line in f:
+                m = json.loads(line)
+                t = m.get("t")
+                if t == "down":
+                    self.jobs.put((m["page"], m["pos"]))
+                elif t == "error":
+                    log(f"El móvil informa de un error: {m.get('msg')}")
+        finally:
+            self.alive = False
+
+
+def adb(*args, timeout=10):
+    return subprocess.run(["adb", *args], capture_output=True, text=True, timeout=timeout)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="SDM Hub mínimo")
+    ap.add_argument("--config", default=config_path(), help="archivo de configuración")
+    ap.add_argument("--sin-adb", action="store_true", help="conectar directamente a localhost (pruebas)")
+    args = ap.parse_args()
+
+    if not args.sin_adb and not shutil.which("adb"):
+        sys.exit("No encuentro adb. Instálalo (Ubuntu: sudo apt install adb · Mac: brew install android-platform-tools).")
+    log(f"Configuración: {args.config}")
+    actions = Actions()
+    waiting = False
+    while True:
+        try:
+            if not args.sin_adb:
+                if adb("get-state").stdout.strip() != "device":
+                    if not waiting:
+                        log("Esperando al móvil… (conéctalo por cable)")
+                        waiting = True
+                    time.sleep(1)
+                    continue
+                waiting = False
+                adb("forward", f"tcp:{PORT}", f"tcp:{PORT}")
+                adb("shell", "am", "start", "-n", APP)
+            for _ in range(20):  # la app puede tardar un poco en abrir el puerto
+                try:
+                    sock = socket.create_connection(("127.0.0.1", PORT), timeout=2)
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    Session(sock, args.config, actions).run()
+                    break
+                except (OSError, ConnectionError, ValueError):
+                    time.sleep(0.5)
+            log("Móvil desconectado.")
+            time.sleep(1)
+        except KeyboardInterrupt:
+            log("Hasta luego.")
+            return
+        except subprocess.TimeoutExpired:
+            time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()

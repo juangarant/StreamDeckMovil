@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "cols": 6,
+  "rows": 3,
+  "obs": { "host": "localhost", "port": 4455, "password": "" },
+  "pages": [
+    {
+      "name": "Streaming",
+      "keys": [
+        { "pos": 0, "label": "Directo", "icon": "🔴", "color": "#C0392B", "action": { "type": "obs", "request": "ToggleStream" } },
+        { "pos": 1, "label": "Grabar", "icon": "⏺", "color": "#8E44AD", "action": { "type": "obs", "request": "ToggleRecord" } },
+        { "pos": 2, "label": "Micro", "icon": "🎙", "color": "#2C3E50", "action": { "type": "obs", "request": "ToggleInputMute", "data": { "inputName": "Mic/Aux" } } },
+        { "pos": 3, "label": "Repetición", "icon": "⏪", "color": "#16A085", "action": { "type": "obs", "request": "SaveReplayBuffer" } },
+        { "pos": 5, "label": "Productividad", "icon": "➡", "color": "#34495E", "action": { "type": "page", "to": 2 } },
+        { "pos": 6, "label": "Escena 1", "icon": "🎬", "color": "#2D6CDF", "action": { "type": "obs", "request": "SetCurrentProgramScene", "data": { "sceneName": "Escena 1" } } },
+        { "pos": 7, "label": "Escena 2", "icon": "🎥", "color": "#2D6CDF", "action": { "type": "obs", "request": "SetCurrentProgramScene", "data": { "sceneName": "Escena 2" } } },
+        { "pos": 8, "label": "Pausa", "icon": "☕", "color": "#D68910", "action": { "type": "obs", "request": "SetCurrentProgramScene", "data": { "sceneName": "Pausa" } } },
+        { "pos": 12, "w": 2, "label": "Play / Pausa", "icon": "⏯", "color": "#1E8449", "action": { "type": "media", "key": "play_pause" } },
+        { "pos": 14, "label": "Vol −", "icon": "🔉", "color": "#1E8449", "action": { "type": "media", "key": "volume_down" } },
+        { "pos": 15, "label": "Vol +", "icon": "🔊", "color": "#1E8449", "action": { "type": "media", "key": "volume_up" } }
+      ]
+    },
+    {
+      "name": "Productividad",
+      "keys": [
+        { "pos": 0, "label": "Volver", "icon": "⬅", "color": "#34495E", "action": { "type": "page", "to": 1 } },
+        { "pos": 1, "label": "Copiar", "icon": "📋", "color": "#2C3E50", "action": { "type": "hotkey", "keys": "ctrl+c", "mac": "cmd+c" } },
+        { "pos": 2, "label": "Pegar", "icon": "📥", "color": "#2C3E50", "action": { "type": "hotkey", "keys": "ctrl+v", "mac": "cmd+v" } },
+        { "pos": 3, "label": "Deshacer", "icon": "↩", "color": "#2C3E50", "action": { "type": "hotkey", "keys": "ctrl+z", "mac": "cmd+z" } },
+        { "pos": 6, "label": "Navegador", "icon": "🌐", "color": "#2471A3", "action": { "type": "url", "url": "https://github.com" } },
+        { "pos": 7, "label": "Firma", "icon": "✍", "color": "#7D3C98", "action": { "type": "text", "text": "Un saludo,\n" } }
+      ]
+    }
+  ]
+}
