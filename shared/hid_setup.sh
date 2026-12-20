@@ -5,6 +5,9 @@
 # Se ejecuta como root en el móvil. Al reenganchar el USB, adb se corta un segundo.
 D=/data/local/tmp/sdm
 NET=${SDM_NET:-0}
+# Con SDM_FORCE=1 se reengancha el USB aunque ya esté activado: el ordenador lo vuelve a detectar
+# como si se hubiera desenchufado (arregla el primer enchufe en Windows, que a veces no lo configura).
+FORCE=${SDM_FORCE:-0}
 
 G=""
 for g in /config/usb_gadget/*; do
@@ -41,7 +44,7 @@ net() {
   echo "net -> $IF"
 }
 
-if [ -e "$C/hid.kbd" ] && [ -e "$C/hid.media" ] && [ -e /sys/class/hidg/hidg0 ] &&
+if [ "$FORCE" != 1 ] && [ -e "$C/hid.kbd" ] && [ -e "$C/hid.media" ] && [ -e /sys/class/hidg/hidg0 ] &&
    { [ "$NET" != 1 ] || [ -e "$C/ncm.sdm" ]; }; then
   echo "Ya estaba activado ($G, $UDC)"
   paths

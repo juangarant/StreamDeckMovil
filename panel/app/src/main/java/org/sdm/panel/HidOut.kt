@@ -54,16 +54,23 @@ object HidOut {
 
     /** Activa el teclado USB en segundo plano (idempotente; se puede llamar a menudo). */
     fun start(ctx: Context) {
-        if (ready || starting || System.currentTimeMillis() - lastTry < 30_000) return
+        // Los primeros reintentos son rápidos (Android suele soltar el USB unos segundos al enchufar).
+        val wait = if (fails < 6) 5_000 else 30_000
+        if (ready || starting || System.currentTimeMillis() - lastTry < wait) return
         starting = true
         lastTry = System.currentTimeMillis()
         thread(name = "sdm-hid") {
             try { setup(ctx) } catch (e: Exception) { ready = false; problem = "Sin root (instala Magisk): ${e.message}" }
-            if (ready) lastTry = 0
+            if (ready) { lastTry = 0; fails = 0 } else fails++
             starting = false
         }
     }
     @Volatile private var lastTry = 0L
+    @Volatile private var fails = 0
+    /** Pulsaciones seguidas que no han llegado; al llegar a 4 se reengancha el USB. */
+    @Volatile private var errors = 0
+    @Volatile private var force = false
+    @Volatile private var lastForce = 0L
 
     private fun setup(ctx: Context) {
         val dir = File(ctx.filesDir, "hid").apply { mkdirs() }
@@ -71,9 +78,10 @@ object HidOut {
         File(dir, "media.desc").writeBytes(MEDIA_DESC)
         ctx.assets.open("hid_setup.sh").use { i -> File(dir, "hid_setup.sh").outputStream().use { i.copyTo(it) } }
         synchronized(lock) { try { proc?.destroy() } catch (_: Exception) {} }
+        if (force) Diag.log("Reenganchando el USB para que el ordenador vuelva a detectar el teclado")
         val p = ProcessBuilder("su").redirectErrorStream(true).start()
         val w = p.outputStream
-        w.write(("mkdir -p $D && cp ${dir.absolutePath}/* $D/ && sh $D/hid_setup.sh 2>&1; echo __FIN__\n").toByteArray())
+        w.write(("mkdir -p $D && cp ${dir.absolutePath}/* $D/ && SDM_FORCE=${if (force) 1 else 0} sh $D/hid_setup.sh 2>&1; echo __FIN__\n").toByteArray())
         w.flush()
         val reader = p.inputStream.bufferedReader()
         val found = HashMap<String, String>()
@@ -87,6 +95,7 @@ object HidOut {
             if (line.trim() == "OK") ok = true
         }
         Diag.log("Activar teclado USB:\n$log")
+        force = false
         if (!ok || found.size < 2) {
             p.destroy()
             ready = false
@@ -97,15 +106,26 @@ object HidOut {
         thread(name = "sdm-hid-drain", isDaemon = true) {
             try {
                 reader.forEachLine {
+                    if (it.contains("__OK__")) { errors = 0; return@forEachLine }
                     if (it.isNotBlank()) Diag.log("su: $it")
                     if (it.contains("__GONE__")) { ready = false; problem = "El teclado USB se ha reiniciado" }
-                    if (it.contains("__ERR__")) problem = "Una pulsación no llegó al ordenador ($it)"
+                    if (it.contains("__ERR__")) {
+                        problem = "Una pulsación no llegó al ordenador ($it)"
+                        // El ordenador no recoge las pulsaciones (p. ej. Windows la primera vez): se reengancha.
+                        if (++errors >= 4 && System.currentTimeMillis() - lastForce > 20_000) {
+                            errors = 0; lastForce = System.currentTimeMillis()
+                            force = true; lastTry = 0; ready = false
+                            problem = "El ordenador no recibía las pulsaciones: reconectando el teclado USB"
+                        }
+                    }
                 }
             } catch (_: Exception) {}
             Diag.log("El su del teclado USB se ha cerrado")
-            ready = false
+            // Solo si sigue siendo el actual (al reactivar, el anterior se cierra a propósito).
+            synchronized(lock) { if (proc === p) ready = false }
         }
         synchronized(lock) { proc = p; out = w; paths = found }
+        errors = 0
         problem = ""
         ready = true
     }
@@ -133,7 +153,7 @@ object HidOut {
             if (pause && i > 0) sb.append("sleep 0.03\n")
             sb.append("timeout 2 sh -c \"printf '")
             for (b in r) sb.append('\\').append(String.format("%03o", b.toInt() and 0xFF))
-            sb.append("' > ").append(path).append("\" 2>/dev/null || echo \"__ERR__ $dev ")
+            sb.append("' > ").append(path).append("\" 2>/dev/null && echo __OK__ || echo \"__ERR__ $dev ")
             sb.append(r.joinToString("") { String.format("%02x", it.toInt() and 0xFF) }).append("\"\n")
         }
         synchronized(lock) {
