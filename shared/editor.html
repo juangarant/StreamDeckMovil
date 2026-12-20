@@ -330,7 +330,7 @@ const MEDIA = [
 const PHONE = /SDMPanel/.test(navigator.userAgent) || location.search.includes("movil");
 if (PHONE) document.body.classList.add("phone");
 let build = "", pendingReload = false;
-let cfg = null, page = 0, editing = null, sheetMode = null, system = "", hubOn = !PHONE;
+let cfg = null, page = 0, editing = null, sheetMode = null, system = "", detected = null, hubOn = !PHONE;
 let history = [], future = [], lastTag = null, lastTime = 0, saveTimer = null, obsCache = null;
 const $ = (s, el = document) => el.querySelector(s);
 const h = (tag, props = {}, ...kids) => {
@@ -382,6 +382,7 @@ function save() {
 async function status() {
   try {
     const s = await api("GET", "/api/status"); system = s.system;
+    if ("detected" in s) detected = s.detected;
     // SDM Hub se ha actualizado solo: recargamos el editor (si no estás a mitad de editar una tecla).
     if (s.build) { if (build && s.build !== build) pendingReload = true; build = s.build; }
     if (pendingReload && !$("#sheet").classList.contains("open")) { location.reload(); return; }
@@ -1019,12 +1020,13 @@ function drawSettings(keepScroll) {
       onchange: e => { const v = +e.target.value; change(() => { if (v === 0) delete cfg.brightness; else cfg.brightness = Math.max(.05, v / 100); }, "bright"); drawSettings(true); } }),
       h("span", { class: "val", style: "min-width:56px;text-align:right" }, br ? Math.round(br * 100) + " %" : "Auto"))),
     h("p", { class: "note" }, "Del todo a la izquierda = el brillo normal del móvil.")));
-  const pcs = [["windows", "Windows"], ["mac", "Mac"], ["linux", "Linux"]];
+  const OSN = { windows: "Windows", mac: "Mac", linux: "Linux" };
+  const pcs = (detected !== null ? [["auto", "Detectar solo" + (detected ? " (" + OSN[detected] + ")" : "")]] : []).concat([["windows", "Windows"], ["mac", "Mac"], ["linux", "Linux"]]);
   body.append(h("div", { class: "section" }, h("label", {}, "Ordenador"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", { class: "grow" }, "Lo conecto a un"),
-      h("select", { onchange: e => { change(() => { cfg.ordenador = e.target.value; }); system = { mac: "Darwin", windows: "Windows", linux: "Linux" }[e.target.value]; drawSettings(true); } },
-        pcs.map(([v, n]) => h("option", { value: v, selected: (cfg.ordenador || "windows") === v }, n))))),
-    h("p", { class: "note" }, "Sirve para escribir bien los símbolos del texto y usar ⌘ en los atajos de Mac.")));
+      h("select", { onchange: e => { const v = e.target.value; change(() => { if (v === "auto") delete cfg.ordenador; else cfg.ordenador = v; }); system = { mac: "Darwin", windows: "Windows", linux: "Linux" }[v === "auto" ? detected : v] || ""; drawSettings(true); } },
+        pcs.map(([v, n]) => h("option", { value: v, selected: (cfg.ordenador || (detected !== null ? "auto" : "windows")) === v }, n))))),
+    h("p", { class: "note" }, "Sirve para escribir bien los símbolos del texto y usar ⌘ en los atajos de Mac." + (detected !== null ? " Con «Detectar solo», el móvil lo averigua cada vez que lo enchufas a un ordenador." : ""))));
   const o = cfg.obs || (cfg.obs = { host: "localhost", port: 4455, password: "" });
   body.append(h("div", { class: "section" }, h("label", {}, "OBS"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", {}, "Equipo"), h("input", { id: "s-host", type: "text", value: o.host || "localhost", oninput: e => change(() => { o.host = e.target.value; }, "oh") })),

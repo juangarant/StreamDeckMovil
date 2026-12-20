@@ -39,8 +39,15 @@ class Local(private val ctx: Context) {
         }
     }
 
+    /** "auto" (o sin elegir) = lo que se ha detectado al enchufar. */
+    fun system(cfg: JSONObject): String = when (val o = cfg.optString("ordenador")) {
+        "mac", "windows", "linux" -> o
+        else -> HostDetect.host
+    }
+    private fun isMac(cfg: JSONObject) = system(cfg) == "mac"
+
     private fun exec(a: JSONObject, cfg: JSONObject, phase: String, keyId: String) {
-        HidOut.mac = cfg.optString("ordenador") == "mac"
+        HidOut.mac = isMac(cfg)
         val t = a.optString("type")
         val hold = a.optBoolean("hold") || a.optBoolean("ptt")
         if (phase == "up" && !hold) return

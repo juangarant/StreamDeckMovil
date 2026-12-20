@@ -43,6 +43,7 @@ class MainActivity : Activity() {
         hideSystemBars()
         Kiosk.setup(this)
         Diag.init(this)
+        HostDetect.init(this)
         local = Local(this)
         HidOut.start(this)
         editor = EditorServer(this, editorApi())
@@ -141,10 +142,11 @@ class MainActivity : Activity() {
             return null
         }
         override fun status(): JSONObject {
-            val os = cfg().optString("ordenador")
+            val os = local.system(cfg())
             return JSONObject().put("connected", true).put("phone", true).put("hub", hub)
                 .put("hid", HidOut.ready).put("hid_problem", HidOut.problem)
                 .put("system", when (os) { "mac" -> "Darwin"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "" })
+                .put("detected", HostDetect.host)
                 .put("build", appVersion().toString())
         }
         override fun test(a: JSONObject): String? {

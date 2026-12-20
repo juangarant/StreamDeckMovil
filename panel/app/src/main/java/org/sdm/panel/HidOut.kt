@@ -50,6 +50,17 @@ object HidOut {
     private val lock = Any()
     @Volatile private var starting = false
 
+    /**
+     * Activa (antes del script, para ver también el reenganche) un registro propio del kernel con las
+     * peticiones USB del ordenador: HostDetect las usa para saber si es Windows, Mac o Linux.
+     */
+    private const val TRACE_ON = "T=/sys/kernel/tracing; [ -d \$T/events ] || mount -t tracefs tracefs \$T 2>/dev/null; " +
+        "[ -d \$T/events ] || T=/sys/kernel/debug/tracing; I=\$T/instances/sdm; mkdir -p \$I 2>/dev/null; " +
+        "if [ -e \$I/events/dwc3/dwc3_ctrl_req/enable ]; then echo 1 > \$I/events/dwc3/dwc3_ctrl_req/enable; " +
+        "echo 1 > \$I/tracing_on; echo __TRON__; else I=; echo \"__TROFF__ \$(ls \$T/events 2>&1 | tr '\\n' ' ' | head -c 300)\"; fi\n"
+    private const val TRACE_READ = "if [ -n \"\$I\" ]; then grep -v '^#' \$I/trace | sed 's/^/__TR__ /'; echo > \$I/trace; echo __TREND__; fi\n"
+    @Volatile private var batchLines = false
+
     private fun hex(s: String) = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
 
     /** Activa el teclado USB en segundo plano (idempotente; se puede llamar a menudo). */
@@ -81,6 +92,7 @@ object HidOut {
         if (force) Diag.log("Reenganchando el USB para que el ordenador vuelva a detectar el teclado")
         val p = ProcessBuilder("su").redirectErrorStream(true).start()
         val w = p.outputStream
+        w.write(TRACE_ON.toByteArray())
         w.write(("mkdir -p $D && cp ${dir.absolutePath}/* $D/ && SDM_FORCE=${if (force) 1 else 0} sh $D/hid_setup.sh 2>&1; echo __FIN__\n").toByteArray())
         w.flush()
         val reader = p.inputStream.bufferedReader()
@@ -90,6 +102,7 @@ object HidOut {
         while (true) {
             val line = reader.readLine() ?: break
             if (line == "__FIN__") break
+            if (line.startsWith("__TRO")) { Diag.log(if (line == "__TRON__") "Detección del ordenador activada" else "No se puede detectar el ordenador: $line"); continue }
             log.append(line).append('\n')
             Regex("^(kbd|media) -> (/dev/hidg\\d+)$").find(line.trim())?.let { found[it.groupValues[1]] = it.groupValues[2] }
             if (line.trim() == "OK") ok = true
@@ -107,6 +120,8 @@ object HidOut {
             try {
                 reader.forEachLine {
                     if (it.contains("__OK__")) { errors = 0; return@forEachLine }
+                    if (it.startsWith("__TR__ ")) { batchLines = true; HostDetect.line(it.substring(7)); return@forEachLine }
+                    if (it == "__TREND__") { HostDetect.endBatch(batchLines); batchLines = false; return@forEachLine }
                     if (it.isNotBlank()) Diag.log("su: $it")
                     if (it.contains("__GONE__")) { ready = false; problem = "El teclado USB se ha reiniciado" }
                     if (it.contains("__ERR__")) {
@@ -134,7 +149,7 @@ object HidOut {
     fun check(ctx: Context) {
         if (!ready) { start(ctx); return }
         synchronized(lock) {
-            try { out?.write("[ -e /sys/class/hidg/hidg0 ] || echo __GONE__\n".toByteArray()); out?.flush() } catch (_: Exception) { ready = false }
+            try { out?.write(("[ -e /sys/class/hidg/hidg0 ] || echo __GONE__\n" + TRACE_READ).toByteArray()); out?.flush() } catch (_: Exception) { ready = false }
         }
     }
 
