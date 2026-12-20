@@ -75,3 +75,10 @@ conectarlo: los atajos (`hotkey`), el texto (`text`) y la multimedia (`media`) s
 pulsaciones reales. Funciona igual en Mac, Windows y Linux, sin permisos y con la barra de volumen
 del sistema. El texto se escribe con la distribución **español (España)**. Si el teclado USB no está
 disponible, el hub usa el método antiguo. Para desactivarlo: `--sin-teclado-usb`.
+
+### Si el volumen de Windows se va solo al 100 %
+
+No es el móvil: es **SteelSeries Sonar** (SteelSeries GG). Sonar fija el volumen de Windows al 100 % y lo
+vuelve a fijar cada vez que se conecta un dispositivo USB, así que las teclas de volumen del móvil parecen
+no funcionar. Cierra SteelSeries GG o desactiva Sonar. Otros programas de audio (Logitech G HUB, consolas
+de audio de los fabricantes) pueden hacer algo parecido.
