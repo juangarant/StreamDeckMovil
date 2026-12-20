@@ -83,7 +83,12 @@ class MainActivity : Activity() {
         // Actualizaciones por wifi: al enchufarlo a un ordenador, al arrancar y cada 6 horas.
         SelfUpdate.onAvailable = { v -> main.post { offerUpdate(v) } }
         HostDetect.onConnected = { SelfUpdate.check(this) }
-        main.postDelayed({ SelfUpdate.check(this) }, 20_000)
+        // Sin wifi guardado no hay actualizaciones: se pide una vez al arrancar.
+        main.postDelayed({
+            thread { if (SelfUpdate.savedWifi().isEmpty()) main.post { askWifi() } else SelfUpdate.check(this) }
+        }, 20_000)
+        SelfUpdate.onNoWifi = { main.post { askWifi() } }
+        view.version = "v${appVersion()}"
     }
 
     /** Cada segundo: reloj y contadores; cada 5 s, comprueba que el teclado USB siga activo. */
@@ -180,9 +185,24 @@ class MainActivity : Activity() {
             when (json.optString("action")) {
                 "check" -> SelfUpdate.check(this@MainActivity, manual = true)
                 "install" -> SelfUpdate.install(this@MainActivity)
-                "wifi" -> SelfUpdate.addWifi(this@MainActivity, json.optString("ssid"), json.optString("password"))
+                "wifi" -> SelfUpdate.addWifi(this@MainActivity, json.optString("ssid"), json.optString("password"), json.optString("security"))
             }
         }
+        override fun wifi(): JSONObject = try { SelfUpdate.scan(this@MainActivity) } catch (e: Exception) { JSONObject().put("error", e.message ?: "error") }
+    }
+
+    private var askedWifi = false
+    private fun askWifi() {
+        if (askedWifi || isFinishing) return
+        askedWifi = true
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Elige tu wifi")
+            .setMessage("El móvil usa el wifi solo para buscar actualizaciones de SDM Panel (lo enciende un momento y lo vuelve a apagar). Elige tu red y escribe la contraseña una vez.")
+            .setPositiveButton("Elegir wifi") { _, _ ->
+                startActivity(android.content.Intent(this, EditorActivity::class.java).putExtra("ajustes", true))
+            }
+            .setNegativeButton("Ahora no", null)
+            .show()
     }
 
     /** Aviso en pantalla cuando hay versión nueva (una vez por versión). */

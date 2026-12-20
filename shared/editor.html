@@ -214,6 +214,8 @@ kbd {
   transition: transform .1s;
 }
 .btn:active { transform: scale(.98); }
+.row .btn { width: auto; flex: none; padding: 6px 14px; background: transparent; }
+#w-pass { text-align: left; }
 .btn.primary { background: var(--accent); color: #fff; }
 .btn.danger { color: var(--red); }
 .btn + .btn { margin-top: 8px; }
@@ -369,6 +371,8 @@ async function load() {
   cfg.cols = cfg.cols || 6; cfg.rows = cfg.rows || 3;
   for (const p of cfg.pages) p.keys = p.keys || [];
   render();
+  // El móvil abre el editor directamente en los ajustes cuando pide elegir el wifi.
+  if (PHONE && /ajustes=1/.test(location.search)) openSettings();
 }
 function save() {
   clearTimeout(saveTimer);
@@ -1006,6 +1010,44 @@ function openSettings() {
   openSheetUI("Ajustes", "", null);
   drawSettings();
 }
+// ------------------------------------------------------------------ Wifi (solo en el móvil)
+let wifiList = null, wifiBusy = false, wifiPick = null;
+function redrawSettings() { if (sheetMode === "settings" && $("#sheet").classList.contains("open")) drawSettings(true); }
+async function scanWifi() {
+  if (wifiBusy) return;
+  wifiBusy = true; redrawSettings();
+  try { wifiList = await api("GET", "/api/wifi"); } catch (e) { wifiList = { error: "No se pudieron buscar las redes" }; }
+  wifiBusy = false; redrawSettings();
+}
+function wifiSection() {
+  const card = h("div", { class: "card" });
+  const saved = (wifiList && wifiList.saved) || [];
+  if (saved.length) card.append(h("div", { class: "row" }, h("span", { class: "grow" }, "✓ Guardada: " + saved.join(", "))));
+  else if (wifiList && !wifiList.error) card.append(h("div", { class: "row" }, h("span", { class: "grow" }, "⚠️ Ninguna red guardada: elige la tuya")));
+  if (wifiBusy) card.append(h("div", { class: "row" }, h("span", { class: "grow" }, "⏳ Buscando redes…")));
+  else if (wifiList && wifiList.error) card.append(h("div", { class: "row" }, h("span", { class: "grow" }, "⚠️ " + wifiList.error)));
+  else if (wifiList) for (const n of (wifiList.networks || []).slice(0, 15)) {
+    card.append(h("div", { class: "row", style: "cursor:pointer", onclick: () => { wifiPick = wifiPick === n.ssid ? null : n.ssid; drawSettings(true); } },
+      h("span", { class: "grow" }, n.ssid + (saved.includes(n.ssid) ? "  ✓" : "")),
+      h("span", { class: "val" }, "▂▄▆█".slice(0, n.signal) + (n.security !== "open" ? "  🔒" : ""))));
+    if (wifiPick !== n.ssid) continue;
+    if (n.security === "eap") { card.append(h("p", { class: "note" }, "Esta red pide usuario y contraseña de empresa: no es compatible.")); continue; }
+    const pw = n.security === "open" ? null : h("input", { id: "w-pass", type: "password", placeholder: "Contraseña de " + n.ssid });
+    const go = () => {
+      if (pw && pw.value.length < 8) { toast("La contraseña wifi tiene al menos 8 caracteres"); return; }
+      api("POST", "/api/update", { action: "wifi", ssid: n.ssid, password: pw ? pw.value : "", security: n.security });
+      if (!saved.includes(n.ssid)) saved.push(n.ssid);
+      wifiPick = null; toast("Conectando a " + n.ssid + "…"); drawSettings(true);
+    };
+    if (pw) pw.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+    card.append(h("div", { class: "row" }, pw || h("span", { class: "grow" }, "Red abierta"), h("button", { class: "btn", onclick: go }, "Conectar")));
+    if (pw) setTimeout(() => pw.focus(), 50);
+  }
+  card.append(h("div", { class: "row" }, h("span", { class: "grow" }), h("button", { class: "btn", disabled: wifiBusy, onclick: scanWifi }, "Buscar redes")));
+  return h("div", { class: "section" }, h("label", {}, "Wifi para actualizaciones"), card,
+    h("p", { class: "note" }, "Solo hace falta una vez. La contraseña la guarda Android, no se copia a la configuración de SDM."));
+}
+
 function drawSettings(keepScroll) {
   const body = $("#sheetBody"), scroll = body.scrollTop, fid = document.activeElement && document.activeElement.id;
   body.replaceChildren();
@@ -1059,17 +1101,14 @@ function drawSettings(keepScroll) {
         : h("button", { class: "btn", disabled: busy, onclick: () => { api("POST", "/api/update", { action: "check" }); toast("Buscando actualización…"); } }, "Buscar")));
     if (updInfo.state && !busy) verSec.append(h("p", { class: "note" }, "⚠️ " + updInfo.state));
     verSec.append(h("p", { class: "note" }, "El móvil enciende el wifi solo para mirar si hay versión nueva (al enchufarlo a un ordenador y cada 6 horas) y lo vuelve a apagar."));
-    const ss = h("input", { id: "w-ssid", type: "text", placeholder: "Nombre de la red wifi" });
-    const pw = h("input", { id: "w-pass", type: "password", placeholder: "Contraseña" });
-    verSec.append(h("div", { class: "card", style: "margin-top:8px" },
-      h("div", { class: "row" }, h("span", {}, "Wifi"), ss), h("div", { class: "row" }, h("span", {}, "Clave"), pw),
-      h("div", { class: "row" }, h("span", { class: "grow" }), h("button", { class: "btn", onclick: () => {
-        if (!ss.value.trim()) { toast("Escribe el nombre de la red"); return; }
-        api("POST", "/api/update", { action: "wifi", ssid: ss.value.trim(), password: pw.value }); ss.value = pw.value = ""; toast("Guardando el wifi…");
-      } }, "Guardar wifi"))),
-      h("p", { class: "note" }, "Solo hace falta una vez. La contraseña la guarda Android, no se copia a la configuración de SDM."));
   }
   body.append(verSec);
+  if (updInfo) {
+    const w = wifiSection();
+    // Sin wifi guardado, lo primero que se ve al abrir los ajustes.
+    if (wifiList && wifiList.saved && !wifiList.saved.length) body.prepend(w); else body.append(w);
+    if (!wifiList && !wifiBusy) scanWifi();
+  }
   if (keepScroll) { body.scrollTop = scroll; if (fid) { const f = document.getElementById(fid); f && f.focus(); } }
 }
 $("#settingsBtn").onclick = openSettings;

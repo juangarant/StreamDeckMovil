@@ -40,6 +40,8 @@ class DeckView(ctx: Context) : View(ctx) {
         set(v) { field = v; invalidate() }
     private val history = ArrayList<Int>()
     var connected = false
+    /** Versión instalada, en pequeño junto al punto de estado. */
+    var version = ""
         set(v) { field = v; invalidate() }
 
     var onDown: ((Int, Key) -> Unit)? = null
@@ -334,6 +336,14 @@ class DeckView(ctx: Context) : View(ctx) {
         // Punto de estado: verde = teclado USB activo u ordenador conectado, gris = nada.
         fill.color = if (connected) 0xFF2ECC71.toInt() else 0xFF555B66.toInt()
         canvas.drawCircle(width - gap - 4 * dp, y, 4 * dp, fill)
+        if (version.isNotEmpty()) {
+            title.alpha = 90
+            title.textSize = 11 * dp
+            title.textAlign = Paint.Align.RIGHT
+            canvas.drawText(version, width - gap - 14 * dp, y + 4 * dp, title)
+            title.textAlign = Paint.Align.CENTER
+            title.alpha = 255
+        }
     }
 
     private fun lighten(c: Int): Int {
@@ -362,9 +372,20 @@ class DeckView(ctx: Context) : View(ctx) {
     private fun avgX(e: MotionEvent): Float { var t = 0f; for (i in 0 until e.pointerCount) t += e.getX(i); return t / e.pointerCount }
     private fun avgY(e: MotionEvent): Float { var t = 0f; for (i in 0 until e.pointerCount) t += e.getY(i); return t / e.pointerCount }
 
+    /**
+     * Pulsaciones que aún no se han enviado. Cada tecla espera unos milisegundos antes de enviarse:
+     * si en ese tiempo apoya un segundo dedo (gesto de cambiar de página), se anula y no se envía nada.
+     */
+    private val waiting = HashMap<Int, Runnable>()
+    private val TAP_WAIT = 90L
+
+    /** Suelta las teclas pulsadas; las que aún no se habían enviado se anulan sin enviar nada. */
     private fun releaseAll() {
+        for (r in waiting.values) removeCallbacks(r)
+        val cancelled = waiting.keys.toSet()
+        waiting.clear()
         if (pressed.isEmpty()) return
-        val ks = pressed.values.toList()
+        val ks = pressed.filterKeys { it !in cancelled }.values.toList()
         pressed.clear()
         invalidate()
         for ((p, k) in ks) onUp?.invoke(p, k)
@@ -418,7 +439,10 @@ class DeckView(ctx: Context) : View(ctx) {
                     onEdit?.invoke()
                     return true
                 }
-                val pk = pressed.remove(e.getPointerId(e.actionIndex))
+                val id = e.getPointerId(e.actionIndex)
+                // Toque más corto que la espera: se envía ya la pulsación y luego la suelta.
+                waiting.remove(id)?.let { removeCallbacks(it); it.run() }
+                val pk = pressed.remove(id)
                 if (pk != null) { invalidate(); onUp?.invoke(pk.first, pk.second) }
                 if (e.actionMasked == MotionEvent.ACTION_UP) gesture = false
             }
@@ -432,8 +456,11 @@ class DeckView(ctx: Context) : View(ctx) {
         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         val fp = k.folderPage
         if (fp != null) { openFolder(fp, k); return }
-        pressed[e.getPointerId(i)] = p to k
+        val id = e.getPointerId(i)
+        pressed[id] = p to k
         invalidate()
-        onDown?.invoke(p, k)
+        val send = Runnable { waiting.remove(id); onDown?.invoke(p, k) }
+        waiting[id] = send
+        postDelayed(send, TAP_WAIT)
     }
 }

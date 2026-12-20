@@ -73,7 +73,7 @@ class EditorActivity : Activity() {
         }
         setContentView(web)
         hideSystemBars()
-        web.loadUrl(URL)
+        web.loadUrl(if (intent.getBooleanExtra("ajustes", false)) "$URL&ajustes=1" else URL)
     }
 
     @Deprecated("API antigua, suficiente aquí")

@@ -26,6 +26,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         fun setCounter(id: String, value: Int)
         /** {"action":"check"} busca versión nueva; {"action":"install"} la instala. */
         fun update(json: JSONObject)
+        /** Redes wifi cercanas y guardadas (tarda unos segundos). */
+        fun wifi(): JSONObject
     }
 
     companion object { const val PORT = 7880 }
@@ -114,6 +116,7 @@ class EditorServer(private val ctx: Context, private val api: Api) {
                 api.setCounter(o.optString("id"), o.optInt("value", 0))
                 reply(sock, 200, json("ok", true))
             }
+            method == "GET" && path == "/api/wifi" -> reply(sock, 200, api.wifi().toString().toByteArray())
             method == "POST" && path == "/api/update" -> {
                 api.update(JSONObject(String(body, Charsets.UTF_8).ifBlank { "{}" }))
                 reply(sock, 200, json("ok", true))

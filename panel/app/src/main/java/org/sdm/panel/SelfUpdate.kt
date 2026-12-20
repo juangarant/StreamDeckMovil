@@ -3,6 +3,8 @@ package org.sdm.panel
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.Build
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -27,6 +29,8 @@ object SelfUpdate {
     @Volatile private var lastCheck = 0L
     /** Se llama (en otro hilo) cuando hay una versión más nueva que la instalada. */
     var onAvailable: ((Long) -> Unit)? = null
+    /** Se llama si no se pudo buscar porque no hay red wifi guardada o no conecta. */
+    var onNoWifi: (() -> Unit)? = null
 
     fun installed(ctx: Context): Long {
         val i = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
@@ -49,6 +53,7 @@ object SelfUpdate {
             } catch (e: Exception) {
                 state = e.message ?: e.toString()
                 Diag.log("Actualizaciones: $state")
+                if (state.startsWith("sin internet")) onNoWifi?.invoke()
             } finally { busy = false }
         }
     }
@@ -86,7 +91,7 @@ object SelfUpdate {
      * Guarda una red wifi en Android (como si la añadieras en Ajustes) y busca actualización con ella.
      * La contraseña no se guarda en la configuración de SDM: solo la guarda Android.
      */
-    fun addWifi(ctx: Context, ssid: String, pass: String) {
+    fun addWifi(ctx: Context, ssid: String, pass: String, security: String = "") {
         if (busy || ssid.isBlank()) return
         busy = true
         state = "conectando al wifi"
@@ -96,7 +101,7 @@ object SelfUpdate {
             try {
                 if (!wasOn) { su("svc wifi enable"); Thread.sleep(3000) }
                 val q = { t: String -> "'" + t.replace("'", "'\\''") + "'" }
-                val out = su("cmd wifi connect-network ${q(ssid)} " + (if (pass.isEmpty()) "open" else "wpa2 ${q(pass)}") + " 2>&1")
+                val out = su("cmd wifi connect-network ${q(ssid)} " + (if (pass.isEmpty()) "open" else (if (security == "wpa3") "wpa3" else "wpa2") + " ${q(pass)}") + " 2>&1")
                 Diag.log("Wifi guardado (${ssid}): ${out.trim()}")
                 Thread.sleep(8000)
                 state = ""
@@ -107,6 +112,50 @@ object SelfUpdate {
                 busy = false
             }
             check(ctx, manual = true)
+        }
+    }
+
+    /** Redes wifi guardadas en Android (nombres). */
+    fun savedWifi(): List<String> = su("cmd wifi list-networks 2>/dev/null").lines().drop(1).mapNotNull { l ->
+        val t = l.trim().split(Regex("\\s+"))
+        if (t.size >= 3 && t[0].all { it.isDigit() }) t.subList(1, t.size - 1).joinToString(" ") else null
+    }
+
+    /**
+     * Busca las redes wifi cercanas (enciende el wifi unos segundos si estaba apagado).
+     * {"networks":[{"ssid","signal" 0-4,"security" open|wpa2|wpa3|eap}], "saved":[...]}
+     */
+    fun scan(ctx: Context): JSONObject {
+        val wifi = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        val wasOn = wifi.isWifiEnabled
+        try {
+            if (!wasOn) { su("svc wifi enable"); Thread.sleep(2500) }
+            su("cmd wifi start-scan")
+            Thread.sleep(4000)
+            val best = HashMap<String, Pair<Int, String>>()
+            for (l in su("cmd wifi list-scan-results 2>/dev/null").lines()) {
+                val t = l.trim().split(Regex("\\s+"))
+                if (t.size < 6 || !t[0].contains(':')) continue
+                val rssi = t[2].toIntOrNull() ?: continue
+                val flags = if (t.last().startsWith("[")) t.last() else ""
+                val ssid = t.subList(4, if (flags.isEmpty()) t.size else t.size - 1).joinToString(" ")
+                if (ssid.isBlank()) continue
+                val sec = when {
+                    flags.contains("EAP") -> "eap"
+                    flags.contains("PSK") || flags.contains("WEP") -> "wpa2"
+                    flags.contains("SAE") -> "wpa3"
+                    else -> "open"
+                }
+                if ((best[ssid]?.first ?: -999) < rssi) best[ssid] = rssi to sec
+            }
+            val arr = JSONArray()
+            best.entries.sortedByDescending { it.value.first }.forEach { (ssid, v) ->
+                val bars = when { v.first >= -55 -> 4; v.first >= -67 -> 3; v.first >= -78 -> 2; else -> 1 }
+                arr.put(JSONObject().put("ssid", ssid).put("signal", bars).put("security", v.second))
+            }
+            return JSONObject().put("networks", arr).put("saved", JSONArray(savedWifi()))
+        } finally {
+            if (!wasOn) su("svc wifi disable")
         }
     }
 
