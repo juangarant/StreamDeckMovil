@@ -24,7 +24,7 @@ paths() {
   for f in kbd media; do echo "$f -> $(cat "$D/$f.path" 2>/dev/null)"; done
 }
 
-if [ -e "$C/hid.kbd" ] && [ -e "$C/hid.media" ]; then
+if [ -e "$C/hid.kbd" ] && [ -e "$C/hid.media" ] && [ -e /sys/class/hidg/hidg0 ]; then
   echo "Ya estaba activado ($G, $UDC)"
   paths
   echo OK
@@ -32,8 +32,6 @@ if [ -e "$C/hid.kbd" ] && [ -e "$C/hid.media" ]; then
 fi
 
 echo "Gadget: $G  Config: $C  UDC: $UDC"
-echo "" > "$G/UDC"
-sleep 1
 
 make() {  # nombre protocolo subclase longitud
   F=$G/functions/hid.$1
@@ -46,11 +44,17 @@ make() {  # nombre protocolo subclase longitud
   fi
   [ -e "$C/hid.$1" ] || ln -s "$F" "$C/hid.$1"
 }
+# Primero se enlazan las funciones y DESPUÉS se reengancha el USB: Android vuelve a enganchar
+# por su cuenta en cuanto se para adb, y así siempre lo hace ya con el teclado incluido.
 make kbd 1 1 8 || echo "ERROR creando el teclado"
 make media 0 0 2 || echo "ERROR creando las teclas multimedia"
 
-echo "$UDC" > "$G/UDC"
-sleep 2
+echo "" > "$G/UDC"
+sleep 1
+[ -n "$(cat "$G/UDC")" ] || echo "$UDC" > "$G/UDC"
+i=0
+while [ ! -e /sys/class/hidg/hidg0 ] && [ $i -lt 10 ]; do sleep 1; i=$((i+1)); done
+ls /sys/class/hidg
 paths
 ls -l /dev/hidg* 2>&1
 echo OK
