@@ -32,6 +32,7 @@ class MainActivity : Activity() {
         setContentView(view)
         applyBrightness(d)
         hideSystemBars()
+        Kiosk.setup(this)
 
         link = HostLink(
             port = PORT,
@@ -55,6 +56,7 @@ class MainActivity : Activity() {
             if (k.gotoPage == null) link.send(JSONObject().put("t", "up").put("page", p).put("pos", k.pos))
         }
         view.onEdit = { startActivity(android.content.Intent(this, EditorActivity::class.java)) }
+        view.onKioskMenu = { kioskMenu() }
         view.onSwipePage = { p -> link.send(JSONObject().put("t", "page").put("page", p)) }
         link.start()
     }
@@ -101,6 +103,36 @@ class MainActivity : Activity() {
             }
             "ping" -> link.send(JSONObject().put("t", "pong").put("id", m.opt("id")))
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Kiosk.enter(this)
+    }
+
+    /** Mantener pulsado «Editar» 3 s: salir del kiosco (para usar Android) o quitarlo. */
+    private fun kioskMenu() {
+        if (!Kiosk.isOwner(this)) {
+            android.widget.Toast.makeText(this, "El modo kiosco no está activado", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val opts = if (Kiosk.paused) arrayOf("Volver al modo kiosco", "Abrir Ajustes de Android", "Quitar el modo kiosco del todo")
+                   else arrayOf("Abrir Ajustes de Android", "Quitar el modo kiosco del todo")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Modo kiosco")
+            .setItems(opts) { _, i ->
+                when (opts[i]) {
+                    "Volver al modo kiosco" -> Kiosk.resume(this)
+                    "Abrir Ajustes de Android" -> Kiosk.pauseAndOpenSettings(this)
+                    else -> android.app.AlertDialog.Builder(this)
+                        .setMessage("¿Quitar el modo kiosco? Para volver a activarlo hará falta el ordenador.")
+                        .setPositiveButton("Quitar") { _, _ -> Kiosk.remove(this) }
+                        .setNegativeButton("Cancelar", null)
+                        .show()
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun applyBrightness(d: Deck) {

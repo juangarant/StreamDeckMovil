@@ -48,6 +48,14 @@ class DeckView(ctx: Context) : View(ctx) {
     var onSwipePage: ((Int) -> Unit)? = null
     /** Botón ⚙︎ de abajo a la izquierda: abrir el editor. */
     var onEdit: (() -> Unit)? = null
+    /** Mantener pulsado «Editar» 3 segundos: menú para salir del modo kiosco. */
+    var onKioskMenu: (() -> Unit)? = null
+    private var editTouch = false
+    private val editLong = Runnable {
+        editTouch = false
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        onKioskMenu?.invoke()
+    }
 
     // Gesto de dos dedos para cambiar de página
     private var gesture = false
@@ -366,7 +374,11 @@ class DeckView(ctx: Context) : View(ctx) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 gesture = false
-                if (folder == null && e.y > height - bottom - 6 * dp && e.x < width * 0.18f) { onEdit?.invoke(); return true }
+                if (folder == null && e.y > height - bottom - 6 * dp && e.x < width * 0.18f) {
+                    editTouch = true
+                    postDelayed(editLong, 3000)
+                    return true
+                }
                 if (Build.VERSION.SDK_INT >= 30) requestUnbufferedDispatch(e) // cada toque llega al momento
                 press(e, 0)
             }
@@ -400,11 +412,17 @@ class DeckView(ctx: Context) : View(ctx) {
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                if (editTouch && e.actionMasked == MotionEvent.ACTION_UP) {
+                    editTouch = false
+                    removeCallbacks(editLong)
+                    onEdit?.invoke()
+                    return true
+                }
                 val pk = pressed.remove(e.getPointerId(e.actionIndex))
                 if (pk != null) { invalidate(); onUp?.invoke(pk.first, pk.second) }
                 if (e.actionMasked == MotionEvent.ACTION_UP) gesture = false
             }
-            MotionEvent.ACTION_CANCEL -> { gesture = false; releaseAll() }
+            MotionEvent.ACTION_CANCEL -> { gesture = false; editTouch = false; removeCallbacks(editLong); releaseAll() }
         }
         return true
     }
