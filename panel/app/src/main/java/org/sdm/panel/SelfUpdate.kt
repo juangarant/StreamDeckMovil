@@ -1,6 +1,8 @@
 package org.sdm.panel
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import org.json.JSONArray
@@ -22,7 +24,10 @@ object SelfUpdate {
     /** Última versión publicada (0 = no se sabe). */
     @Volatile var latest = 0L
         private set
-    /** Qué está haciendo: "" (nada), "buscando", "descargando", "instalando" o un error. */
+    /**
+     * Qué está haciendo: "" (nada), "encendiendo el wifi", "conectando al wifi", "buscando",
+     * "descargando 40 %", "instalando" o un error. El editor y el aviso de la pantalla lo muestran tal cual.
+     */
     @Volatile var state = ""
         private set
     @Volatile private var busy = false
@@ -45,15 +50,16 @@ object SelfUpdate {
         state = "buscando"
         thread(name = "sdm-update") {
             try {
-                val v = withWifi(ctx) { get(BASE + "version.txt").toString(Charsets.UTF_8).trim().toLong() }
+                val v = withWifi(ctx, "buscando") { get(BASE + "version.txt").toString(Charsets.UTF_8).trim().toLong() }
                 latest = v
                 state = ""
                 Diag.log("Actualizaciones: publicada $v, instalada ${installed(ctx)}")
+                // Si hay versión nueva, el wifi se queda encendido un rato por si se instala ya.
                 if (v > installed(ctx)) onAvailable?.invoke(v)
             } catch (e: Exception) {
                 state = e.message ?: e.toString()
                 Diag.log("Actualizaciones: $state")
-                if (state.startsWith("sin internet")) onNoWifi?.invoke()
+                if (state.startsWith("sin internet") || state.startsWith("sin red")) onNoWifi?.invoke()
             } finally { busy = false }
         }
     }
@@ -62,11 +68,13 @@ object SelfUpdate {
     fun install(ctx: Context) {
         if (busy) return
         busy = true
-        state = "descargando"
+        state = "preparando"
         thread(name = "sdm-update") {
             try {
                 val f = File(ctx.cacheDir, "sdm-update.apk")
-                withWifi(ctx) { f.writeBytes(get(BASE + "sdm-panel.apk")) }
+                withWifi(ctx, "descargando") {
+                    f.writeBytes(get(BASE + "sdm-panel.apk") { pct -> state = "descargando $pct %" })
+                }
                 val info = ctx.packageManager.getPackageArchiveInfo(f.absolutePath, 0)
                     ?: throw IllegalStateException("la descarga no es una app válida")
                 val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
@@ -77,7 +85,8 @@ object SelfUpdate {
                 // En segundo plano y fuera de la app: al instalar, Android cierra la app.
                 su("cp '${f.absolutePath}' $APK && chmod 644 $APK && " +
                     "(nohup sh -c 'pm install -r $APK > $APK.log 2>&1; rm -f $APK' > /dev/null 2>&1 &)")
-                Thread.sleep(90_000)
+                // pm install tarda unos segundos; si en 60 s la app sigue viva, algo falló.
+                Thread.sleep(60_000)
                 // Si seguimos vivos, algo falló.
                 throw IllegalStateException("no se pudo instalar: " + su("cat $APK.log 2>/dev/null").trim())
             } catch (e: Exception) {
@@ -96,19 +105,16 @@ object SelfUpdate {
         busy = true
         state = "conectando al wifi"
         thread(name = "sdm-wifi") {
-            val wifi = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            val wasOn = wifi.isWifiEnabled
             try {
-                if (!wasOn) { su("svc wifi enable"); Thread.sleep(3000) }
+                acquireWifi(ctx)
                 val q = { t: String -> "'" + t.replace("'", "'\\''") + "'" }
                 val out = su("cmd wifi connect-network ${q(ssid)} " + (if (pass.isEmpty()) "open" else (if (security == "wpa3") "wpa3" else "wpa2") + " ${q(pass)}") + " 2>&1")
                 Diag.log("Wifi guardado (${ssid}): ${out.trim()}")
-                Thread.sleep(8000)
                 state = ""
             } catch (e: Exception) {
                 state = e.message ?: e.toString()
             } finally {
-                if (!wasOn) su("svc wifi disable")
+                releaseWifi()
                 busy = false
             }
             check(ctx, manual = true)
@@ -126,15 +132,8 @@ object SelfUpdate {
      * {"networks":[{"ssid","signal" 0-4,"security" open|wpa2|wpa3|eap}], "saved":[...]}
      */
     fun scan(ctx: Context): JSONObject {
-        val wifi = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        val wasOn = wifi.isWifiEnabled
         try {
-            if (!wasOn) {
-                su("svc wifi enable")
-                // Espera a que el wifi esté encendido de verdad (si no, la búsqueda sale vacía).
-                for (i in 0 until 20) { if (wifi.isWifiEnabled) break; Thread.sleep(500) }
-                Thread.sleep(1500)
-            }
+            acquireWifi(ctx)
             val best = HashMap<String, Pair<Int, String>>()
             var raw = ""
             for (attempt in 0 until 3) {
@@ -152,7 +151,7 @@ object SelfUpdate {
             }
             return JSONObject().put("networks", arr).put("saved", JSONArray(savedWifi()))
         } finally {
-            if (!wasOn) su("svc wifi disable")
+            releaseWifi()
         }
     }
 
@@ -178,32 +177,109 @@ object SelfUpdate {
         }
     }
 
-    /** Enciende el wifi si estaba apagado, espera a tener internet, hace [block] y lo deja como estaba. */
-    private fun <T> withWifi(ctx: Context, block: () -> T): T {
-        val wifi = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        val wasOn = wifi.isWifiEnabled
-        if (!wasOn) su("svc wifi enable")
-        try {
-            var last: Exception? = null
-            // Hasta ~45 s: encender el wifi, conectarse a la red guardada y obtener dirección.
-            repeat(15) {
-                try { return block() } catch (e: Exception) { last = e; Thread.sleep(3000) }
+    // ------------------------------------------------------------------ wifi compartido
+    // Varias tareas pueden usar el wifi a la vez (buscar redes, buscar versión, descargar): se cuenta
+    // quién lo usa y solo se apaga cuando ya nadie lo usa, y solo si lo encendimos nosotros.
+    private val wifiLock = Object()
+    private var wifiUsers = 0
+    private var weTurnedOn = false
+    private var offToken = 0
+
+    private fun wm(ctx: Context) = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+
+    /** Enciende el wifi (si estaba apagado) y espera hasta 10 s a que esté encendido. */
+    private fun acquireWifi(ctx: Context) {
+        val wifi = wm(ctx)
+        synchronized(wifiLock) {
+            wifiUsers++
+            offToken++
+            if (!wifi.isWifiEnabled) {
+                state = "encendiendo el wifi"
+                su("svc wifi enable")
+                weTurnedOn = true
             }
-            throw IllegalStateException(
-                if (!wifi.isWifiEnabled) "no se pudo encender el wifi"
-                else "sin internet por wifi. Elige tu red en Editar → Ajustes (${last?.message})")
-        } finally {
-            if (!wasOn) su("svc wifi disable")
+        }
+        for (i in 0 until 40) { if (wifi.isWifiEnabled) return; Thread.sleep(250) }
+        throw IllegalStateException("no se pudo encender el wifi")
+    }
+
+    /** Deja de usar el wifi; si nadie más lo usa, se apaga tras [lingerMs] (si lo encendimos nosotros). */
+    private fun releaseWifi(lingerMs: Long = 5_000) {
+        val token: Int
+        synchronized(wifiLock) {
+            wifiUsers = maxOf(0, wifiUsers - 1)
+            if (wifiUsers > 0 || !weTurnedOn) return
+            token = ++offToken
+        }
+        thread(isDaemon = true) {
+            Thread.sleep(lingerMs)
+            synchronized(wifiLock) {
+                if (offToken == token && wifiUsers == 0 && weTurnedOn) { su("svc wifi disable"); weTurnedOn = false }
+            }
         }
     }
 
-    private fun get(url: String): ByteArray {
+    /** ¿Hay una red con internet comprobado? */
+    private fun online(ctx: Context): Boolean {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    /**
+     * Enciende el wifi, espera a tener internet (hasta 30 s, mirándolo cada medio segundo), hace [block]
+     * y suelta el wifi. Si hay versión nueva lo deja encendido 2 minutos, por si se instala enseguida.
+     */
+    private fun <T> withWifi(ctx: Context, doing: String, block: () -> T): T {
+        var linger = 5_000L
+        try {
+            acquireWifi(ctx)
+            if (!online(ctx)) {
+                state = "conectando al wifi"
+                var waited = 0
+                while (!online(ctx) && waited < 30_000) { Thread.sleep(500); waited += 500 }
+                if (!online(ctx)) {
+                    throw IllegalStateException(if (SelfUpdate.savedWifi().isEmpty()) "sin red wifi guardada: elige tu red en Editar → Ajustes"
+                        else "sin internet por wifi: comprueba la red en Editar → Ajustes")
+                }
+            }
+            state = doing
+            var last: Exception? = null
+            repeat(3) {
+                try {
+                    val r = block()
+                    if (doing == "buscando" && r is Long && r > installed(ctx)) linger = 120_000
+                    return r
+                } catch (e: Exception) { last = e; Thread.sleep(1000) }
+            }
+            throw IllegalStateException("sin conexión con GitHub (${last?.message})")
+        } finally {
+            releaseWifi(linger)
+        }
+    }
+
+    private fun get(url: String, progress: ((Int) -> Unit)? = null): ByteArray {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 8000; c.readTimeout = 30000
+        c.connectTimeout = 8000; c.readTimeout = 20000
         c.instanceFollowRedirects = true
         try {
             if (c.responseCode != 200) throw IllegalStateException("GitHub respondió ${c.responseCode}")
-            return c.inputStream.use { it.readBytes() }
+            val total = c.contentLengthLong
+            val out = java.io.ByteArrayOutputStream(if (total > 0) total.toInt() else 1 shl 20)
+            val buf = ByteArray(32 * 1024)
+            var lastPct = -1
+            c.inputStream.use { inp ->
+                while (true) {
+                    val n = inp.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    if (progress != null && total > 0) {
+                        val pct = (out.size() * 100L / total).toInt()
+                        if (pct != lastPct) { lastPct = pct; progress(pct) }
+                    }
+                }
+            }
+            return out.toByteArray()
         } finally { c.disconnect() }
     }
 

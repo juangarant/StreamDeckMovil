@@ -1094,7 +1094,7 @@ function drawSettings(keepScroll) {
     h("div", { class: "row" }, h("span", { class: "grow" }, "SDM Panel instalado en el móvil"), h("span", { class: "val" }, appVer || "—")));
   const verSec = h("div", { class: "section" }, h("label", {}, "Versión"), ver);
   if (updInfo) {
-    const busy = ["buscando", "descargando", "instalando", "conectando al wifi"].includes(updInfo.state);
+    const busy = /^(buscando|descargando|instalando|conectando|encendiendo|preparando)/.test(updInfo.state || "");
     const newer = updInfo.latest > appCode;
     ver.append(h("div", { class: "row" }, h("span", { class: "grow" },
       busy ? "⏳ " + updInfo.state[0].toUpperCase() + updInfo.state.slice(1) + "…" : newer ? "🆕 Versión nueva: " + updInfo.latest : updInfo.latest ? "✓ Está al día" : "Sin comprobar"),

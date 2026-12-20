@@ -205,6 +205,49 @@ class MainActivity : Activity() {
             .show()
     }
 
+    /** Ventana con el progreso de la actualización (qué hace y el % de la descarga). */
+    private fun showUpdateProgress(v: Long) {
+        val msg = android.widget.TextView(this).apply {
+            setPadding(64, 32, 64, 16); textSize = 17f; text = "Preparando…"
+        }
+        val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true; setPadding(64, 0, 64, 32)
+        }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; addView(msg); addView(bar)
+        }
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setTitle("Actualizando a la versión $v")
+            .setView(box)
+            .setCancelable(false)
+            .setNegativeButton("Ocultar", null)
+            .show()
+        val tick = object : Runnable {
+            override fun run() {
+                if (!dlg.isShowing) return
+                val st = SelfUpdate.state
+                val pct = Regex("descargando (\\d+) %").find(st)?.groupValues?.get(1)?.toIntOrNull()
+                if (pct != null) { bar.isIndeterminate = false; bar.progress = pct } else bar.isIndeterminate = true
+                msg.text = when {
+                    st.isEmpty() || st == "preparando" -> "Preparando…"
+                    st.startsWith("encendiendo") -> "Encendiendo el wifi…"
+                    st.startsWith("conectando") -> "Conectando al wifi…"
+                    st.startsWith("descargando") -> "Descargando… ${pct ?: 0} %"
+                    st == "instalando" -> "Instalando… la app se cerrará y se volverá a abrir sola en unos segundos."
+                    else -> "⚠️ $st"
+                }
+                val failed = !st.isEmpty() && !Regex("^(preparando|encendiendo|conectando|descargando|instalando|buscando)").containsMatchIn(st)
+                if (failed) {
+                    bar.visibility = View.GONE
+                    dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.text = "Cerrar"
+                    return
+                }
+                main.postDelayed(this, 300)
+            }
+        }
+        main.post(tick)
+    }
+
     /** Aviso en pantalla cuando hay versión nueva (una vez por versión). */
     private var offered = 0L
     private fun offerUpdate(v: Long) {
@@ -215,7 +258,7 @@ class MainActivity : Activity() {
             .setMessage("SDM Panel $v está disponible (tienes la ${appVersion()}). Se descarga por wifi y tarda menos de un minuto.")
             .setPositiveButton("Actualizar") { _, _ ->
                 SelfUpdate.install(this)
-                android.widget.Toast.makeText(this, "Actualizando… la app se reiniciará sola", android.widget.Toast.LENGTH_LONG).show()
+                showUpdateProgress(v)
             }
             .setNegativeButton("Más tarde", null)
             .show()
