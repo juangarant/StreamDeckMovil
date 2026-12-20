@@ -19,19 +19,19 @@ import android.webkit.WebViewClient
 
 /**
  * Editor de teclas dentro del móvil. Es el mismo editor que en el navegador del ordenador:
- * lo sirve SDM Hub y llega por el cable (adb reverse tcp:7879).
+ * lo sirve la propia app (EditorServer, puerto 7880): no hace falta ordenador.
  */
 class EditorActivity : Activity() {
 
     companion object {
-        private const val URL = "http://127.0.0.1:7879/?movil=1"
+        private const val URL = "http://127.0.0.1:7880/?movil=1"
         private const val PICK = 42
         private val OFFLINE = """
             <html><body style="background:#0b0d11;color:#f5f5f7;font-family:sans-serif;display:flex;flex-direction:column;
             align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;gap:14px">
             <div style="font-size:42px">🔌</div>
-            <div style="font-size:20px;font-weight:600">No encuentro SDM Hub</div>
-            <div style="color:#98989f;max-width:420px">Conecta el móvil por cable al ordenador y abre SDM Hub. El editor funciona a través del cable.</div>
+            <div style="font-size:20px;font-weight:600">El editor no ha cargado</div>
+            <div style="color:#98989f;max-width:420px">Toca «Reintentar». Si sigue sin cargar, reinicia el móvil.</div>
             <div style="display:flex;gap:10px;margin-top:8px">
               <button onclick="location.href='$URL'" style="padding:12px 22px;border-radius:12px;border:0;background:#0a84ff;color:#fff;font-size:16px">Reintentar</button>
               <button onclick="SDM.close()" style="padding:12px 22px;border-radius:12px;border:0;background:#2c2c2e;color:#fff;font-size:16px">Volver</button>

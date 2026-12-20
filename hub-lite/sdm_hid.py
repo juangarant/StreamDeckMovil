@@ -11,7 +11,7 @@ import threading
 import time
 
 D = "/data/local/tmp/sdm"
-SETUP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "hid", "hid_setup.sh")
+SETUP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared", "hid_setup.sh")
 
 # Teclado estándar: 8 bytes = modificadores, reservado, 6 teclas.
 KBD_DESC = bytes.fromhex(

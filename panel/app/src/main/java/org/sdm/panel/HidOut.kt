@@ -1,0 +1,200 @@
+package org.sdm.panel
+
+import android.content.Context
+import java.io.File
+import java.io.OutputStream
+import kotlin.concurrent.thread
+
+/**
+ * Teclado USB gestionado por el propio móvil (sin programa en el ordenador).
+ * Necesita root (Magisk): la app abre un `su` y por él activa el teclado y envía cada pulsación.
+ */
+object HidOut {
+    private const val D = "/data/local/tmp/sdm"
+    private const val CTRL = 0x01; private const val SHIFT = 0x02; private const val ALT = 0x04
+    private const val GUI = 0x08; private const val ALTGR = 0x40
+
+    private val KBD_DESC = hex("05010906a101050719e029e715002501750195088102950175088103" +
+        "950575010508190129059102950175039103950675081500256505071900296581" + "00c0")
+    private val MEDIA_DESC = hex("050c0901a1011500" + "26ff031900" + "2aff0375109501" + "8100c0")
+
+    val MEDIA = mapOf("play_pause" to 0xCD, "next" to 0xB5, "previous" to 0xB6,
+        "volume_up" to 0xE9, "volume_down" to 0xEA, "mute" to 0xE2)
+    private val MODS = mapOf("ctrl" to CTRL, "control" to CTRL, "shift" to SHIFT, "alt" to ALT, "option" to ALT,
+        "cmd" to GUI, "command" to GUI, "win" to GUI, "super" to GUI, "meta" to GUI, "altgr" to ALTGR, "alt_gr" to ALTGR)
+    private val KEYS = HashMap<String, Int>().apply {
+        for (i in 0 until 26) put(('a' + i).toString(), 0x04 + i)
+        for (i in 1..9) put(i.toString(), 0x1E + i - 1)
+        put("0", 0x27)
+        putAll(mapOf("enter" to 0x28, "return" to 0x28, "esc" to 0x29, "escape" to 0x29, "backspace" to 0x2A,
+            "tab" to 0x2B, "space" to 0x2C, "capslock" to 0x39, "caps_lock" to 0x39, "printscreen" to 0x46,
+            "print_screen" to 0x46, "scrolllock" to 0x47, "pause" to 0x48, "insert" to 0x49, "home" to 0x4A,
+            "pageup" to 0x4B, "page_up" to 0x4B, "delete" to 0x4C, "del" to 0x4C, "end" to 0x4D,
+            "pagedown" to 0x4E, "page_down" to 0x4E, "right" to 0x4F, "left" to 0x50, "down" to 0x51,
+            "up" to 0x52, "menu" to 0x65))
+        for (i in 1..12) put("f$i", 0x3A + i - 1)
+        for (i in 13..24) put("f$i", 0x68 + i - 13)
+    }
+
+    @Volatile var ready = false
+        private set
+    @Volatile var problem = "Iniciando…"
+        private set
+    /** Ordenador de destino: cambia los símbolos del texto (Opción en Mac, AltGr en Windows/Linux). */
+    @Volatile var mac = false
+        set(v) { if (field != v) { field = v; layout = spanish(v) } }
+    private var layout = spanish(false)
+    private var proc: Process? = null
+    private var out: OutputStream? = null
+    private var paths = mapOf("kbd" to "/dev/hidg0", "media" to "/dev/hidg1")
+    private val lock = Any()
+    @Volatile private var starting = false
+
+    private fun hex(s: String) = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+
+    /** Activa el teclado USB en segundo plano (idempotente; se puede llamar a menudo). */
+    fun start(ctx: Context) {
+        if (ready || starting || System.currentTimeMillis() - lastTry < 30_000) return
+        starting = true
+        lastTry = System.currentTimeMillis()
+        thread(name = "sdm-hid") {
+            try { setup(ctx) } catch (e: Exception) { ready = false; problem = "Sin root (instala Magisk): ${e.message}" }
+            if (ready) lastTry = 0
+            starting = false
+        }
+    }
+    @Volatile private var lastTry = 0L
+
+    private fun setup(ctx: Context) {
+        val dir = File(ctx.filesDir, "hid").apply { mkdirs() }
+        File(dir, "kbd.desc").writeBytes(KBD_DESC)
+        File(dir, "media.desc").writeBytes(MEDIA_DESC)
+        ctx.assets.open("hid_setup.sh").use { i -> File(dir, "hid_setup.sh").outputStream().use { i.copyTo(it) } }
+        synchronized(lock) { try { proc?.destroy() } catch (_: Exception) {} }
+        val p = ProcessBuilder("su").redirectErrorStream(true).start()
+        val w = p.outputStream
+        w.write(("mkdir -p $D && cp ${dir.absolutePath}/* $D/ && sh $D/hid_setup.sh 2>&1; echo __FIN__\n").toByteArray())
+        w.flush()
+        val reader = p.inputStream.bufferedReader()
+        val found = HashMap<String, String>()
+        var ok = false
+        val log = StringBuilder()
+        while (true) {
+            val line = reader.readLine() ?: break
+            if (line == "__FIN__") break
+            log.append(line).append('\n')
+            Regex("^(kbd|media) -> (/dev/hidg\\d+)$").find(line.trim())?.let { found[it.groupValues[1]] = it.groupValues[2] }
+            if (line.trim() == "OK") ok = true
+        }
+        if (!ok || found.size < 2) {
+            p.destroy()
+            ready = false
+            problem = if (log.contains("Permission denied") || log.isBlank()) "Sin permiso de root" else "No se pudo activar: $log"
+            return
+        }
+        // A partir de aquí el `su` queda abierto solo para enviar pulsaciones; su salida se descarta.
+        thread(name = "sdm-hid-drain", isDaemon = true) {
+            try { reader.forEachLine { if (it.contains("__GONE__")) { ready = false; problem = "El teclado USB se ha reiniciado" } } } catch (_: Exception) {}
+            ready = false
+        }
+        synchronized(lock) { proc = p; out = w; paths = found }
+        problem = ""
+        ready = true
+    }
+
+    /** Comprueba que Android no haya reiniciado el USB (p. ej. al cambiar el modo USB); si es así, se reactiva. */
+    fun check(ctx: Context) {
+        if (!ready) { start(ctx); return }
+        synchronized(lock) {
+            try { out?.write("[ -e /sys/class/hidg/hidg0 ] || echo __GONE__\n".toByteArray()); out?.flush() } catch (_: Exception) { ready = false }
+        }
+    }
+
+    // ---------------------------------------------------------------- envío
+
+    private fun write(dev: String, reports: List<ByteArray>) {
+        val sb = StringBuilder()
+        val path = paths[dev] ?: return
+        for (r in reports) {
+            sb.append("printf '")
+            for (b in r) sb.append('\\').append(String.format("%03o", b.toInt() and 0xFF))
+            sb.append("' > ").append(path).append(" 2>/dev/null\n")
+        }
+        synchronized(lock) {
+            val o = out ?: throw IllegalStateException("teclado USB no activo")
+            try { o.write(sb.toString().toByteArray()); o.flush() } catch (e: Exception) { ready = false; throw IllegalStateException("teclado USB desconectado") }
+        }
+    }
+
+    private fun kbd(mods: Int, codes: List<Int> = emptyList()): ByteArray {
+        val b = ByteArray(8)
+        b[0] = mods.toByte()
+        codes.take(6).forEachIndexed { i, c -> b[2 + i] = c.toByte() }
+        return b
+    }
+
+    private fun combo(c: String): Pair<Int, List<Int>> {
+        var mods = 0
+        val codes = ArrayList<Int>()
+        for (raw in c.split("+")) {
+            val part = raw.trim().lowercase()
+            if (part.isEmpty()) continue
+            val m = MODS[part]
+            val k = KEYS[part]
+            val l = layout[part]
+            when {
+                m != null -> mods = mods or m
+                k != null -> codes.add(k)
+                l != null && l.size == 1 -> { mods = mods or l[0].first; codes.add(l[0].second) }
+                else -> throw IllegalArgumentException("tecla desconocida: $part")
+            }
+        }
+        return mods to codes
+    }
+
+    fun hotkey(c: String) { val (m, k) = combo(c); write("kbd", listOf(kbd(m, k), kbd(0))) }
+    fun hold(c: String, down: Boolean) { val (m, k) = combo(c); write("kbd", listOf(if (down) kbd(m, k) else kbd(0))) }
+    fun media(key: String) {
+        val u = MEDIA[key] ?: throw IllegalArgumentException("tecla multimedia desconocida: $key")
+        write("media", listOf(byteArrayOf((u and 0xFF).toByte(), (u shr 8).toByte()), ByteArray(2)))
+    }
+    fun text(t: String) {
+        val reports = ArrayList<ByteArray>()
+        for (ch in t) {
+            val seq = layout[ch.toString()] ?: continue
+            for ((m, c) in seq) { reports.add(kbd(m, listOf(c))); reports.add(kbd(0)) }
+        }
+        write("kbd", reports)
+    }
+
+    /** Carácter → pulsaciones (modificadores, tecla) con el teclado en español (España). */
+    private fun spanish(mac: Boolean): Map<String, List<Pair<Int, Int>>> {
+        val ag = if (mac) ALT else ALTGR
+        val m = HashMap<String, List<Pair<Int, Int>>>()
+        for ((name, code) in KEYS) if (name.length == 1) {
+            m[name] = listOf(0 to code)
+            if (name[0].isLetter()) m[name.uppercase()] = listOf(SHIFT to code)
+        }
+        m[" "] = listOf(0 to 0x2C); m["\n"] = listOf(0 to 0x28); m["\t"] = listOf(0 to 0x2B)
+        m["ñ"] = listOf(0 to 0x33); m["Ñ"] = listOf(SHIFT to 0x33); m["ç"] = listOf(0 to 0x31); m["Ç"] = listOf(SHIFT to 0x31)
+        "!\"·$%&/()=".forEachIndexed { i, c -> m[c.toString()] = listOf(SHIFT to (if (i == 9) 0x27 else 0x1E + i)) }
+        val simple = listOf(
+            "'" to (0 to 0x2D), "?" to (SHIFT to 0x2D), "¡" to (0 to 0x2E), "¿" to (SHIFT to 0x2E),
+            "+" to (0 to 0x30), "*" to (SHIFT to 0x30), "," to (0 to 0x36), ";" to (SHIFT to 0x36),
+            "." to (0 to 0x37), ":" to (SHIFT to 0x37), "-" to (0 to 0x38), "_" to (SHIFT to 0x38),
+            "<" to (0 to 0x64), ">" to (SHIFT to 0x64), "º" to (0 to 0x35), "ª" to (SHIFT to 0x35),
+            "\\" to (ag to 0x35), "|" to (ag to 0x1E), "@" to (ag to 0x1F), "#" to (ag to 0x20),
+            "€" to (ag to 0x08), "¬" to (ag to 0x23), "[" to (ag to 0x2F), "]" to (ag to 0x30),
+            "{" to (ag to 0x34), "}" to (ag to 0x31), "~" to (if (mac) ag to 0x33 else ag to 0x21))
+        for ((c, k) in simple) m[c] = listOf(k)
+        val dead = listOf((0 to 0x34) to "áéíóú", (0 to 0x2F) to "àèìòù", (SHIFT to 0x34) to "äëïöü", (SHIFT to 0x2F) to "âêîôû")
+        for ((d, vowels) in dead) vowels.forEachIndexed { i, v ->
+            val base = KEYS["aeiou"[i].toString()]!!
+            m[v.toString()] = listOf(d, 0 to base)
+            m[v.uppercase()] = listOf(d, SHIFT to base)
+        }
+        m["´"] = listOf(0 to 0x34, 0 to 0x2C); m["`"] = listOf(0 to 0x2F, 0 to 0x2C)
+        m["^"] = listOf(SHIFT to 0x2F, 0 to 0x2C); m["¨"] = listOf(SHIFT to 0x34, 0 to 0x2C)
+        return m
+    }
+}

@@ -358,11 +358,16 @@ class Session:
                 log(f"Tu configuración tiene un error y no se ha cargado: {e}")
                 self.cfg = phone
                 return
-            if self.cfg != phone:
+            if self.cfg == phone:
+                log("El móvil ya tiene la misma configuración.")
+            elif phone.get("pages") and phone.get("saved", 0) >= self.cfg.get("saved", 0):
+                # El móvil manda: se puede editar en él sin ordenador; aquí se guarda una copia.
+                write_atomic(self.path, phone)
+                self.cfg = phone
+                log("Configuración del móvil copiada a este ordenador.")
+            else:
                 self.send({"t": "layout", "layout": self.cfg})
                 log("Configuración de este ordenador enviada al móvil.")
-            else:
-                log("El móvil ya tiene la misma configuración.")
         else:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             with open(self.path, "w", encoding="utf-8") as f:
@@ -509,6 +514,33 @@ class Session:
             except Exception as e:
                 log(f"Error en la tecla (página {page + 1}, posición {pos}): {e}")
 
+    def answer(self, m):
+        """Peticiones del editor del móvil: probar una tecla o leer las escenas de OBS."""
+        try:
+            if m["t"] == "test":
+                a = m.get("action") or {}
+                self.actions.run(a, self.cfg)
+                if a.get("hold") or a.get("ptt"):
+                    time.sleep(0.4)
+                    self.actions.run(a, self.cfg, "up")
+                self.send({"t": "test_result", "id": m.get("id")})
+            else:
+                obs_cfg = self.cfg.get("obs", {})
+                scenes = self.actions.obs.request(obs_cfg, "GetSceneList")
+                inputs = self.actions.obs.request(obs_cfg, "GetInputList")
+                if scenes is None:
+                    self.send({"t": "obs_list", "id": m.get("id"),
+                               "error": "OBS no está abierto o no tiene activado el servidor WebSocket"})
+                else:
+                    self.send({"t": "obs_list", "id": m.get("id"),
+                               "scenes": [x["sceneName"] for x in reversed(scenes.get("scenes", []))],
+                               "inputs": [x["inputName"] for x in (inputs or {}).get("inputs", [])]})
+        except Exception as e:
+            try:
+                self.send({"t": "test_result" if m["t"] == "test" else "obs_list", "id": m.get("id"), "error": str(e)})
+            except OSError:
+                pass
+
     def run(self):
         f = self.sock.makefile("r", encoding="utf-8")
         self.sock.settimeout(5)
@@ -536,6 +568,13 @@ class Session:
                     self.jobs.put((m["page"], m["pos"], t))
                 elif t == "error":
                     log(f"El móvil informa de un error: {m.get('msg')}")
+                elif t == "layout_changed" and isinstance(m.get("layout"), dict):
+                    # Editado en el móvil: se guarda la copia del ordenador.
+                    self.cfg = m["layout"]
+                    write_atomic(self.path, self.cfg)
+                    log("Cambio hecho en el móvil → guardado en este ordenador.")
+                elif t in ("test", "obs_list"):
+                    threading.Thread(target=self.answer, args=(m,), daemon=True).start()
         finally:
             self.alive = False
             STATE["connected"] = False
@@ -595,7 +634,7 @@ def make_editor(path, actions):
             if not self.safe():
                 return
             if self.path.split("?")[0] in ("/", "/index.html"):
-                with open(os.path.join(HERE, "editor.html"), "rb") as f:
+                with open(os.path.join(HERE, "..", "shared", "editor.html"), "rb") as f:
                     self.reply(200, f.read(), "text/html; charset=utf-8")
             elif self.path == "/api/config":
                 self.reply(200, self.load())

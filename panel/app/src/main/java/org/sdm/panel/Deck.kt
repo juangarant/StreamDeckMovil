@@ -25,12 +25,14 @@ class Key(
     val image: Bitmap?,
     /** Si la tecla es una carpeta, índice de la página que contiene. */
     val folderPage: Int?,
+    /** La acción completa (JSON), para ejecutarla en el propio móvil sin ordenador. */
+    val action: JSONObject? = null,
 ) {
     companion object { const val BACK = -2 }
 }
 
 /** Estado en vivo que manda el ordenador (p. ej. «grabando»): resalta la tecla y puede cambiar su texto o icono. */
-class KeyState(val on: Boolean, val label: String?, val icon: String?)
+data class KeyState(val on: Boolean, val label: String?, val icon: String?)
 
 class Page(val name: String, val keys: List<Key>, val isFolder: Boolean)
 
@@ -68,6 +70,7 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String,
                             gotoPage = goto,
                             image = image(k.optString("image", "")),
                             folderPage = if (action != null && action.optString("type") == "folder") action.optInt("page", 0) - 1 else null,
+                            action = action,
                         )
                     )
                 }

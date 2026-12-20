@@ -13,7 +13,7 @@ android {
         targetSdk = 34
         // En GitHub cada compilación sube el número de versión; así SDM Hub sabe si hay una nueva.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.plus(100) ?: 2
-        versionName = "0.7.0"
+        versionName = "0.8.0"
     }
 
     // Clave de depuración fija (pública a propósito) para que cada APK nuevo
@@ -30,6 +30,9 @@ android {
     buildTypes {
         getByName("debug") { signingConfig = signingConfigs.getByName("debug") }
     }
+
+    // El editor y el script del teclado USB se comparten con SDM Hub (carpeta shared/ del repositorio).
+    sourceSets["main"].assets.srcDirs("src/main/assets", "../../shared")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

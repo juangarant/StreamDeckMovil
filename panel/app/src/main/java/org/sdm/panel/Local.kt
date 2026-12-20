@@ -1,0 +1,94 @@
+package org.sdm.panel
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+
+/**
+ * Acciones que el móvil ejecuta él solo, sin programa en el ordenador:
+ * atajos, texto y multimedia por el teclado USB; OBS mediante sus atajos de teclado; contador y reloj.
+ */
+class Local(private val ctx: Context) {
+    private val pool = Executors.newSingleThreadExecutor()
+    private val countersFile = File(ctx.filesDir, "contadores.json")
+    private val counters: JSONObject = try { JSONObject(countersFile.readText()) } catch (_: Exception) { JSONObject() }
+    /** Último error para mostrarlo en el editor («Probar»). */
+    @Volatile var lastError: String? = null
+
+    /** El contador y el reloj siempre los lleva el móvil (también con SDM Hub conectado). */
+    fun isPhoneOnly(a: JSONObject?) = a?.optString("type") in setOf("counter", "clock")
+
+    fun counter(id: String) = counters.optInt(id, 0)
+
+    @Synchronized fun setCounter(id: String, value: Int) {
+        counters.put(id, value)
+        try { countersFile.writeText(counters.toString()) } catch (_: Exception) {}
+    }
+
+    /** phase: "down" al tocar, "up" al soltar (teclas de «mantener pulsado»). Se ejecuta en orden, en segundo plano. */
+    fun run(a: JSONObject, cfg: JSONObject, phase: String, keyId: String, done: ((String?) -> Unit)? = null) {
+        pool.execute {
+            lastError = try { exec(a, cfg, phase, keyId); null } catch (e: Exception) { e.message ?: e.toString() }
+            done?.invoke(lastError)
+        }
+    }
+
+    private fun exec(a: JSONObject, cfg: JSONObject, phase: String, keyId: String) {
+        HidOut.mac = cfg.optString("ordenador") == "mac"
+        val t = a.optString("type")
+        val hold = a.optBoolean("hold") || a.optBoolean("ptt")
+        if (phase == "up" && !hold) return
+        val needsHid = t in setOf("hotkey", "text", "media", "obs")
+        if (needsHid && !HidOut.ready) {
+            HidOut.start(ctx)
+            throw IllegalStateException("teclado USB no activo (${HidOut.problem})")
+        }
+        when (t) {
+            "hotkey" -> {
+                val combo = if (HidOut.mac && a.optString("mac").isNotEmpty()) a.optString("mac") else a.optString("keys")
+                if (a.optBoolean("hold")) HidOut.hold(combo, phase == "down") else HidOut.hotkey(combo)
+            }
+            "text" -> HidOut.text(a.optString("text"))
+            "media" -> HidOut.media(a.optString("key"))
+            "obs" -> {
+                // Sin red con el ordenador, OBS se controla con sus atajos: cada acción tiene su combinación.
+                val combo = a.optString("hotkey")
+                if (combo.isEmpty()) throw IllegalStateException("esta tecla de OBS no tiene atajo asignado (ábrela en el editor)")
+                if (a.optBoolean("ptt")) HidOut.hold(combo, phase == "down") else HidOut.hotkey(combo)
+            }
+            "counter" -> setCounter(keyId, counter(keyId) + a.optInt("step", 1))
+            "multi" -> {
+                val steps = a.optJSONArray("actions") ?: return
+                for (i in 0 until steps.length()) {
+                    val st = steps.optJSONObject(i) ?: continue
+                    if (st.optString("type") == "wait") { Thread.sleep(st.optLong("ms", 500)); continue }
+                    exec(st, cfg, "down", keyId)
+                    Thread.sleep(a.optLong("delay_ms", 50))
+                }
+            }
+            "clock", "folder", "page", "" -> {}
+            "url", "command", "sound" -> throw IllegalStateException("esta acción todavía necesita SDM Hub en el ordenador")
+            else -> throw IllegalStateException("tipo de acción desconocido: $t")
+        }
+    }
+
+    /** Estados que calcula el móvil: el número del contador y la hora del reloj. */
+    fun states(deck: Deck): Map<String, KeyState> {
+        val out = HashMap<String, KeyState>()
+        val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        deck.pages.forEachIndexed { pi, p ->
+            for (k in p.keys) {
+                val id = "$pi:${k.pos}"
+                when (k.action?.optString("type")) {
+                    "counter" -> out[id] = KeyState(false, null, counter(id).toString())
+                    "clock" -> out[id] = KeyState(false, null, hhmm)
+                }
+            }
+        }
+        return out
+    }
+}

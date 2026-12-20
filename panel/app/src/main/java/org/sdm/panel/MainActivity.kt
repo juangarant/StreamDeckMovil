@@ -21,6 +21,15 @@ class MainActivity : Activity() {
     private lateinit var link: HostLink
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var deck: Deck? = null
+    private lateinit var local: Local
+    private lateinit var editor: EditorServer
+    /** SDM Hub conectado por el cable: si está, él ejecuta OBS (con estados en vivo); si no, todo lo hace el móvil. */
+    @Volatile private var hub = false
+    @Volatile private var hubStates: Map<String, KeyState> = emptyMap()
+    private var ticks = 0
+    private var lastToast = 0L
+    /** Peticiones del editor que espera respuesta de SDM Hub (lista de OBS, probar tecla). */
+    private val waiting = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ArrayBlockingQueue<JSONObject>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,6 +42,10 @@ class MainActivity : Activity() {
         applyBrightness(d)
         hideSystemBars()
         Kiosk.setup(this)
+        local = Local(this)
+        HidOut.start(this)
+        editor = EditorServer(this, editorApi())
+        editor.start()
 
         link = HostLink(
             port = PORT,
@@ -41,24 +54,118 @@ class MainActivity : Activity() {
                     .put("page", view.page).put("version", appVersion()).put("layout", JSONObject(deck!!.raw))
             },
             onMessage = { m -> main.post { handle(m) } },
-            onConnected = { c -> main.post { view.connected = c; if (!c) view.states = emptyMap() } },
+            onConnected = { c -> main.post { hub = c; view.connected = c || HidOut.ready; view.invalidate(); if (!c) hubStates = emptyMap(); refreshStates() } },
         )
         view.onDown = { p, k ->
             val goto = k.gotoPage
             if (goto != null) {
                 if (goto == Key.BACK) view.back() else view.showPage(goto)
                 link.send(JSONObject().put("t", "page").put("page", view.page))
-            } else {
+            } else if (hub && !local.isPhoneOnly(k.action)) {
                 link.send(JSONObject().put("t", "down").put("page", p).put("pos", k.pos))
+            } else {
+                runLocal(k, p, "down")
             }
         }
         view.onUp = { p, k ->
-            if (k.gotoPage == null) link.send(JSONObject().put("t", "up").put("page", p).put("pos", k.pos))
+            if (k.gotoPage == null) {
+                if (hub && !local.isPhoneOnly(k.action)) link.send(JSONObject().put("t", "up").put("page", p).put("pos", k.pos))
+                else runLocal(k, p, "up")
+            }
         }
         view.onEdit = { startActivity(android.content.Intent(this, EditorActivity::class.java)) }
         view.onKioskMenu = { kioskMenu() }
         view.onSwipePage = { p -> link.send(JSONObject().put("t", "page").put("page", p)) }
         link.start()
+        main.postDelayed(ticker, 1000)
+    }
+
+    /** Cada segundo: reloj y contadores; cada 5 s, comprueba que el teclado USB siga activo. */
+    private val ticker = object : Runnable {
+        override fun run() {
+            refreshStates()
+            // Punto verde: el teclado USB está activo (o SDM Hub conectado).
+            val on = hub || HidOut.ready
+            if (view.connected != on) { view.connected = on; view.invalidate() }
+            if (++ticks % 5 == 0) HidOut.check(this@MainActivity)
+            main.postDelayed(this, 1000)
+        }
+    }
+
+    private fun refreshStates() {
+        val d = deck ?: return
+        val merged = HashMap(hubStates)
+        merged.putAll(local.states(d))
+        if (merged != view.states) view.states = merged
+    }
+
+    private fun cfg(): JSONObject = try { JSONObject(deck!!.raw) } catch (_: Exception) { JSONObject() }
+
+    private fun runLocal(k: Key, p: Int, phase: String) {
+        val a = k.action ?: return
+        local.run(a, cfg(), phase, "$p:${k.pos}") { err ->
+            main.post {
+                refreshStates()
+                val now = System.currentTimeMillis()
+                if (err != null && now - lastToast > 4000) {
+                    lastToast = now
+                    android.widget.Toast.makeText(this, err, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    /** Pide algo a SDM Hub y espera la respuesta (máx. 5 s). */
+    private fun askHub(msg: JSONObject): JSONObject? {
+        if (!hub) return null
+        val id = java.util.UUID.randomUUID().toString()
+        val q = java.util.concurrent.ArrayBlockingQueue<JSONObject>(1)
+        waiting[id] = q
+        link.send(msg.put("id", id))
+        return try { q.poll(5, java.util.concurrent.TimeUnit.SECONDS) } finally { waiting.remove(id) }
+    }
+
+    private fun applyDeck(d: Deck) {
+        Store.save(this, d)
+        deck = d
+        main.post { view.deck = d; applyBrightness(d); refreshStates() }
+    }
+
+    private fun editorApi() = object : EditorServer.Api {
+        override fun config() = deck?.raw ?: "{}"
+        override fun saveConfig(json: JSONObject): String? {
+            val d = Deck.parse(json.toString())
+            applyDeck(d)
+            if (hub) link.send(JSONObject().put("t", "layout_changed").put("layout", JSONObject(d.raw)))
+            return null
+        }
+        override fun status(): JSONObject {
+            val os = cfg().optString("ordenador")
+            return JSONObject().put("connected", true).put("phone", true).put("hub", hub)
+                .put("hid", HidOut.ready).put("hid_problem", HidOut.problem)
+                .put("system", when (os) { "mac" -> "Darwin"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "" })
+                .put("build", appVersion().toString())
+        }
+        override fun test(a: JSONObject): String? {
+            if (hub && !local.isPhoneOnly(a)) {
+                val r = askHub(JSONObject().put("t", "test").put("action", a)) ?: return "SDM Hub no responde"
+                return r.optString("error").ifEmpty { null }
+            }
+            val q = java.util.concurrent.ArrayBlockingQueue<String>(1)
+            local.run(a, cfg(), "down", "test") { q.offer(it ?: "") }
+            val err = q.poll(5, java.util.concurrent.TimeUnit.SECONDS)?.ifEmpty { null }
+            if (err == null && (a.optBoolean("hold") || a.optBoolean("ptt"))) {
+                Thread.sleep(400)
+                local.run(a, cfg(), "up", "test")
+            }
+            return err
+        }
+        override fun obs(): JSONObject {
+            val r = askHub(JSONObject().put("t", "obs_list"))
+                ?: return JSONObject().put("error", "Sin SDM Hub, OBS se controla con sus atajos de teclado").put("standalone", true)
+            return r
+        }
+        override fun setCounter(id: String, value: Int) { local.setCounter(id, value); main.post { refreshStates() } }
     }
 
     private fun handle(m: JSONObject) {
@@ -88,8 +195,10 @@ class MainActivity : Activity() {
                         if (s.has("icon")) s.optString("icon") else null,
                     )
                 }
-                view.states = map
+                hubStates = map
+                refreshStates()
             }
+            "obs_list", "test_result" -> waiting[m.optString("id")]?.offer(m)
             "update" -> {
                 val data = m.optString("apk")
                 if (data.isEmpty()) return
@@ -168,6 +277,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(ticker)
+        editor.stop()
         link.stop()
         super.onDestroy()
     }

@@ -299,6 +299,28 @@ const OBS_OPS = [
   { r: "ToggleSourceVisibility", n: "Mostrar / ocultar una fuente…", s: "Fuente", i: "👁️", field: "sourceName", list: "inputs" },
   { r: "TriggerStudioModeTransition", n: "Transición (modo estudio)", s: "Transición", i: "🔀" },
 ];
+// Sin red con el ordenador, cada acción de OBS se hace con un atajo que hay que asignar una vez en OBS.
+const OBS_HOTKEYS = [...Array(12)].map((_, i) => `ctrl+alt+shift+f${i + 1}`).concat([...Array(9)].map((_, i) => `ctrl+alt+shift+${i + 1}`));
+const OBS_WHERE = {
+  ToggleStream: "«Iniciar transmisión» y «Detener transmisión»", ToggleRecord: "«Iniciar grabación» y «Detener grabación»",
+  ToggleRecordPause: "«Pausar grabación» y «Reanudar grabación»", SaveReplayBuffer: "«Guardar repetición»",
+  ToggleVirtualCam: "«Iniciar cámara virtual» y «Detener cámara virtual»", SetCurrentProgramScene: "«Cambiar a escena», en el apartado de esa escena",
+  ToggleInputMute: "«Silenciar» y «Activar sonido», en el apartado de ese audio (o «Pulsar para hablar» si usas esa opción)",
+  ToggleSourceVisibility: "«Mostrar» y «Ocultar» de esa fuente, en el apartado de su escena", TriggerStudioModeTransition: "«Transición» (modo estudio)",
+};
+function obsSig(a) { return a.request + "|" + JSON.stringify(a.data || {}) + (a.ptt ? "|ptt" : ""); }
+// Da a cada acción de OBS distinta su propio atajo (la misma acción en dos teclas comparte atajo).
+function ensureObsHotkey(a) {
+  const all = [];
+  const walk = x => { if (!x) return; if (x.type === "obs") all.push(x); if (x.type === "multi") (x.actions || []).forEach(walk); };
+  cfg.pages.forEach(p => p.keys.forEach(k => walk(k.action)));
+  const same = all.find(x => x !== a && x.hotkey && obsSig(x) === obsSig(a));
+  if (same) { if (a.hotkey !== same.hotkey) { a.hotkey = same.hotkey; save(); } return; }
+  const used = new Set(all.filter(x => x !== a && obsSig(x) !== obsSig(a)).map(x => x.hotkey));
+  if (a.hotkey && !used.has(a.hotkey)) return;
+  a.hotkey = OBS_HOTKEYS.find(c => !used.has(c)) || OBS_HOTKEYS[0];
+  save();
+}
 const MEDIA = [
   { k: "play_pause", n: "Reproducir / pausar", i: "⏯️" }, { k: "next", n: "Siguiente", i: "⏭️" },
   { k: "previous", n: "Anterior", i: "⏮️" }, { k: "volume_up", n: "Subir volumen", i: "🔊" },
@@ -308,7 +330,7 @@ const MEDIA = [
 const PHONE = /SDMPanel/.test(navigator.userAgent) || location.search.includes("movil");
 if (PHONE) document.body.classList.add("phone");
 let build = "", pendingReload = false;
-let cfg = null, page = 0, editing = null, sheetMode = null, system = "";
+let cfg = null, page = 0, editing = null, sheetMode = null, system = "", hubOn = !PHONE;
 let history = [], future = [], lastTag = null, lastTime = 0, saveTimer = null, obsCache = null;
 const $ = (s, el = document) => el.querySelector(s);
 const h = (tag, props = {}, ...kids) => {
@@ -351,6 +373,7 @@ async function load() {
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
+    cfg.saved = Date.now();
     const r = await api("PUT", "/api/config", cfg).catch(() => ({ error: "sin conexión con SDM Hub" }));
     if (!r.ok) toast("No se ha podido guardar: " + r.error);
     else if (Date.now() > importantUntil) toast("Guardado ✓");
@@ -362,8 +385,15 @@ async function status() {
     // SDM Hub se ha actualizado solo: recargamos el editor (si no estás a mitad de editar una tecla).
     if (s.build) { if (build && s.build !== build) pendingReload = true; build = s.build; }
     if (pendingReload && !$("#sheet").classList.contains("open")) { location.reload(); return; }
-    const el = $("#status"); el.classList.toggle("on", s.connected);
-    $(".txt", el).textContent = s.connected ? "Móvil conectado" : "Móvil sin conectar";
+    const el = $("#status");
+    if (s.phone) {
+      hubOn = !!s.hub;
+      el.classList.toggle("on", !!s.hid);
+      $(".txt", el).textContent = s.hid ? "Teclado USB activo" : "Teclado USB no activo";
+    } else {
+      el.classList.toggle("on", s.connected);
+      $(".txt", el).textContent = s.connected ? "Móvil conectado" : "Móvil sin conectar";
+    }
   } catch { $(".txt", $("#status")).textContent = "SDM Hub cerrado"; $("#status").classList.remove("on"); }
 }
 
@@ -708,12 +738,27 @@ function actionDetail(k) {
   const auto = new Set(["", "Atajo", "Texto", "Web", "Programa", "Página", "Sonido", "Varias", "Play / Pausa", ...OBS_OPS.map(o => o.s), ...MEDIA.map(m => m.n)]);
   const smart = (label, icon) => { if (auto.has(k.label || "")) { k.label = label; k.icon = icon; } };
   if (a.type === "obs") {
+    ensureObsHotkey(a);
     const op = OBS_OPS.find(o => o.r === a.request) || OBS_OPS[0];
+    const hk = h("div", { class: "section", style: "margin-top:12px" }, h("label", {}, "Atajo para OBS (sin ordenador)"),
+      h("div", { class: "card" }, h("div", { class: "row" }, h("span", { class: "grow" }, ...caps(a.hotkey)),
+        h("button", { class: "mini", onclick: () => testAction({ type: "hotkey", keys: a.hotkey }) }, "Enviar"))),
+      h("p", { class: "note" }, `Una sola vez: en OBS → Ajustes → Atajos, busca ${OBS_WHERE[op.r] || "esta acción"}, haz clic en su casilla y toca «Enviar». ` +
+        "Así el móvil controla OBS sin instalar nada en el ordenador." + (hubOn ? " Con SDM Hub abierto se usa la conexión directa (y verás los estados en vivo)." : "")));
     const box = h("div", {}, pickList(OBS_OPS, o => o.r === a.request, o => upd(() => {
       k.action = { type: "obs", request: o.r }; if (o.field) k.action.data = { [o.field]: "" };
       smart(o.s, o.i);
     })));
-    if (op.field) {
+    if (op.field && !hubOn) {
+      // Sin SDM Hub no se puede leer la lista de OBS: se escribe el nombre (solo para saber qué atajo es).
+      const what = op.field === "sceneName" ? "Escena" : op.field === "inputName" ? "Audio" : "Fuente";
+      box.append(h("div", { class: "section", style: "margin-top:12px" }, h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, what),
+        h("input", { id: "f-obsname", type: "text", placeholder: "Nombre en OBS", value: (a.data || {})[op.field] || "",
+          oninput: e => upd(() => { k.action.data = { [op.field]: e.target.value }; if (op.field === "sceneName") k.label = e.target.value; }, "obsname") })))));
+      if (op.r === "ToggleInputMute") box.append(h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" },
+        h("span", { class: "grow" }, "Pulsar para hablar (micro abierto solo mientras mantienes la tecla)"),
+        h("input", { type: "checkbox", class: "toggle", checked: !!a.ptt, onchange: e => upd(() => { if (e.target.checked) k.action.ptt = true; else delete k.action.ptt; }) }))));
+    } else if (op.field) {
       const cur = (a.data || {})[op.field] || "";
       const sel = h("select", { onchange: e => upd(() => { k.action.data = { [op.field]: e.target.value }; if (op.field === "sceneName") k.label = e.target.value; }) },
         h("option", { value: "" }, "Elige…"));
@@ -739,7 +784,8 @@ function actionDetail(k) {
         h("span", { class: "grow" }, "Pulsar para hablar (micro abierto solo mientras mantienes la tecla)"),
         h("input", { type: "checkbox", class: "toggle", checked: !!a.ptt, onchange: e => upd(() => { if (e.target.checked) k.action.ptt = true; else delete k.action.ptt; }) }))));
       if (op.r === "ToggleSourceVisibility") box.append(h("p", { class: "note" }, "Actúa sobre la fuente en la escena que se esté emitiendo en ese momento."));
-    } else box.append(h("p", { class: "note" }, "Necesita OBS abierto con el servidor WebSocket activado (Herramientas → Ajustes del servidor WebSocket)."));
+    } else if (hubOn) box.append(h("p", { class: "note" }, "Con SDM Hub: necesita OBS abierto con el servidor WebSocket activado (Herramientas → Ajustes del servidor WebSocket)."));
+    box.append(hk);
     return box;
   }
   if (a.type === "media") return pickList(MEDIA, m => m.k === a.key, m => upd(() => { k.action.key = m.k; smart(m.n, m.i); }));
@@ -973,6 +1019,12 @@ function drawSettings(keepScroll) {
       onchange: e => { const v = +e.target.value; change(() => { if (v === 0) delete cfg.brightness; else cfg.brightness = Math.max(.05, v / 100); }, "bright"); drawSettings(true); } }),
       h("span", { class: "val", style: "min-width:56px;text-align:right" }, br ? Math.round(br * 100) + " %" : "Auto"))),
     h("p", { class: "note" }, "Del todo a la izquierda = el brillo normal del móvil.")));
+  const pcs = [["windows", "Windows"], ["mac", "Mac"], ["linux", "Linux"]];
+  body.append(h("div", { class: "section" }, h("label", {}, "Ordenador"), h("div", { class: "card" },
+    h("div", { class: "row" }, h("span", { class: "grow" }, "Lo conecto a un"),
+      h("select", { onchange: e => { change(() => { cfg.ordenador = e.target.value; }); system = { mac: "Darwin", windows: "Windows", linux: "Linux" }[e.target.value]; drawSettings(true); } },
+        pcs.map(([v, n]) => h("option", { value: v, selected: (cfg.ordenador || "windows") === v }, n))))),
+    h("p", { class: "note" }, "Sirve para escribir bien los símbolos del texto y usar ⌘ en los atajos de Mac.")));
   const o = cfg.obs || (cfg.obs = { host: "localhost", port: 4455, password: "" });
   body.append(h("div", { class: "section" }, h("label", {}, "OBS"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", {}, "Equipo"), h("input", { id: "s-host", type: "text", value: o.host || "localhost", oninput: e => change(() => { o.host = e.target.value; }, "oh") })),

@@ -331,7 +331,7 @@ class DeckView(ctx: Context) : View(ctx) {
         title.textAlign = Paint.Align.LEFT
         canvas.drawText("⚙︎  Editar", gap + 4 * dp, y + 4.5f * dp, title)
         title.textAlign = Paint.Align.CENTER
-        // Punto de estado: verde = ordenador conectado, gris = sin conexión.
+        // Punto de estado: verde = teclado USB activo u ordenador conectado, gris = nada.
         fill.color = if (connected) 0xFF2ECC71.toInt() else 0xFF555B66.toInt()
         canvas.drawCircle(width - gap - 4 * dp, y, 4 * dp, fill)
     }

@@ -1,0 +1,120 @@
+package org.sdm.panel
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import kotlin.concurrent.thread
+
+/**
+ * El editor vive en el propio móvil: un servidor web mínimo en 127.0.0.1:7880 (solo accesible desde el móvil)
+ * que sirve la misma página que SDM Hub y guarda la configuración en el móvil.
+ */
+class EditorServer(private val ctx: Context, private val api: Api) {
+    interface Api {
+        fun config(): String
+        /** Guarda y aplica la configuración nueva; devuelve un error o null. */
+        fun saveConfig(json: JSONObject): String?
+        fun status(): JSONObject
+        /** Prueba una acción y espera el resultado (error o null). */
+        fun test(a: JSONObject): String?
+        fun obs(): JSONObject
+        fun setCounter(id: String, value: Int)
+    }
+
+    companion object { const val PORT = 7880 }
+    private var server: ServerSocket? = null
+
+    fun start() {
+        thread(name = "sdm-editor", isDaemon = true) {
+            try {
+                val s = ServerSocket(PORT, 16, InetAddress.getByName("127.0.0.1"))
+                server = s
+                while (true) {
+                    val c = s.accept()
+                    thread(isDaemon = true) { try { handle(c) } catch (_: Exception) {} finally { try { c.close() } catch (_: Exception) {} } }
+                }
+            } catch (_: Exception) { }
+        }
+    }
+
+    fun stop() { try { server?.close() } catch (_: Exception) {} }
+
+    private fun readLine(i: InputStream): String {
+        val b = ByteArrayOutputStream()
+        while (true) {
+            val c = i.read()
+            if (c < 0 || c == '\n'.code) break
+            if (c != '\r'.code) b.write(c)
+        }
+        return b.toString("UTF-8")
+    }
+
+    private fun handle(sock: Socket) {
+        sock.soTimeout = 15000
+        val inp = BufferedInputStream(sock.getInputStream())
+        val req = readLine(inp).split(" ")
+        if (req.size < 2) return
+        val method = req[0]
+        val path = req[1].substringBefore("?")
+        val headers = HashMap<String, String>()
+        while (true) {
+            val l = readLine(inp)
+            if (l.isEmpty()) break
+            val i = l.indexOf(':')
+            if (i > 0) headers[l.substring(0, i).trim().lowercase()] = l.substring(i + 1).trim()
+        }
+        val len = headers["content-length"]?.toIntOrNull() ?: 0
+        val body = ByteArray(len)
+        var n = 0
+        while (n < len) { val r = inp.read(body, n, len - n); if (r < 0) break; n += r }
+
+        // Solo la propia página del editor (protege de webs que intenten cambiar tus teclas).
+        val host = headers["host"] ?: ""
+        if (host != "127.0.0.1:$PORT" && host != "localhost:$PORT") return reply(sock, 403, json("error", "host"))
+        if (method != "GET" && headers["x-sdm"] != "1") return reply(sock, 403, json("error", "origen"))
+
+        when {
+            method == "GET" && (path == "/" || path == "/index.html") ->
+                reply(sock, 200, ctx.assets.open("editor.html").use { it.readBytes() }, "text/html; charset=utf-8")
+            method == "GET" && path == "/api/config" -> reply(sock, 200, api.config().toByteArray())
+            method == "GET" && path == "/api/status" -> reply(sock, 200, api.status().toString().toByteArray())
+            method == "GET" && path == "/api/obs" -> reply(sock, 200, api.obs().toString().toByteArray())
+            method == "PUT" && path == "/api/config" -> {
+                val err = try {
+                    val o = JSONObject(String(body, Charsets.UTF_8))
+                    if (o.optJSONArray("pages") == null) "formato" else api.saveConfig(o)
+                } catch (e: Exception) { e.message ?: "formato" }
+                reply(sock, if (err == null) 200 else 400, (if (err == null) JSONObject().put("ok", true) else JSONObject().put("error", err)).toString().toByteArray())
+            }
+            method == "POST" && path == "/api/test" -> {
+                val err = try { api.test(JSONObject(String(body, Charsets.UTF_8))) } catch (e: Exception) { e.message }
+                reply(sock, 200, (if (err == null) JSONObject().put("ok", true) else JSONObject().put("error", err)).toString().toByteArray())
+            }
+            method == "POST" && path == "/api/counter" -> {
+                val o = JSONObject(String(body, Charsets.UTF_8))
+                api.setCounter(o.optString("id"), o.optInt("value", 0))
+                reply(sock, 200, json("ok", true))
+            }
+            method == "POST" && path == "/api/upload" ->
+                reply(sock, 200, json("error", "Los sonidos todavía necesitan SDM Hub en el ordenador"))
+            else -> reply(sock, 404, json("error", "no existe"))
+        }
+    }
+
+    private fun json(k: String, v: Any) = JSONObject().put(k, v).toString().toByteArray()
+
+    private fun reply(sock: Socket, code: Int, body: ByteArray, type: String = "application/json; charset=utf-8") {
+        val text = when (code) { 200 -> "OK"; 400 -> "Bad Request"; 403 -> "Forbidden"; else -> "Not Found" }
+        val head = "HTTP/1.1 $code $text\r\nContent-Type: $type\r\nCache-Control: no-store\r\n" +
+            "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+        val o = sock.getOutputStream()
+        o.write(head.toByteArray())
+        o.write(body)
+        o.flush()
+    }
+}

@@ -63,7 +63,7 @@ def main():
             with open(os.path.join(tmp, name), "wb") as f:
                 f.write(data)
             adb("push", os.path.join(tmp, name), f"{D}/{name}")
-    adb("push", os.path.join(HERE, "hid_setup.sh"), f"{D}/hid_setup.sh")
+    adb("push", os.path.join(HERE, "..", "..", "shared", "hid_setup.sh"), f"{D}/hid_setup.sh")
 
     print("3/4 Activando el teclado USB (adb se cortará un momento)…")
     adb("shell", f"nohup sh {D}/hid_setup.sh > {D}/hid.log 2>&1 &", check=False, timeout=15)
