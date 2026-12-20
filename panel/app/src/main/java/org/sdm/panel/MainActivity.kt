@@ -80,6 +80,10 @@ class MainActivity : Activity() {
         view.onSwipePage = { p -> link.send(JSONObject().put("t", "page").put("page", p)) }
         link.start()
         main.postDelayed(ticker, 1000)
+        // Actualizaciones por wifi: al enchufarlo a un ordenador, al arrancar y cada 6 horas.
+        SelfUpdate.onAvailable = { v -> main.post { offerUpdate(v) } }
+        HostDetect.onConnected = { SelfUpdate.check(this) }
+        main.postDelayed({ SelfUpdate.check(this) }, 20_000)
     }
 
     /** Cada segundo: reloj y contadores; cada 5 s, comprueba que el teclado USB siga activo. */
@@ -90,6 +94,7 @@ class MainActivity : Activity() {
             val on = hub || HidOut.ready
             if (view.connected != on) { view.connected = on; view.invalidate() }
             if (++ticks % 5 == 0) HidOut.check(this@MainActivity)
+            if (ticks % (6 * 3600) == 0) SelfUpdate.check(this@MainActivity)
             main.postDelayed(this, 1000)
         }
     }
@@ -147,6 +152,7 @@ class MainActivity : Activity() {
                 .put("hid", HidOut.ready).put("hid_problem", HidOut.problem)
                 .put("system", when (os) { "mac" -> "Darwin"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "" })
                 .put("detected", HostDetect.host)
+                .put("update", JSONObject().put("latest", SelfUpdate.latest).put("state", SelfUpdate.state))
                 .put("app_version", appVersion()).put("app_name", packageManager.getPackageInfo(packageName, 0).versionName ?: "")
                 .put("build", appVersion().toString())
         }
@@ -170,6 +176,29 @@ class MainActivity : Activity() {
             return r
         }
         override fun setCounter(id: String, value: Int) { local.setCounter(id, value); main.post { refreshStates() } }
+        override fun update(json: JSONObject) {
+            when (json.optString("action")) {
+                "check" -> SelfUpdate.check(this@MainActivity, manual = true)
+                "install" -> SelfUpdate.install(this@MainActivity)
+                "wifi" -> SelfUpdate.addWifi(this@MainActivity, json.optString("ssid"), json.optString("password"))
+            }
+        }
+    }
+
+    /** Aviso en pantalla cuando hay versión nueva (una vez por versión). */
+    private var offered = 0L
+    private fun offerUpdate(v: Long) {
+        if (v == offered) return
+        offered = v
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Hay una versión nueva")
+            .setMessage("SDM Panel $v está disponible (tienes la ${appVersion()}). Se descarga por wifi y tarda menos de un minuto.")
+            .setPositiveButton("Actualizar") { _, _ ->
+                SelfUpdate.install(this)
+                android.widget.Toast.makeText(this, "Actualizando… la app se reiniciará sola", android.widget.Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Más tarde", null)
+            .show()
     }
 
     private fun handle(m: JSONObject) {

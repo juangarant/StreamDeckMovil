@@ -24,6 +24,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         fun test(a: JSONObject): String?
         fun obs(): JSONObject
         fun setCounter(id: String, value: Int)
+        /** {"action":"check"} busca versión nueva; {"action":"install"} la instala. */
+        fun update(json: JSONObject)
     }
 
     companion object { const val PORT = 7880 }
@@ -98,6 +100,10 @@ class EditorServer(private val ctx: Context, private val api: Api) {
             method == "POST" && path == "/api/counter" -> {
                 val o = JSONObject(String(body, Charsets.UTF_8))
                 api.setCounter(o.optString("id"), o.optInt("value", 0))
+                reply(sock, 200, json("ok", true))
+            }
+            method == "POST" && path == "/api/update" -> {
+                api.update(JSONObject(String(body, Charsets.UTF_8).ifBlank { "{}" }))
                 reply(sock, 200, json("ok", true))
             }
             method == "POST" && path == "/api/upload" ->

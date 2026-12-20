@@ -17,6 +17,8 @@ object HostDetect {
         private set
     private var file: File? = null
     private val lines = ArrayList<String>()
+    /** Se llama cuando un ordenador acaba de detectar el móvil (al enchufarlo). */
+    var onConnected: (() -> Unit)? = null
 
     fun init(ctx: Context) {
         file = File(ctx.filesDir, "ordenador_detectado")
@@ -38,6 +40,7 @@ object HostDetect {
         Diag.log("Detección del ordenador (${all.size} peticiones): ${if (guess.isEmpty()) "no se sabe" else guess}\n" +
             all.take(40).joinToString("\n"))
         HidOut.releaseAll()
+        onConnected?.invoke()
         if (guess.isNotEmpty() && guess != host) {
             host = guess
             try { file?.writeText(guess) } catch (_: Exception) {}

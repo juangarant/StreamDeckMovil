@@ -330,7 +330,7 @@ const MEDIA = [
 const PHONE = /SDMPanel/.test(navigator.userAgent) || location.search.includes("movil");
 if (PHONE) document.body.classList.add("phone");
 let build = "", pendingReload = false;
-let cfg = null, page = 0, editing = null, sheetMode = null, system = "", detected = null, appVer = "", hubOn = !PHONE;
+let cfg = null, page = 0, editing = null, sheetMode = null, system = "", detected = null, appVer = "", appCode = 0, updInfo = null, hubOn = !PHONE;
 let history = [], future = [], lastTag = null, lastTime = 0, saveTimer = null, obsCache = null;
 const $ = (s, el = document) => el.querySelector(s);
 const h = (tag, props = {}, ...kids) => {
@@ -383,6 +383,12 @@ async function status() {
   try {
     const s = await api("GET", "/api/status"); system = s.system;
     if ("detected" in s) detected = s.detected;
+    if (s.update) {
+      const was = JSON.stringify(updInfo); updInfo = s.update;
+      const typing = /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || "");
+      if (was !== JSON.stringify(updInfo) && sheetMode === "settings" && $("#sheet").classList.contains("open") && !typing) drawSettings(true);
+    }
+    if (s.app_version) appCode = +s.app_version;
     if (s.app_version) appVer = String(s.app_version) + (s.app_name ? " (" + s.app_name + ")" : "");
     // SDM Hub se ha actualizado solo: recargamos el editor (si no estás a mitad de editar una tecla).
     if (s.build) { if (build && s.build !== build) pendingReload = true; build = s.build; }
@@ -1041,8 +1047,29 @@ function drawSettings(keepScroll) {
     if (!confirm(`¿Eliminar la página «${p.name}» y sus ${p.keys.length} teclas?`)) return;
     change(() => { removePage(page); page = 0; }); closeSheet(true); toast("Página eliminada · Ctrl+Z para recuperarla");
   } }, "Eliminar esta página"));
-  body.append(h("div", { class: "section" }, h("label", {}, "Versión"), h("div", { class: "card" },
-    h("div", { class: "row" }, h("span", { class: "grow" }, "SDM Panel instalado en el móvil"), h("span", { class: "val" }, appVer || "—")))));
+  const ver = h("div", { class: "card" },
+    h("div", { class: "row" }, h("span", { class: "grow" }, "SDM Panel instalado en el móvil"), h("span", { class: "val" }, appVer || "—")));
+  const verSec = h("div", { class: "section" }, h("label", {}, "Versión"), ver);
+  if (updInfo) {
+    const busy = ["buscando", "descargando", "instalando", "conectando al wifi"].includes(updInfo.state);
+    const newer = updInfo.latest > appCode;
+    ver.append(h("div", { class: "row" }, h("span", { class: "grow" },
+      busy ? "⏳ " + updInfo.state[0].toUpperCase() + updInfo.state.slice(1) + "…" : newer ? "🆕 Versión nueva: " + updInfo.latest : updInfo.latest ? "✓ Está al día" : "Sin comprobar"),
+      newer && !busy ? h("button", { class: "btn", onclick: () => { api("POST", "/api/update", { action: "install" }); toast("Actualizando… la app se reiniciará sola"); } }, "Actualizar")
+        : h("button", { class: "btn", disabled: busy, onclick: () => { api("POST", "/api/update", { action: "check" }); toast("Buscando actualización…"); } }, "Buscar")));
+    if (updInfo.state && !busy) verSec.append(h("p", { class: "note" }, "⚠️ " + updInfo.state));
+    verSec.append(h("p", { class: "note" }, "El móvil enciende el wifi solo para mirar si hay versión nueva (al enchufarlo a un ordenador y cada 6 horas) y lo vuelve a apagar."));
+    const ss = h("input", { id: "w-ssid", type: "text", placeholder: "Nombre de la red wifi" });
+    const pw = h("input", { id: "w-pass", type: "password", placeholder: "Contraseña" });
+    verSec.append(h("div", { class: "card", style: "margin-top:8px" },
+      h("div", { class: "row" }, h("span", {}, "Wifi"), ss), h("div", { class: "row" }, h("span", {}, "Clave"), pw),
+      h("div", { class: "row" }, h("span", { class: "grow" }), h("button", { class: "btn", onclick: () => {
+        if (!ss.value.trim()) { toast("Escribe el nombre de la red"); return; }
+        api("POST", "/api/update", { action: "wifi", ssid: ss.value.trim(), password: pw.value }); ss.value = pw.value = ""; toast("Guardando el wifi…");
+      } }, "Guardar wifi"))),
+      h("p", { class: "note" }, "Solo hace falta una vez. La contraseña la guarda Android, no se copia a la configuración de SDM."));
+  }
+  body.append(verSec);
   if (keepScroll) { body.scrollTop = scroll; if (fid) { const f = document.getElementById(fid); f && f.focus(); } }
 }
 $("#settingsBtn").onclick = openSettings;
