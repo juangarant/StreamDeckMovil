@@ -68,6 +68,11 @@ class EditorActivity : Activity() {
         web.setBackgroundColor(Color.BLACK)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
+        // Sin zoom: ni pellizcando ni con doble toque (el editor ya se adapta a la pantalla).
+        web.settings.setSupportZoom(false)
+        web.settings.builtInZoomControls = false
+        web.settings.displayZoomControls = false
+        web.settings.textZoom = 100
         web.settings.userAgentString = web.settings.userAgentString + " SDMPanel"
         web.addJavascriptInterface(Bridge(), "SDM")
         web.webViewClient = object : WebViewClient() {
