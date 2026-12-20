@@ -309,6 +309,11 @@ class MainActivity : Activity() {
         }
     }
 
+    // Es la pantalla de inicio: «Atrás» no debe cerrarla (al cerrarse, Android abría otra encima).
+    @Deprecated("Android < 13")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {}
+
     override fun onDestroy() {
         main.removeCallbacks(ticker)
         editor.stop()

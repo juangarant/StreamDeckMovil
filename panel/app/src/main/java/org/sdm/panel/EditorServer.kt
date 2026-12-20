@@ -29,22 +29,34 @@ class EditorServer(private val ctx: Context, private val api: Api) {
     }
 
     companion object { const val PORT = 7880 }
-    private var server: ServerSocket? = null
+    @Volatile private var server: ServerSocket? = null
+    @Volatile private var running = true
 
+    /**
+     * Si el puerto está ocupado (al reabrirse la pantalla, la nueva arranca antes de que la vieja suelte
+     * el puerto), se reintenta cada medio segundo hasta conseguirlo.
+     */
     fun start() {
         thread(name = "sdm-editor", isDaemon = true) {
-            try {
-                val s = ServerSocket(PORT, 16, InetAddress.getByName("127.0.0.1"))
-                server = s
-                while (true) {
-                    val c = s.accept()
-                    thread(isDaemon = true) { try { handle(c) } catch (_: Exception) {} finally { try { c.close() } catch (_: Exception) {} } }
+            while (running) {
+                try {
+                    ServerSocket().use { s ->
+                        s.reuseAddress = true
+                        s.bind(java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 16)
+                        server = s
+                        while (running) {
+                            val c = s.accept()
+                            thread(isDaemon = true) { try { handle(c) } catch (_: Exception) {} finally { try { c.close() } catch (_: Exception) {} } }
+                        }
+                    }
+                } catch (_: Exception) {
+                    if (running) Thread.sleep(500)
                 }
-            } catch (_: Exception) { }
+            }
         }
     }
 
-    fun stop() { try { server?.close() } catch (_: Exception) {} }
+    fun stop() { running = false; try { server?.close() } catch (_: Exception) {} }
 
     private fun readLine(i: InputStream): String {
         val b = ByteArrayOutputStream()
