@@ -20,7 +20,7 @@ class Local(private val ctx: Context) {
     @Volatile var lastError: String? = null
 
     /** El contador y el reloj siempre los lleva el móvil (también con SDM Hub conectado). */
-    fun isPhoneOnly(a: JSONObject?) = a?.optString("type") in setOf("counter", "clock")
+    fun isPhoneOnly(a: JSONObject?) = a?.optString("type") in setOf("counter", "clock", "chat")
 
     fun counter(id: String) = counters.optInt(id, 0)
 
@@ -95,7 +95,7 @@ class Local(private val ctx: Context) {
                     Thread.sleep(a.optLong("delay_ms", 50))
                 }
             }
-            "clock", "folder", "page", "" -> {}
+            "clock", "folder", "page", "chat", "" -> {}
             "url", "command", "sound" -> throw IllegalStateException("esta acción todavía necesita SDM Hub en el ordenador")
             else -> throw IllegalStateException("tipo de acción desconocido: $t")
         }

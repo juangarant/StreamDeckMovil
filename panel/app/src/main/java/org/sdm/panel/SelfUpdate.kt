@@ -213,6 +213,19 @@ object SelfUpdate {
         throw IllegalStateException("no se pudo encender el wifi")
     }
 
+    /**
+     * Para el chat de Twitch: mantiene el wifi encendido y espera (hasta 40 s) a que conecte.
+     * Devuelve la red wifi o null. Cada llamada necesita su [releaseHold].
+     */
+    fun holdWifi(ctx: Context): android.net.Network? {
+        try { acquireWifi(ctx, report = false) } catch (_: Exception) { return null }
+        var waited = 0
+        while (wifiNet(ctx) == null && waited < 40_000) { Thread.sleep(500); waited += 500 }
+        return wifiNet(ctx)
+    }
+
+    fun releaseHold() = releaseWifi()
+
     /** Deja de usar el wifi; si nadie más lo usa, se apaga tras [lingerMs] (si lo encendimos nosotros). */
     private fun releaseWifi(lingerMs: Long = 5_000) {
         val token: Int

@@ -198,6 +198,11 @@ class MainActivity : Activity() {
 
     private fun runLocal(k: Key, p: Int, phase: String) {
         val a = k.action ?: return
+        // Chat de Twitch: se abre en pantalla completa.
+        if (a.optString("type") == "chat") {
+            if (phase == "down") main.post { Chat.show(this, a.optString("channel").ifEmpty { cfg().optJSONObject("twitch")?.optString("channel").orEmpty() }) }
+            return
+        }
         local.run(a, cfg(), phase, "$p:${k.pos}") { err ->
             main.post {
                 refreshStates()

@@ -288,6 +288,7 @@ const CATS = [
   { id: "page", name: "Página", icon: "📄" }, { id: "sound", name: "Sonido", icon: "🔔" },
   { id: "multi", name: "Varias", icon: "🧩" }, { id: "counter", name: "Contador", icon: "🔢" },
   { id: "clock", name: "Reloj", icon: "🕒" }, { id: "folder", name: "Carpeta", icon: "📁" },
+  { id: "chat", name: "Chat Twitch", icon: "💬" },
   { id: "none", name: "Nada", icon: "⭕" },
 ];
 const OBS_OPS = [
@@ -733,6 +734,7 @@ function setCat(k, type) {
     else if (type === "multi") k.action = { type: "multi", actions: [], delay_ms: 50 };
     else if (type === "counter") k.action = { type: "counter", step: 1 };
     else if (type === "clock") k.action = { type: "clock" };
+    else if (type === "chat") k.action = { type: "chat", channel: (cfg.twitch || {}).channel || "" };
     else if (type === "folder") {
       cfg.pages.push({ name: k.label || "Carpeta", folder: true, keys: [] });
       k.action = { type: "folder", page: cfg.pages.length };
@@ -852,6 +854,11 @@ function actionDetail(k) {
         h("button", { class: "mini", onclick: async () => { await api("POST", "/api/counter", { id: `${page}:${k.pos}`, value: 0 }); toast("Contador a 0"); } }, "Reiniciar"))),
     h("p", { class: "note" }, "La tecla muestra el número en grande. Útil para contar muertes, victorias, subs…"));
   if (a.type === "clock") return h("p", { class: "note" }, "La tecla muestra la hora del ordenador (HH:MM).");
+  if (a.type === "chat") return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, "Canal"),
+      h("input", { id: "f-chat", type: "text", placeholder: "tu_canal", value: a.channel || "",
+        oninput: e => upd(() => { k.action.channel = e.target.value.trim(); (cfg.twitch = cfg.twitch || {}).channel = k.action.channel; }, "chat") }))),
+    h("p", { class: "note" }, "Al tocar la tecla, el chat de Twitch de ese canal se abre en pantalla completa (sin iniciar sesión). " +
+      "Usa el wifi del móvil mientras está abierto; se cierra con «✕ Volver»."));
   if (a.type === "folder") { const fp = folderOf(k); return h("div", {},
     h("button", { class: "btn primary", onclick: () => openFolderEditor(k) }, `📂  Abrir la carpeta (${fp ? fp.keys.length : 0} teclas)`),
     h("p", { class: "note" }, "Dentro pones las teclas que quieras. En el móvil, la carpeta se abre al tocarla y se cierra tocando fuera. Si le pones un icono, se verá el icono en lugar de las miniaturas.")); }
@@ -898,7 +905,7 @@ function drawStepSheet() {
   const { proxy, sync } = editingStep;
   const body = $("#sheetBody"); body.replaceChildren();
   const cats = h("div", { class: "cats" });
-  for (const c of CATS.filter(c => !["page", "multi", "counter", "clock", "folder", "none"].includes(c.id)))
+  for (const c of CATS.filter(c => !["page", "multi", "counter", "clock", "folder", "chat", "none"].includes(c.id)))
     cats.append(h("button", { class: "cat" + (proxy.action.type === c.id ? " sel" : ""), onclick: () => { setCat(proxy, c.id); sync(); drawStepSheet(); } }, h("span", {}, c.icon), c.name));
   body.append(h("div", { class: "section" }, h("label", {}, "Qué hace este paso"), cats, h("div", { class: "detail" }, actionDetail(proxy))));
   body.append(h("button", { class: "btn", onclick: () => testAction(proxy.action) }, "▶︎  Probar este paso"));
