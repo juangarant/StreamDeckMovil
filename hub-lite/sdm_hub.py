@@ -186,6 +186,17 @@ class Actions:
     def __init__(self):
         self.obs = OBS()
         self._kb = None
+        self.hid = None  # teclado USB del móvil (sdm_hid.Hid), si está disponible
+
+    def via_hid(self, fn, *args):
+        """Intenta hacerlo con el teclado USB del móvil; si no está, devuelve False y se usa el método antiguo."""
+        if self.hid and self.hid.ready:
+            try:
+                fn(*args)
+                return True
+            except RuntimeError as e:
+                log(f"Teclado USB: {e}. Uso el método antiguo.")
+        return False
 
     def kb(self):
         if self._kb is None:
@@ -207,12 +218,16 @@ class Actions:
         return k
 
     def hold_keys(self, combo, down):
+        if self.via_hid(self.hid and self.hid.hold, combo, down):
+            return
         kb = self.kb()
         keys = [self._key(p.strip()) for p in combo.split("+") if p.strip()]
         for k in (keys if down else reversed(keys)):
             (kb.press if down else kb.release)(k)
 
     def hotkey(self, combo):
+        if self.via_hid(self.hid and self.hid.hotkey, combo):
+            return
         kb = self.kb()
         keys = [self._key(p.strip()) for p in combo.split("+") if p.strip()]
         for k in keys:
@@ -229,6 +244,8 @@ class Actions:
     }
 
     def media(self, key):
+        if self.via_hid(self.hid and self.hid.media, key):
+            return
         if SYSTEM == "Linux":
             for cmd in self.LINUX_MEDIA[key]:
                 if shutil.which(cmd[0]):
@@ -289,7 +306,8 @@ class Actions:
         elif t in ("clock", "folder"):
             pass  # el reloj lo pinta el estado; la carpeta la abre el móvil
         elif t == "text":
-            self.kb().type(action["text"])
+            if not self.via_hid(self.hid and self.hid.text, action["text"]):
+                self.kb().type(action["text"])
         elif t == "url":
             webbrowser.open(action["url"])
         elif t == "command":
@@ -504,6 +522,8 @@ class Session:
         threading.Thread(target=self.watch, daemon=True).start()
         threading.Thread(target=self.worker, daemon=True).start()
         threading.Thread(target=self.states_loop, daemon=True).start()
+        if self.actions.hid:
+            threading.Thread(target=self.actions.hid.ensure, daemon=True).start()
         try:
             for line in f:
                 m = json.loads(line)
@@ -675,6 +695,7 @@ def main():
     ap.add_argument("--sin-adb", action="store_true", help="conectar directamente a localhost (pruebas)")
     ap.add_argument("--sin-navegador", action="store_true", help="no abrir el editor al arrancar")
     ap.add_argument("--sin-actualizar", action="store_true", help="no buscar actualizaciones")
+    ap.add_argument("--sin-teclado-usb", action="store_true", help="no usar el móvil como teclado USB")
     ap.add_argument("--depurar", action="store_true", help="muestra cada pulsación en la terminal")
     args = ap.parse_args()
     global DEBUG
@@ -687,6 +708,9 @@ def main():
         threading.Thread(target=self_update_loop, daemon=True).start()
     log(f"Configuración: {args.config}")
     actions = Actions()
+    if not args.sin_adb and not args.sin_teclado_usb:
+        from sdm_hid import Hid
+        actions.hid = Hid(adb, log, mac=SYSTEM == "Darwin")
     try:
         server = make_editor(args.config, actions)
         threading.Thread(target=server.serve_forever, daemon=True).start()

@@ -67,3 +67,11 @@ Peticiones de OBS útiles: `ToggleStream`, `ToggleRecord`, `ToggleRecordPause`,
 Notas: en Ubuntu con Wayland los atajos de teclado (`hotkey`, `text`, `media`) solo llegan a
 algunas ventanas; OBS, webs y comandos funcionan siempre. En Mac, `hotkey` pide el permiso de
 Accesibilidad para la terminal. Ambas limitaciones desaparecen cuando el móvil haga de teclado USB (fase 3).
+
+## Teclado USB (LineageOS)
+
+Con LineageOS y «Depuración con root» activada, SDM Hub convierte el móvil en un **teclado USB** al
+conectarlo: los atajos (`hotkey`), el texto (`text`) y la multimedia (`media`) salen del móvil como
+pulsaciones reales. Funciona igual en Mac, Windows y Linux, sin permisos y con la barra de volumen
+del sistema. El texto se escribe con la distribución **español (España)**. Si el teclado USB no está
+disponible, el hub usa el método antiguo. Para desactivarlo: `--sin-teclado-usb`.
