@@ -8,6 +8,11 @@ on:
 permissions:
   contents: write
 
+# Una publicación detrás de otra: dos a la vez se pisan al borrar y crear la versión.
+concurrency:
+  group: panel-dev
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
