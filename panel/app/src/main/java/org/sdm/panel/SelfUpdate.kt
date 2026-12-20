@@ -129,25 +129,22 @@ object SelfUpdate {
         val wifi = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         val wasOn = wifi.isWifiEnabled
         try {
-            if (!wasOn) { su("svc wifi enable"); Thread.sleep(2500) }
-            su("cmd wifi start-scan")
-            Thread.sleep(4000)
-            val best = HashMap<String, Pair<Int, String>>()
-            for (l in su("cmd wifi list-scan-results 2>/dev/null").lines()) {
-                val t = l.trim().split(Regex("\\s+"))
-                if (t.size < 6 || !t[0].contains(':')) continue
-                val rssi = t[2].toIntOrNull() ?: continue
-                val flags = if (t.last().startsWith("[")) t.last() else ""
-                val ssid = t.subList(4, if (flags.isEmpty()) t.size else t.size - 1).joinToString(" ")
-                if (ssid.isBlank()) continue
-                val sec = when {
-                    flags.contains("EAP") -> "eap"
-                    flags.contains("PSK") || flags.contains("WEP") -> "wpa2"
-                    flags.contains("SAE") -> "wpa3"
-                    else -> "open"
-                }
-                if ((best[ssid]?.first ?: -999) < rssi) best[ssid] = rssi to sec
+            if (!wasOn) {
+                su("svc wifi enable")
+                // Espera a que el wifi esté encendido de verdad (si no, la búsqueda sale vacía).
+                for (i in 0 until 20) { if (wifi.isWifiEnabled) break; Thread.sleep(500) }
+                Thread.sleep(1500)
             }
+            val best = HashMap<String, Pair<Int, String>>()
+            var raw = ""
+            for (attempt in 0 until 3) {
+                su("cmd wifi start-scan")
+                Thread.sleep(4000)
+                raw = su("cmd wifi list-scan-results 2>&1")
+                parseScan(raw, best)
+                if (best.isNotEmpty()) break
+            }
+            if (best.isEmpty()) Diag.log("Wifi: búsqueda sin redes. Salida:\n" + raw.take(1500))
             val arr = JSONArray()
             best.entries.sortedByDescending { it.value.first }.forEach { (ssid, v) ->
                 val bars = when { v.first >= -55 -> 4; v.first >= -67 -> 3; v.first >= -78 -> 2; else -> 1 }
@@ -156,6 +153,27 @@ object SelfUpdate {
             return JSONObject().put("networks", arr).put("saved", JSONArray(savedWifi()))
         } finally {
             if (!wasOn) su("svc wifi disable")
+        }
+    }
+
+    /** Lee la salida de `cmd wifi list-scan-results` (BSSID, frecuencia, RSSI, edad, SSID, etiquetas). */
+    private fun parseScan(raw: String, best: HashMap<String, Pair<Int, String>>) {
+        val mac = Regex("^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")
+        for (l in raw.lines()) {
+            val t = l.trim().split(Regex("\\s+"))
+            if (t.size < 5 || !mac.matches(t[0])) continue
+            val rssi = t[2].toIntOrNull() ?: t[2].toDoubleOrNull()?.toInt() ?: continue
+            val flagStart = t.indexOfFirst { it.startsWith("[") }.let { if (it < 4) t.size else it }
+            val flags = t.subList(flagStart, t.size).joinToString("")
+            val ssid = t.subList(4, flagStart).joinToString(" ").removeSurrounding("\"")
+            if (ssid.isBlank()) continue
+            val sec = when {
+                flags.contains("EAP") -> "eap"
+                flags.contains("PSK") || flags.contains("WEP") -> "wpa2"
+                flags.contains("SAE") -> "wpa3"
+                else -> "open"
+            }
+            if ((best[ssid]?.first ?: -999) < rssi) best[ssid] = rssi to sec
         }
     }
 

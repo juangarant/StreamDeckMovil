@@ -1026,6 +1026,7 @@ function wifiSection() {
   else if (wifiList && !wifiList.error) card.append(h("div", { class: "row" }, h("span", { class: "grow" }, "⚠️ Ninguna red guardada: elige la tuya")));
   if (wifiBusy) card.append(h("div", { class: "row" }, h("span", { class: "grow" }, "⏳ Buscando redes…")));
   else if (wifiList && wifiList.error) card.append(h("div", { class: "row" }, h("span", { class: "grow" }, "⚠️ " + wifiList.error)));
+  else if (wifiList && !(wifiList.networks || []).length) card.append(h("div", { class: "row" }, h("span", { class: "grow" }, "No se ha encontrado ninguna red. Toca «Buscar redes» otra vez.")));
   else if (wifiList) for (const n of (wifiList.networks || []).slice(0, 15)) {
     card.append(h("div", { class: "row", style: "cursor:pointer", onclick: () => { wifiPick = wifiPick === n.ssid ? null : n.ssid; drawSettings(true); } },
       h("span", { class: "grow" }, n.ssid + (saved.includes(n.ssid) ? "  ✓" : "")),
