@@ -71,6 +71,7 @@ class EditorActivity : Activity() {
                 }
             }
         }
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(web)
         hideSystemBars()
         var url = URL + "&pagina=" + intent.getIntExtra("pagina", 0)

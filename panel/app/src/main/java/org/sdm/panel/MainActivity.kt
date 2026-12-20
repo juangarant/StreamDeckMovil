@@ -93,11 +93,13 @@ class MainActivity : Activity() {
         }, 20_000)
         SelfUpdate.onNoWifi = { main.post { askWifi() } }
         view.version = "v${appVersion()}"
-        // Todo el móvil en horizontal: así las pantallas de Android que salen mientras la app se
+        // Todo el móvil en horizontal y sin reposo: así las pantallas de Android que salen mientras la app se
         // actualiza o arranca (el círculo de «cargando») también se ven en horizontal, como el panel.
         thread {
             try {
-                ProcessBuilder("su", "-c", "settings put system accelerometer_rotation 0; settings put system user_rotation 1")
+                ProcessBuilder("su", "-c", "settings put system accelerometer_rotation 0; settings put system user_rotation 1; " +
+                    // Que el móvil no se ponga en reposo: pantalla siempre encendida enchufado y sin tiempo de apagado.
+                    "settings put global stay_on_while_plugged_in 7; settings put system screen_off_timeout 2147483647")
                     .start().waitFor()
             } catch (_: Exception) {}
         }
