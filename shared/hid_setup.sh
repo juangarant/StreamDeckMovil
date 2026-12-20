@@ -1,7 +1,10 @@
 #!/system/bin/sh
 # Añade al USB del móvil un teclado y unas teclas multimedia (USB HID), sin quitar adb.
-# Se ejecuta como root en el móvil (adb root). Al reenganchar el USB, adb se corta un segundo.
+# Con SDM_NET=1 añade también una tarjeta de red USB (NCM, sin drivers en Mac/Windows/Linux)
+# para hablar con OBS por el cable: el móvil es 192.168.77.1 y el ordenador recibe 192.168.77.2.
+# Se ejecuta como root en el móvil. Al reenganchar el USB, adb se corta un segundo.
 D=/data/local/tmp/sdm
+NET=${SDM_NET:-0}
 
 G=""
 for g in /config/usb_gadget/*; do
@@ -24,9 +27,25 @@ paths() {
   for f in kbd media; do echo "$f -> $(cat "$D/$f.path" 2>/dev/null)"; done
 }
 
-if [ -e "$C/hid.kbd" ] && [ -e "$C/hid.media" ] && [ -e /sys/class/hidg/hidg0 ]; then
+net() {
+  [ "$NET" = 1 ] || return 0
+  IF=$(cat "$G/functions/ncm.sdm/ifname" 2>/dev/null)
+  case "$IF" in ""|*unnamed*) echo "ERROR: la red USB no tiene interfaz"; return 1;; esac
+  ip addr replace 192.168.77.1/24 dev "$IF"
+  ip link set "$IF" up
+  # Android elige la ruta por tablas: local_network es la que usan las apps para redes locales.
+  for t in local_network 97; do
+    ip route replace 192.168.77.0/24 dev "$IF" table $t 2>/dev/null &&
+      ip route replace 255.255.255.255/32 dev "$IF" table $t 2>/dev/null && break
+  done
+  echo "net -> $IF"
+}
+
+if [ -e "$C/hid.kbd" ] && [ -e "$C/hid.media" ] && [ -e /sys/class/hidg/hidg0 ] &&
+   { [ "$NET" != 1 ] || [ -e "$C/ncm.sdm" ]; }; then
   echo "Ya estaba activado ($G, $UDC)"
   paths
+  net
   echo OK
   exit 0
 fi
@@ -48,6 +67,18 @@ make() {  # nombre protocolo subclase longitud
 # por su cuenta en cuanto se para adb, y así siempre lo hace ya con el teclado incluido.
 make kbd 1 1 8 || echo "ERROR creando el teclado"
 make media 0 0 2 || echo "ERROR creando las teclas multimedia"
+if [ "$NET" = 1 ]; then
+  F=$G/functions/ncm.sdm
+  if [ ! -d "$F" ]; then
+    mkdir "$F" || echo "ERROR creando la red USB"
+    # Direcciones fijas: el ordenador ve siempre la misma tarjeta de red.
+    echo 02:5d:4d:00:00:02 > "$F/host_addr" 2>/dev/null
+    echo 02:5d:4d:00:00:01 > "$F/dev_addr" 2>/dev/null
+  fi
+  [ -e "$C/ncm.sdm" ] || ln -s "$F" "$C/ncm.sdm"
+  # Dispositivo compuesto con IAD: así Windows agrupa bien las dos interfaces de la red.
+  echo 0xEF > "$G/bDeviceClass"; echo 0x02 > "$G/bDeviceSubClass"; echo 0x01 > "$G/bDeviceProtocol"
+fi
 
 echo "" > "$G/UDC"
 sleep 1
@@ -56,5 +87,7 @@ i=0
 while [ ! -e /sys/class/hidg/hidg0 ] && [ $i -lt 10 ]; do sleep 1; i=$((i+1)); done
 ls /sys/class/hidg
 paths
+sleep 1
+net
 ls -l /dev/hidg* 2>&1
 echo OK

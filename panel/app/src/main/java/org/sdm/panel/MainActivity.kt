@@ -42,6 +42,7 @@ class MainActivity : Activity() {
         applyBrightness(d)
         hideSystemBars()
         Kiosk.setup(this)
+        Diag.init(this)
         local = Local(this)
         HidOut.start(this)
         editor = EditorServer(this, editorApi())

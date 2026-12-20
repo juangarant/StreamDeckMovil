@@ -32,7 +32,9 @@ class Local(private val ctx: Context) {
     /** phase: "down" al tocar, "up" al soltar (teclas de «mantener pulsado»). Se ejecuta en orden, en segundo plano. */
     fun run(a: JSONObject, cfg: JSONObject, phase: String, keyId: String, done: ((String?) -> Unit)? = null) {
         pool.execute {
+            if (phase == "down") Diag.log("Tecla $keyId: $a")
             lastError = try { exec(a, cfg, phase, keyId); null } catch (e: Exception) { e.message ?: e.toString() }
+            lastError?.let { Diag.log("Error en la tecla $keyId: $it") }
             done?.invoke(lastError)
         }
     }

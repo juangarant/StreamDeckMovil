@@ -86,6 +86,7 @@ object HidOut {
             Regex("^(kbd|media) -> (/dev/hidg\\d+)$").find(line.trim())?.let { found[it.groupValues[1]] = it.groupValues[2] }
             if (line.trim() == "OK") ok = true
         }
+        Diag.log("Activar teclado USB:\n$log")
         if (!ok || found.size < 2) {
             p.destroy()
             ready = false
@@ -94,7 +95,14 @@ object HidOut {
         }
         // A partir de aquí el `su` queda abierto solo para enviar pulsaciones; su salida se descarta.
         thread(name = "sdm-hid-drain", isDaemon = true) {
-            try { reader.forEachLine { if (it.contains("__GONE__")) { ready = false; problem = "El teclado USB se ha reiniciado" } } } catch (_: Exception) {}
+            try {
+                reader.forEachLine {
+                    if (it.isNotBlank()) Diag.log("su: $it")
+                    if (it.contains("__GONE__")) { ready = false; problem = "El teclado USB se ha reiniciado" }
+                    if (it.contains("__ERR__")) problem = "Una pulsación no llegó al ordenador ($it)"
+                }
+            } catch (_: Exception) {}
+            Diag.log("El su del teclado USB se ha cerrado")
             ready = false
         }
         synchronized(lock) { proc = p; out = w; paths = found }
@@ -112,13 +120,21 @@ object HidOut {
 
     // ---------------------------------------------------------------- envío
 
-    private fun write(dev: String, reports: List<ByteArray>) {
+    /**
+     * Cada informe se escribe con un límite de 2 s: si el ordenador no lo recoge (p. ej. está suspendido),
+     * no bloquea las pulsaciones siguientes y queda anotado en el registro. pause = pausa entre pulsar y soltar.
+     */
+    private fun write(dev: String, reports: List<ByteArray>, pause: Boolean = false) {
         val sb = StringBuilder()
         val path = paths[dev] ?: return
-        for (r in reports) {
-            sb.append("printf '")
+        val hex = reports.joinToString(" ") { r -> r.joinToString("") { String.format("%02x", it.toInt() and 0xFF) } }
+        Diag.log("$dev $hex")
+        reports.forEachIndexed { i, r ->
+            if (pause && i > 0) sb.append("sleep 0.03\n")
+            sb.append("timeout 2 sh -c \"printf '")
             for (b in r) sb.append('\\').append(String.format("%03o", b.toInt() and 0xFF))
-            sb.append("' > ").append(path).append(" 2>/dev/null\n")
+            sb.append("' > ").append(path).append("\" 2>/dev/null || echo \"__ERR__ $dev ")
+            sb.append(r.joinToString("") { String.format("%02x", it.toInt() and 0xFF) }).append("\"\n")
         }
         synchronized(lock) {
             val o = out ?: throw IllegalStateException("teclado USB no activo")
@@ -152,11 +168,11 @@ object HidOut {
         return mods to codes
     }
 
-    fun hotkey(c: String) { val (m, k) = combo(c); write("kbd", listOf(kbd(m, k), kbd(0))) }
+    fun hotkey(c: String) { val (m, k) = combo(c); write("kbd", listOf(kbd(m, k), kbd(0)), pause = true) }
     fun hold(c: String, down: Boolean) { val (m, k) = combo(c); write("kbd", listOf(if (down) kbd(m, k) else kbd(0))) }
     fun media(key: String) {
         val u = MEDIA[key] ?: throw IllegalArgumentException("tecla multimedia desconocida: $key")
-        write("media", listOf(byteArrayOf((u and 0xFF).toByte(), (u shr 8).toByte()), ByteArray(2)))
+        write("media", listOf(byteArrayOf((u and 0xFF).toByte(), (u shr 8).toByte()), ByteArray(2)), pause = true)
     }
     fun text(t: String) {
         val reports = ArrayList<ByteArray>()
