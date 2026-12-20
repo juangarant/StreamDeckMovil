@@ -33,12 +33,20 @@ object Obs {
     private val lock = Any()
     @Volatile private var downUntil = 0L
 
-    /** Dirección de OBS: «localhost» (lo normal) = el ordenador al otro lado del cable. */
-    private fun target(cfg: JSONObject): Pair<String, Int> {
+    /**
+     * Dónde buscar OBS. Con la red del cable activa, primero el ordenador al otro lado del cable
+     * (OBS escucha en todas sus redes, así que vale aunque en «Equipo» ponga la IP del wifi);
+     * después, la dirección escrita en Ajustes, si es otra.
+     */
+    private fun targets(cfg: JSONObject): List<Pair<String, Int>> {
         val o = cfg.optJSONObject("obs") ?: JSONObject()
+        val port = o.optInt("port", 4455)
         var host = o.optString("host", "").trim()
         if (host.isEmpty() || host == "localhost" || host == "127.0.0.1") host = PC
-        return host to o.optInt("port", 4455)
+        val list = ArrayList<Pair<String, Int>>()
+        if (HidOut.netUp) list.add(PC to port)
+        if (host != PC || !HidOut.netUp) list.add(host to port)
+        return list
     }
 
     /**
@@ -94,9 +102,15 @@ object Obs {
     // ---------------------------------------------------------------- conexión
 
     private fun connect(cfg: JSONObject) {
-        val (host, port) = target(cfg)
-        val s = Socket()
-        s.connect(InetSocketAddress(host, port), 1500)
+        var s = Socket()
+        var host = ""; var port = 0
+        var err: Exception? = null
+        for ((h, p) in targets(cfg)) {
+            try { s = Socket(); s.connect(InetSocketAddress(h, p), 1500); host = h; port = p; err = null; break }
+            catch (e: Exception) { err = e; try { s.close() } catch (_: Exception) {} }
+        }
+        err?.let { throw IllegalStateException(if (it.message?.contains("ECONNREFUSED") == true)
+            "el ordenador no acepta la conexión en el puerto ${targets(cfg).first().second}: ¿está activado el servidor WebSocket en OBS?" else it.message ?: it.toString()) }
         s.soTimeout = 3000
         s.tcpNoDelay = true
         val i = s.getInputStream()

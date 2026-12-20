@@ -1138,7 +1138,7 @@ function drawSettings(keepScroll) {
       h("button", { class: "mini", title: showPass ? "Ocultar" : "Mostrar", onclick: () => { showPass = !showPass; drawSettings(true); } }, showPass ? "🙈" : "👁"))),
     PHONE ? h("button", { class: "btn", style: "margin-top:10px", onclick: () => scanObsQr(o) }, "📷 Escanear el QR de conexión de OBS") : "",
     h("p", { class: "note" }, PHONE && !hubOn
-      ? (obsLive ? "✓ Conectado a OBS por el cable. " : "") + "Deja «localhost» (el ordenador al otro lado del cable). Contraseña: en OBS → Herramientas → Ajustes del servidor WebSocket → «Mostrar información de conexión» (o desactiva «Activar autenticación»)."
+      ? (obsLive ? "✓ Conectado a OBS por el cable. " : "") + "Con el cable, el móvil busca OBS en el ordenador conectado (da igual lo que ponga en «Equipo»; lo normal es «localhost»). Contraseña: en OBS → Herramientas → Ajustes del servidor WebSocket → «Mostrar información de conexión» (o desactiva «Activar autenticación»)."
       : "Déjala en blanco: SDM la lee de tu OBS. Solo hace falta si OBS está en otro equipo."),
     h("button", { class: "btn", style: "margin-top:10px", onclick: async () => { obsCache = null; const r = await loadObs();
       toast(r.ok ? `OBS conectado ✓ · ${r.scenes.length} escenas` : "⚠️ " + r.error); } }, "Comprobar conexión con OBS")));
