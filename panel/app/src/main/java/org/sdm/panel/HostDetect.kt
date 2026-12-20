@@ -37,6 +37,7 @@ object HostDetect {
         val guess = classify(all)
         Diag.log("Detección del ordenador (${all.size} peticiones): ${if (guess.isEmpty()) "no se sabe" else guess}\n" +
             all.take(40).joinToString("\n"))
+        HidOut.releaseAll()
         if (guess.isNotEmpty() && guess != host) {
             host = guess
             try { file?.writeText(guess) } catch (_: Exception) {}

@@ -16,7 +16,9 @@ object HidOut {
 
     private val KBD_DESC = hex("05010906a101050719e029e715002501750195088102950175088103" +
         "950575010508190129059102950175039103950675081500256505071900296581" + "00c0")
-    private val MEDIA_DESC = hex("050c0901a1011500" + "26ff031900" + "2aff0375109501" + "8100c0")
+    // Teclas multimedia (Consumer Control). El mínimo es 1 para que el 0 signifique «nada pulsado»:
+    // con mínimo 0, Windows tomaba el 0 como una tecla y daba la de volumen por pulsada sin soltarla.
+    private val MEDIA_DESC = hex("050c0901a1011501" + "269c021901" + "2a9c0275109501" + "8100c0")
 
     val MEDIA = mapOf("play_pause" to 0xCD, "next" to 0xB5, "previous" to 0xB6,
         "volume_up" to 0xE9, "volume_down" to 0xEA, "mute" to 0xE2)
@@ -143,6 +145,14 @@ object HidOut {
         errors = 0
         problem = ""
         ready = true
+    }
+
+    /** Suelta todas las teclas (tras detectar el USB el ordenador, por si se quedó alguna «pulsada»). */
+    fun releaseAll() {
+        if (!ready) return
+        thread(name = "sdm-hid-release") {
+            try { write("kbd", listOf(ByteArray(8))); write("media", listOf(ByteArray(2))) } catch (_: Exception) {}
+        }
     }
 
     /** Comprueba que Android no haya reiniciado el USB (p. ej. al cambiar el modo USB); si es así, se reactiva. */

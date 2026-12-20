@@ -23,7 +23,7 @@ KBD_DESC = bytes.fromhex(
     "05010906a101050719e029e715002501750195088102950175088103"
     "950575010508190129059102950175039103950675081500256505071900296581 00c0".replace(" ", ""))
 # Teclas multimedia (Consumer Control): 2 bytes = código de uso (16 bits, little endian).
-MEDIA_DESC = bytes.fromhex("050c0901a1011500 26ff031900 2aff0375109501 8100c0".replace(" ", ""))
+MEDIA_DESC = bytes.fromhex("050c0901a1011501 269c021901 2a9c0275109501 8100c0".replace(" ", ""))
 
 
 def adb(*args, check=True, timeout=60):

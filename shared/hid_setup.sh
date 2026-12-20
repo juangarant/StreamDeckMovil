@@ -44,7 +44,10 @@ net() {
   echo "net -> $IF"
 }
 
-if [ "$FORCE" != 1 ] && [ -e "$C/hid.kbd" ] && [ -e "$C/hid.media" ] && [ -e /sys/class/hidg/hidg0 ] &&
+# ¿La descripción de las teclas guardada en el USB es la de esta versión de la app?
+same() { cmp -s "$G/functions/hid.$1/report_desc" "$D/$1.desc"; }
+
+if [ "$FORCE" != 1 ] && same kbd && same media && [ -e "$C/hid.kbd" ] && [ -e "$C/hid.media" ] && [ -e /sys/class/hidg/hidg0 ] &&
    { [ "$NET" != 1 ] || [ -e "$C/ncm.sdm" ]; }; then
   echo "Ya estaba activado ($G, $UDC)"
   paths
@@ -57,6 +60,15 @@ echo "Gadget: $G  Config: $C  UDC: $UDC"
 
 make() {  # nombre protocolo subclase longitud
   F=$G/functions/hid.$1
+  if [ -d "$F" ] && ! same "$1"; then
+    # Descripción antigua: se suelta la función (eso desengancha el USB) y se reescribe.
+    echo "Actualizando la descripción de hid.$1"
+    rm -f "$C/hid.$1"
+    i=0
+    until cat "$D/$1.desc" > "$F/report_desc" 2>/dev/null; do
+      echo "" > "$G/UDC" 2>/dev/null; sleep 0.2; i=$((i+1)); [ $i -lt 15 ] || { echo "ERROR: no se pudo actualizar hid.$1"; break; }
+    done
+  fi
   if [ ! -d "$F" ]; then
     mkdir "$F" || return 1
     echo "$2" > "$F/protocol"
