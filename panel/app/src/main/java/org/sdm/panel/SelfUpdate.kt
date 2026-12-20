@@ -234,11 +234,18 @@ object SelfUpdate {
         }
     }
 
-    /** ¿Hay una red con internet comprobado? */
+    /**
+     * ¿Está el wifi conectado a una red? No se espera a que Android dé el internet por «comprobado»
+     * (esa prueba a veces tarda más de 30 s o no se hace): se intenta la descarga directamente.
+     */
+    @Suppress("DEPRECATION")
     private fun online(ctx: Context): Boolean {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        for (n in cm.allNetworks) {
+            val caps = cm.getNetworkCapabilities(n) ?: continue
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return true
+        }
+        return false
     }
 
     /**
@@ -252,7 +259,7 @@ object SelfUpdate {
             if (!online(ctx)) {
                 state = "conectando al wifi"
                 var waited = 0
-                while (!online(ctx) && waited < 30_000) { Thread.sleep(500); waited += 500 }
+                while (!online(ctx) && waited < 40_000) { Thread.sleep(500); waited += 500 }
                 if (!online(ctx)) {
                     throw IllegalStateException(if (SelfUpdate.savedWifi().isEmpty()) "sin red wifi guardada: elige tu red en Editar → Ajustes"
                         else "sin internet por wifi: comprueba la red en Editar → Ajustes")
@@ -260,12 +267,13 @@ object SelfUpdate {
             }
             state = doing
             var last: Exception? = null
-            repeat(3) {
+            // Recién conectado, las primeras peticiones pueden fallar unos segundos: se reintenta.
+            repeat(6) {
                 try {
                     val r = block()
                     if (doing == "buscando" && r is Long && r > installed(ctx)) linger = 120_000
                     return r
-                } catch (e: Exception) { last = e; Thread.sleep(1000) }
+                } catch (e: Exception) { last = e; Thread.sleep(2000) }
             }
             throw IllegalStateException("sin conexión con GitHub (${last?.message})")
         } finally {
