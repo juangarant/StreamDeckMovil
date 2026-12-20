@@ -223,7 +223,7 @@ class Actions:
     # En Linux, música y volumen van por el sistema de audio: sin simular teclas, Ubuntu no pide permiso.
     LINUX_MEDIA = {
         "play_pause": [["playerctl", "play-pause"]], "next": [["playerctl", "next"]], "previous": [["playerctl", "previous"]],
-        "volume_up": [["wpctl", "set-volume", "-l", "1.5", "@DEFAULT_AUDIO_SINK@", "5%+"], ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "+5%"]],
+        "volume_up": [["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"], ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "+5%"]],
         "volume_down": [["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"], ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "-5%"]],
         "mute": [["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"], ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"]],
     }
