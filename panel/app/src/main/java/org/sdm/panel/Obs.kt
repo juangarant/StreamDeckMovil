@@ -50,6 +50,11 @@ object Obs {
     private val main = Client()
     private val bg = Client()
 
+    /** La red del cable acaba de (re)activarse: se reconecta con OBS ya, sin esperar a los reintentos. */
+    fun kick() {
+        thread(isDaemon = true) { main.reset(); bg.reset(); th.reset(); poke() }
+    }
+
     /** Petición de una tecla. Devuelve responseData; lanza una excepción si OBS no está disponible. */
     fun request(cfg: JSONObject, type: String, data: JSONObject? = null, quick: Boolean = false): JSONObject {
         if (type == "ToggleSourceVisibility") return toggleSource(main, cfg, data?.optString("sourceName").orEmpty())
@@ -90,7 +95,7 @@ object Obs {
                         close()
                         if (attempt == 2) {
                             problem = e.message ?: e.toString()
-                            downUntil = System.currentTimeMillis() + 4000
+                            downUntil = System.currentTimeMillis() + 2000
                             throw IllegalStateException("OBS no responde por el cable ($problem)")
                         }
                     }
@@ -100,6 +105,7 @@ object Obs {
         }
 
         fun close() { connected = false; conn?.close(); conn = null }
+        fun reset() { synchronized(lock) { close(); downUntil = 0 } }
     }
 
     class ObsError(msg: String) : Exception(msg)

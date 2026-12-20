@@ -205,12 +205,15 @@ class DeckView(ctx: Context) : View(ctx) {
 
     /** Si algo se está animando (pulsar, confirmar, niveles), se vuelve a dibujar en el siguiente fotograma. */
     private var animating = false
+    /** Solo los niveles de audio: basta con 30 fotogramas por segundo (la mitad de trabajo). */
+    private var animSlow = false
 
     override fun onDraw(canvas: Canvas) {
-        animating = false
+        animating = false; animSlow = false
         drawAll(canvas)
         if (sleeping) drawSleep(canvas)
-        if (animating && !sleeping) postInvalidateOnAnimation()
+        if (sleeping) return
+        if (animating) postInvalidateOnAnimation() else if (animSlow) postInvalidateDelayed(33)
     }
 
     private val clockFmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
@@ -332,7 +335,9 @@ class DeckView(ctx: Context) : View(ctx) {
         return Color.argb((a ushr 24) and 0xFF, ch(16), ch(8), ch(0))
     }
 
+    private val mini = RectF()
     private val clip = android.graphics.Path()
+    private var shadeKey = 0f
     private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
 
     /** Miniatura de la escena, recortada a la forma de la tecla, con sombra abajo para el nombre. */
@@ -344,8 +349,13 @@ class DeckView(ctx: Context) : View(ctx) {
         val w = b.width * sc; val h = b.height * sc
         dst.set(r.centerX() - w / 2, r.centerY() - h / 2, r.centerX() + w / 2, r.centerY() + h / 2)
         canvas.drawBitmap(b, null, dst, bmpPaint)
-        shade.shader = android.graphics.LinearGradient(0f, r.top + r.height() * 0.45f, 0f, r.bottom,
-            0x00000000, 0xC8000000.toInt(), android.graphics.Shader.TileMode.CLAMP)
+        // El degradado solo se crea de nuevo si cambia la posición o el tamaño de la tecla.
+        val sk = r.top * 31 + r.bottom
+        if (shade.shader == null || sk != shadeKey) {
+            shadeKey = sk
+            shade.shader = android.graphics.LinearGradient(0f, r.top + r.height() * 0.45f, 0f, r.bottom,
+                0x00000000, 0xC8000000.toInt(), android.graphics.Shader.TileMode.CLAMP)
+        }
         canvas.drawRect(r, shade)
         canvas.restore()
     }
@@ -362,7 +372,7 @@ class DeckView(ctx: Context) : View(ctx) {
     /** Barrita de nivel del micro en la parte de abajo de la tecla (verde → amarillo → rojo). */
     private fun drawLevel(canvas: Canvas, input: String, muted: Boolean) {
         val lv = levels[input] ?: return
-        animating = true
+        animSlow = true
         val h = 5 * dp
         val m = 9 * dp
         dst.set(r.left + m, r.bottom - m - h, r.right - m, r.bottom - m)
@@ -412,7 +422,7 @@ class DeckView(ctx: Context) : View(ctx) {
         for ((i, ik) in sorted.withIndex()) {
             val x = dst.left + side * 0.06f + (i % 3) * (cell + g)
             val y = dst.top + side * 0.06f + (i / 3) * (cell + g)
-            val m = RectF(x, y, x + cell, y + cell)
+            val m = mini.apply { set(x, y, x + cell, y + cell) }
             fill.color = ik.color
             canvas.drawRoundRect(m, cell * 0.25f, cell * 0.25f, fill)
             if (ik.icon.isNotEmpty()) {
@@ -521,7 +531,7 @@ class DeckView(ctx: Context) : View(ctx) {
      * si en ese tiempo apoya un segundo dedo (gesto de cambiar de página), se anula y no se envía nada.
      */
     private val waiting = HashMap<Int, Runnable>()
-    private val TAP_WAIT = 90L
+    private val TAP_WAIT = 60L
 
     /** Suelta las teclas pulsadas; las que aún no se habían enviado se anulan sin enviar nada. */
     private fun releaseAll() {

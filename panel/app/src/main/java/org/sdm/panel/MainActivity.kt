@@ -156,12 +156,13 @@ class MainActivity : Activity() {
         }
         return out
     }
+    private var levelsSeen = 0L
     private val fastTick = object : Runnable {
         override fun run() {
             refreshStates()
             Obs.visibleScenes = visibleScenes()
-            // Con niveles de audio llegando, la vista ya se redibuja sola en cada fotograma.
-            if (Obs.levels.isNotEmpty() && !view.sleeping) view.postInvalidateOnAnimation()
+            // Niveles de audio: si acaban de empezar a llegar, se arranca el redibujado (luego sigue solo).
+            if (Obs.levels.isNotEmpty() && !view.sleeping && Obs.levelsAt > levelsSeen) { levelsSeen = Obs.levelsAt; view.invalidate() }
             main.postDelayed(this, 250)
         }
     }

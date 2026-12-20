@@ -705,7 +705,9 @@ function drawKeySheet(keepScroll) {
   // Acción
   const a = k.action || { type: "none" };
   const cats = h("div", { class: "cats" });
-  for (const c of CATS) cats.append(h("button", { class: "cat" + (a.type === c.id ? " sel" : ""), onclick: () => setCat(k, c.id) }, h("span", {}, c.icon), c.name));
+  // En el móvil sin SDM Hub no hay «Web» ni «Programa» (solo se podrían abrir escribiendo en el ordenador).
+  const noPc = PHONE && !hubOn ? ["url", "command"] : [];
+  for (const c of CATS.filter(c => !noPc.includes(c.id) || a.type === c.id)) cats.append(h("button", { class: "cat" + (a.type === c.id ? " sel" : ""), onclick: () => setCat(k, c.id) }, h("span", {}, c.icon), c.name));
   body.append(h("div", { class: "section" }, h("label", {}, "Qué hace al pulsarla"), cats, h("div", { class: "detail" }, actionDetail(k))));
 
   if (a.type !== "none" && a.type !== "page")
@@ -907,7 +909,7 @@ function drawStepSheet() {
   const { proxy, sync } = editingStep;
   const body = $("#sheetBody"); body.replaceChildren();
   const cats = h("div", { class: "cats" });
-  for (const c of CATS.filter(c => !["page", "multi", "counter", "clock", "folder", "chat", "none"].includes(c.id)))
+  for (const c of CATS.filter(c => !["page", "multi", "counter", "clock", "folder", "chat", "none", ...(PHONE && !hubOn ? ["url", "command"] : [])].includes(c.id)))
     cats.append(h("button", { class: "cat" + (proxy.action.type === c.id ? " sel" : ""), onclick: () => { setCat(proxy, c.id); sync(); drawStepSheet(); } }, h("span", {}, c.icon), c.name));
   body.append(h("div", { class: "section" }, h("label", {}, "Qué hace este paso"), cats, h("div", { class: "detail" }, actionDetail(proxy))));
   body.append(h("button", { class: "btn", onclick: () => testAction(proxy.action) }, "▶︎  Probar este paso"));

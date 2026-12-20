@@ -51,7 +51,7 @@ class Local(private val ctx: Context) {
         val t = a.optString("type")
         val hold = a.optBoolean("hold") || a.optBoolean("ptt")
         if (phase == "up" && !hold) return
-        val needsHid = t in setOf("hotkey", "text", "media", "obs", "url", "command")
+        val needsHid = t in setOf("hotkey", "text", "media", "obs")
         if (needsHid && !HidOut.ready) {
             HidOut.start(ctx)
             throw IllegalStateException("teclado USB no activo (${HidOut.problem})")
@@ -96,38 +96,9 @@ class Local(private val ctx: Context) {
                 }
             }
             "clock", "folder", "page", "chat", "" -> {}
-            "url" -> openOnPc(cfg, a.optString("url").trim(), url = true)
-            "command" -> openOnPc(cfg, a.optString("command").trim(), url = false)
+            "url", "command" -> throw IllegalStateException("abrir webs y programas solo funciona con SDM Hub en el ordenador")
             "sound" -> playSound(a)
             else -> throw IllegalStateException("tipo de acción desconocido: $t")
-        }
-    }
-
-    /**
-     * Abrir una web o un programa en el ordenador sin instalar nada: el móvil escribe, como un teclado,
-     * en el cuadro «Ejecutar» de cada sistema (Win+R en Windows, Spotlight en Mac, Alt+F2 en Linux).
-     */
-    private fun openOnPc(cfg: JSONObject, target: String, url: Boolean) {
-        if (target.isEmpty()) throw IllegalStateException(if (url) "esta tecla no tiene dirección" else "esta tecla no tiene programa")
-        val t = if (url && !Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(target)) "https://$target" else target
-        when (system(cfg)) {
-            "mac" -> {
-                // En Spotlight vale el nombre de la app o la dirección web («open -a App» → «App»).
-                val what = if (url) t else t.removePrefix("open -a ").trim().trim('"')
-                HidOut.hotkey("cmd+space"); HidOut.pause(450)
-                HidOut.text(what); HidOut.pause(800)
-                HidOut.hotkey("enter")
-            }
-            "linux" -> {
-                HidOut.hotkey("alt+f2"); HidOut.pause(600)
-                HidOut.text(if (url) "xdg-open $t" else t); HidOut.pause(150)
-                HidOut.hotkey("enter")
-            }
-            else -> { // Windows (y si aún no se sabe)
-                HidOut.hotkey("win+r"); HidOut.pause(500)
-                HidOut.text(t); HidOut.pause(150)
-                HidOut.hotkey("enter")
-            }
         }
     }
 

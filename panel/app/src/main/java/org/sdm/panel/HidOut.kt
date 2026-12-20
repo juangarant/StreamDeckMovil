@@ -91,6 +91,7 @@ object HidOut {
         File(dir, "media.desc").writeBytes(MEDIA_DESC)
         ctx.assets.open("hid_setup.sh").use { i -> File(dir, "hid_setup.sh").outputStream().use { i.copyTo(it) } }
         synchronized(lock) { try { proc?.destroy() } catch (_: Exception) {} }
+        stopFast()
         if (force) Diag.log("Reenganchando el USB para que el ordenador vuelva a detectar el teclado")
         val p = ProcessBuilder("su").redirectErrorStream(true).start()
         val w = p.outputStream
@@ -128,15 +129,7 @@ object HidOut {
                     if (it == "__TREND__") { HostDetect.endBatch(batchLines); batchLines = false; return@forEachLine }
                     if (it.isNotBlank()) Diag.log("su: $it")
                     if (it.contains("__GONE__")) { ready = false; problem = "El teclado USB se ha reiniciado" }
-                    if (it.contains("__ERR__")) {
-                        problem = "Una pulsación no llegó al ordenador ($it)"
-                        // El ordenador no recoge las pulsaciones (p. ej. Windows la primera vez): se reengancha.
-                        if (++errors >= 4 && System.currentTimeMillis() - lastForce > 20_000) {
-                            errors = 0; lastForce = System.currentTimeMillis()
-                            force = true; lastTry = 0; ready = false
-                            problem = "El ordenador no recibía las pulsaciones: reconectando el teclado USB"
-                        }
-                    }
+                    if (it.contains("__ERR__")) writeFailed(it)
                 }
             } catch (_: Exception) {}
             Diag.log("El su del teclado USB se ha cerrado")
@@ -144,12 +137,64 @@ object HidOut {
             synchronized(lock) { if (proc === p) ready = false }
         }
         synchronized(lock) { proc = p; out = w; paths = found }
+        startFast(ctx, found["kbd"]!!, found["media"]!!)
         errors = 0
         problem = ""
         ready = true
         netIf = net
         netUp = net.isNotEmpty()
-        if (netUp) startDhcp(ctx, net) else Diag.log("Red USB no disponible (OBS por el cable desactivado)")
+        if (netUp) { startDhcp(ctx, net); Obs.kick() } else Diag.log("Red USB no disponible (OBS por el cable desactivado)")
+    }
+
+    /** Una pulsación no llegó; si fallan varias seguidas, el teclado USB se reengancha solo. */
+    private fun writeFailed(line: String) {
+        problem = "Una pulsación no llegó al ordenador ($line)"
+        // El ordenador no recoge las pulsaciones (p. ej. Windows la primera vez): se reengancha.
+        if (++errors >= 4 && System.currentTimeMillis() - lastForce > 20_000) {
+            errors = 0; lastForce = System.currentTimeMillis()
+            force = true; lastTry = 0; ready = false
+            problem = "El ordenador no recibía las pulsaciones: reconectando el teclado USB"
+        }
+    }
+
+    // ---------------------------------------------------------------- escritor rápido (RootHid)
+
+    /** Entrada del escritor rápido; null = se usa el método antiguo (un comando por informe). */
+    @Volatile private var fast: java.io.OutputStream? = null
+    private var fastProc: Process? = null
+
+    /**
+     * Arranca RootHid (con root): escribe cada pulsación directamente en el teclado USB, sin lanzar un
+     * comando por tecla (mucho menos retraso). Si no arranca en 5 s, se sigue con el método antiguo.
+     */
+    private fun startFast(ctx: Context, kbdPath: String, mediaPath: String) {
+        stopFast()
+        val apk = ctx.applicationInfo.sourceDir
+        try {
+            val p = ProcessBuilder("su", "-c", "CLASSPATH=$apk exec app_process /system/bin org.sdm.panel.RootHid $kbdPath $mediaPath")
+                .redirectErrorStream(true).start()
+            val r = p.inputStream.bufferedReader()
+            val ok = java.util.concurrent.CountDownLatch(1)
+            thread(name = "sdm-hid-rapido", isDaemon = true) {
+                try {
+                    while (true) {
+                        val l = r.readLine() ?: break
+                        when {
+                            l == "READY" -> { synchronized(lock) { fast = p.outputStream; fastProc = p }; ok.countDown(); Diag.log("Teclado USB: escritor rápido activo") }
+                            l == "__OK__" -> errors = 0
+                            l.startsWith("__ERR__") -> { Diag.log("rápido: $l"); writeFailed(l) }
+                            l.isNotBlank() -> Diag.log("rápido: $l")
+                        }
+                    }
+                } catch (_: Exception) {}
+                synchronized(lock) { if (fastProc === p) { fast = null; fastProc = null } }
+            }
+            if (!ok.await(5, java.util.concurrent.TimeUnit.SECONDS)) { p.destroy(); Diag.log("Teclado USB: escritor rápido no arrancó; método normal") }
+        } catch (e: Exception) { Diag.log("Teclado USB: escritor rápido: ${e.message}") }
+    }
+
+    private fun stopFast() {
+        synchronized(lock) { try { fastProc?.destroy() } catch (_: Exception) {}; fast = null; fastProc = null }
     }
 
     /** Suelta todas las teclas (tras detectar el USB el ordenador, por si se quedó alguna «pulsada»). */
@@ -205,8 +250,14 @@ object HidOut {
     private fun write(dev: String, reports: List<ByteArray>, pause: Boolean = false) {
         val sb = StringBuilder()
         val path = paths[dev] ?: return
-        val hex = reports.joinToString(" ") { r -> r.joinToString("") { String.format("%02x", it.toInt() and 0xFF) } }
-        Diag.log("$dev $hex")
+        val hexes = reports.map { r -> r.joinToString("") { String.format("%02x", it.toInt() and 0xFF) } }
+        Diag.log("$dev ${hexes.joinToString(" ")}")
+        // Escritor rápido: cada informe directo al teclado USB.
+        fast?.let { f ->
+            val cmd = StringBuilder()
+            hexes.forEachIndexed { i, h -> if (pause && i > 0) cmd.append("s 30\n"); cmd.append(dev).append(' ').append(h).append('\n') }
+            try { synchronized(lock) { f.write(cmd.toString().toByteArray()); f.flush() }; return } catch (_: Exception) { stopFast() }
+        }
         reports.forEachIndexed { i, r ->
             if (pause && i > 0) sb.append("sleep 0.03\n")
             sb.append("timeout 2 sh -c \"printf '")
@@ -248,6 +299,7 @@ object HidOut {
 
     /** Espera en la cola de pulsaciones (p. ej. a que se abra una ventana antes de escribir). */
     fun pause(ms: Long) {
+        fast?.let { f -> try { synchronized(lock) { f.write("s $ms\n".toByteArray()); f.flush() }; return } catch (_: Exception) { stopFast() } }
         synchronized(lock) {
             val o = out ?: throw IllegalStateException("teclado USB no activo")
             try { o.write("sleep ${ms / 1000.0}\n".toByteArray()); o.flush() } catch (e: Exception) { ready = false; throw IllegalStateException("teclado USB desconectado") }
