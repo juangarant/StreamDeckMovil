@@ -181,7 +181,12 @@ class DeckView(ctx: Context) : View(ctx) {
 
     // ---------------------------------------------------------------- geometría
 
-    private fun useScreenArea() = area.set(0f, 0f, width.toFloat(), height - bottom)
+    /** Barra de estado de OBS arriba (directo, grabación, fps, perdidos, bitrate, CPU y hora). */
+    var showBar = true
+        set(v) { field = v; invalidate() }
+    private val barH get() = if (showBar) 26 * dp else 0f
+
+    private fun useScreenArea() = area.set(0f, barH, width.toFloat(), height - bottom)
 
     private fun panelRect(out: RectF) {
         // Panel de la carpeta: deja ver un poco la página de fondo alrededor.
@@ -230,8 +235,53 @@ class DeckView(ctx: Context) : View(ctx) {
         title.alpha = 255
     }
 
+    private val barText = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFakeBoldText = true }
+    private val pill = RectF()
+
+    private fun drawBar(canvas: Canvas) {
+        if (!showBar) return
+        val h = barH
+        val y = h / 2 + 4.5f * dp
+        barText.textSize = 12.5f * dp
+        var x = gap + 2 * dp
+        val b = Obs.bar
+        val now = System.currentTimeMillis()
+        // Píldora de color (EN DIRECTO / REC) y, después, datos en gris.
+        fun chip(textStr: String, color: Int) {
+            val w = barText.measureText(textStr) + 16 * dp
+            pill.set(x, 4 * dp, x + w, h - 4 * dp)
+            fill.color = color
+            canvas.drawRoundRect(pill, pill.height() / 2, pill.height() / 2, fill)
+            barText.color = Color.WHITE
+            canvas.drawText(textStr, x + 8 * dp, y, barText)
+            x += w + 10 * dp
+        }
+        fun item(textStr: String, color: Int = 0xFFA1A7B3.toInt()) {
+            barText.color = color
+            canvas.drawText(textStr, x, y, barText)
+            x += barText.measureText(textStr) + 14 * dp
+        }
+        if (b == null) item("OBS sin conectar", 0xFF5C6370.toInt())
+        else {
+            b.live?.let { chip("● EN DIRECTO  " + it.label(now), 0xFFE5322D.toInt()) }
+            b.rec?.let { chip((if (it.paused) "⏸ REC  " else "● REC  ") + it.label(now), if (it.paused) 0xFF8E8E93.toInt() else 0xFFB3261E.toInt()) }
+            if (b.live == null && b.rec == null) item("OBS ✓", 0xFF32D74B.toInt())
+            item("${Math.round(b.fps)} fps", if (b.fps > 0 && b.fps < 25) 0xFFFFD60A.toInt() else 0xFFA1A7B3.toInt())
+            if (b.live != null) item(String.format(java.util.Locale("es", "ES"), "%,d kbps", b.kbps),
+                if (b.congestion > 0.5) 0xFFFF9F0A.toInt() else 0xFFA1A7B3.toInt())
+            val pct = String.format(java.util.Locale("es", "ES"), "%.1f", b.droppedPct)
+            item("Perdidos ${b.dropped} ($pct %)", when { b.dropped == 0L -> 0xFFA1A7B3.toInt(); b.droppedPct < 1 -> 0xFFFFD60A.toInt(); else -> 0xFFFF453A.toInt() })
+            item("CPU ${Math.round(b.cpu)} %", if (b.cpu > 80) 0xFFFF9F0A.toInt() else 0xFFA1A7B3.toInt())
+        }
+        // Hora a la derecha.
+        barText.color = 0xFFD1D5DB.toInt()
+        val clock = clockFmt.format(java.util.Date(now))
+        canvas.drawText(clock, width - gap - 2 * dp - barText.measureText(clock), y, barText)
+    }
+
     private fun drawAll(canvas: Canvas) {
         canvas.drawColor(bg)
+        drawBar(canvas)
         canvas.save()
         canvas.translate(slide, 0f)
         useScreenArea()

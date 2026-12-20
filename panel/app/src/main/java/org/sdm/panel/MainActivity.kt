@@ -116,6 +116,7 @@ class MainActivity : Activity() {
         }, 20_000)
         SelfUpdate.onNoWifi = { main.post { askWifi() } }
         view.version = "v${appVersion()}"
+        applyBar()
         // Todo el móvil en horizontal y sin reposo: así las pantallas de Android que salen mientras la app se
         // actualiza o arranca (el círculo de «cargando») también se ven en horizontal, como el panel.
         thread {
@@ -161,6 +162,7 @@ class MainActivity : Activity() {
         override fun run() {
             refreshStates()
             Obs.visibleScenes = visibleScenes()
+            if (view.showBar && !view.sleeping) view.invalidate() // barra de estado: tiempos y datos de OBS
             // Niveles de audio: si acaban de empezar a llegar, se arranca el redibujado (luego sigue solo).
             if (Obs.levels.isNotEmpty() && !view.sleeping && Obs.levelsAt > levelsSeen) { levelsSeen = Obs.levelsAt; view.invalidate() }
             main.postDelayed(this, 250)
@@ -230,7 +232,7 @@ class MainActivity : Activity() {
         Store.save(this, d)
         deck = d
         Obs.deckCfg = try { JSONObject(d.raw) } catch (_: Exception) { null }
-        main.post { view.deck = d; applyBrightness(d); refreshStates() }
+        main.post { view.deck = d; applyBrightness(d); applyBar(); refreshStates() }
     }
 
     private fun editorApi() = object : EditorServer.Api {
@@ -480,6 +482,8 @@ class MainActivity : Activity() {
             .setNegativeButton("Cancelar", null)
             .show()
     }
+
+    private fun applyBar() { view.showBar = cfg().optBoolean("barra", true) }
 
     private fun applyBrightness(d: Deck) {
         val lp = window.attributes

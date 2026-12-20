@@ -323,6 +323,48 @@ object Obs {
         }
     }
     val timers = ConcurrentHashMap<String, Timer>()
+
+    /**
+     * Datos para la barra de estado del panel (lo que enseña OBS abajo): directo, grabación, fps,
+     * fotogramas perdidos, bitrate y CPU. null = OBS no conectado.
+     */
+    class Bar(
+        val live: Timer?, val rec: Timer?, val fps: Double, val cpu: Double,
+        val dropped: Long, val droppedPct: Double, val kbps: Int, val congestion: Double,
+    )
+    @Volatile var bar: Bar? = null
+    private var lastBytes = -1L
+    private var lastBytesAt = 0L
+    private var kbps = 0
+
+    private fun computeBar(cfg: JSONObject) {
+        val now = System.currentTimeMillis()
+        val stats = try { bg.request(cfg, "GetStats", null, true) } catch (e: ObsError) { JSONObject() }
+        val st = try { bg.request(cfg, "GetStreamStatus", null, true) } catch (e: ObsError) { JSONObject() }
+        val rc = try { bg.request(cfg, "GetRecordStatus", null, true) } catch (e: ObsError) { JSONObject() }
+        val live = st.optBoolean("outputActive")
+        var dropped = 0L; var total = 0L
+        if (live) {
+            dropped = st.optLong("outputSkippedFrames"); total = st.optLong("outputTotalFrames")
+            // Bitrate: lo enviado desde la última vez, en kbit/s (suavizado para que no baile).
+            val bytes = st.optLong("outputBytes")
+            if (lastBytes in 0..bytes && now > lastBytesAt) {
+                val k = ((bytes - lastBytes) * 8 / (now - lastBytesAt)).toInt()
+                kbps = if (kbps == 0) k else (kbps * 2 + k) / 3
+            }
+            lastBytes = bytes; lastBytesAt = now
+        } else {
+            lastBytes = -1; kbps = 0
+            dropped = stats.optLong("renderSkippedFrames") + stats.optLong("outputSkippedFrames")
+            total = stats.optLong("renderTotalFrames") + stats.optLong("outputTotalFrames")
+        }
+        bar = Bar(
+            if (live) Timer("", st.optLong("outputDuration"), now, false) else null,
+            if (rc.optBoolean("outputActive")) Timer("", rc.optLong("outputDuration"), now, rc.optBoolean("outputPaused")) else null,
+            stats.optDouble("activeFps", 0.0), stats.optDouble("cpuUsage", 0.0),
+            dropped, if (total > 0) dropped * 100.0 / total else 0.0, kbps, st.optDouble("outputCongestion", 0.0),
+        )
+    }
     private val wake = Object()
 
     /** Pregunta el estado a OBS ya (tras pulsar una tecla de OBS), sin esperar a la siguiente vuelta. */
@@ -398,8 +440,13 @@ object Obs {
                         states.putAll(st)
                         timers.keys.retainAll(tm.keys)
                         timers.putAll(tm)
-                    } else { states.clear(); timers.clear(); thumbs.clear() }
-                } catch (_: Exception) { states.clear(); timers.clear(); thumbs.clear() }
+                        if (cfg.optBoolean("barra", true)) computeBar(cfg) else bar = null
+                    } else if (cfg != null && cfg.optBoolean("barra", true) && HidOut.netUp) {
+                        // Sin teclas de OBS, la barra de estado sigue mostrando lo de OBS.
+                        states.clear(); timers.clear()
+                        try { computeBar(cfg) } catch (_: Exception) { bar = null }
+                    } else { states.clear(); timers.clear(); thumbs.clear(); bar = null }
+                } catch (_: Exception) { states.clear(); timers.clear(); thumbs.clear(); bar = null }
                 synchronized(wake) { wake.wait(if (connected) 750 else 3000) }
             }
         }
