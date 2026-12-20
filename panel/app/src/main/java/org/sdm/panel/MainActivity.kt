@@ -335,6 +335,17 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         Kiosk.enter(this)
+        // Al volver del editor, el panel enseña la página (o carpeta) que se estaba editando.
+        val p = EditorActivity.lastPage
+        if (p >= 0) {
+            val f = EditorActivity.lastFolder
+            EditorActivity.lastPage = -1; EditorActivity.lastFolder = -1
+            main.post {
+                view.showPage(p)
+                if (f >= 0) view.openFolder(f, null)
+                link.send(JSONObject().put("t", "page").put("page", view.page))
+            }
+        }
     }
 
     /** Mantener pulsado «Editar» 10 s: salir del kiosco (para usar Android) o quitarlo. */

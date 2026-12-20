@@ -487,6 +487,8 @@ function keyEl(k, opts = {}) {
   return el;
 }
 function render() {
+  // El móvil vuelve a esta página al salir del editor.
+  if (window.SDM && SDM.page) try { SDM.page(page, isFolderPage(page) ? folderParent : -1); } catch (e) {}
   const grid = $("#grid"), dev = $(".device");
   const w = dev.clientWidth || 900, cw = w / cols(), ch = (w * 1080 / 2340) / rows();
   grid.style.setProperty("--gap", `${Math.max(4, w * .0085)}px`);

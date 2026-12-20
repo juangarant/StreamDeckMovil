@@ -26,6 +26,9 @@ class EditorActivity : Activity() {
     companion object {
         private const val URL = "http://127.0.0.1:7880/?movil=1"
         private const val PICK = 42
+        /** Última página (y carpeta) que se veía en el editor: al volver, el panel se queda en ella. */
+        @Volatile var lastPage = -1
+        @Volatile var lastFolder = -1
         private val OFFLINE = """
             <html><body style="background:#0b0d11;color:#f5f5f7;font-family:sans-serif;display:flex;flex-direction:column;
             align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;gap:14px">
@@ -53,6 +56,10 @@ class EditorActivity : Activity() {
 
     inner class Bridge {
         @JavascriptInterface fun close() { runOnUiThread { finish() } }
+        /** El editor avisa de la página que se ve (parent ≥ 0 si es una carpeta abierta desde esa página). */
+        @JavascriptInterface fun page(p: Int, parent: Int) {
+            if (parent >= 0) { lastPage = parent; lastFolder = p } else { lastPage = p; lastFolder = -1 }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
