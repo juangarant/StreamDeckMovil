@@ -51,7 +51,7 @@ class Local(private val ctx: Context) {
         val t = a.optString("type")
         val hold = a.optBoolean("hold") || a.optBoolean("ptt")
         if (phase == "up" && !hold) return
-        val needsHid = t in setOf("hotkey", "text", "media", "obs")
+        val needsHid = t in setOf("hotkey", "text", "media", "obs", "url", "command")
         if (needsHid && !HidOut.ready) {
             HidOut.start(ctx)
             throw IllegalStateException("teclado USB no activo (${HidOut.problem})")
@@ -96,8 +96,66 @@ class Local(private val ctx: Context) {
                 }
             }
             "clock", "folder", "page", "chat", "" -> {}
-            "url", "command", "sound" -> throw IllegalStateException("esta acción todavía necesita SDM Hub en el ordenador")
+            "url" -> openOnPc(cfg, a.optString("url").trim(), url = true)
+            "command" -> openOnPc(cfg, a.optString("command").trim(), url = false)
+            "sound" -> playSound(a)
             else -> throw IllegalStateException("tipo de acción desconocido: $t")
+        }
+    }
+
+    /**
+     * Abrir una web o un programa en el ordenador sin instalar nada: el móvil escribe, como un teclado,
+     * en el cuadro «Ejecutar» de cada sistema (Win+R en Windows, Spotlight en Mac, Alt+F2 en Linux).
+     */
+    private fun openOnPc(cfg: JSONObject, target: String, url: Boolean) {
+        if (target.isEmpty()) throw IllegalStateException(if (url) "esta tecla no tiene dirección" else "esta tecla no tiene programa")
+        val t = if (url && !Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(target)) "https://$target" else target
+        when (system(cfg)) {
+            "mac" -> {
+                // En Spotlight vale el nombre de la app o la dirección web («open -a App» → «App»).
+                val what = if (url) t else t.removePrefix("open -a ").trim().trim('"')
+                HidOut.hotkey("cmd+space"); HidOut.pause(450)
+                HidOut.text(what); HidOut.pause(800)
+                HidOut.hotkey("enter")
+            }
+            "linux" -> {
+                HidOut.hotkey("alt+f2"); HidOut.pause(600)
+                HidOut.text(if (url) "xdg-open $t" else t); HidOut.pause(150)
+                HidOut.hotkey("enter")
+            }
+            else -> { // Windows (y si aún no se sabe)
+                HidOut.hotkey("win+r"); HidOut.pause(500)
+                HidOut.text(t); HidOut.pause(150)
+                HidOut.hotkey("enter")
+            }
+        }
+    }
+
+    // Sonidos: por el altavoz del móvil. Al volver a pulsar la misma tecla, el sonido empieza de nuevo.
+    private val players = HashMap<String, android.media.MediaPlayer>()
+
+    private fun playSound(a: JSONObject) {
+        val f = a.optString("file")
+        if (f.isEmpty()) throw IllegalStateException("esta tecla no tiene sonido")
+        // Rutas antiguas (de SDM Hub en el ordenador): se busca el archivo con el mismo nombre en el móvil.
+        val file = File(ctx.filesDir, "sonidos/" + f.substringAfterLast('/').substringAfterLast('\\'))
+        if (!file.exists()) throw IllegalStateException("no encuentro el sonido «${file.name}» en el móvil: vuelve a elegirlo en el editor")
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        main.post {
+            synchronized(players) {
+                players.remove(f)?.let { try { it.stop(); it.release() } catch (_: Exception) {} }
+                val mp = android.media.MediaPlayer()
+                try {
+                    mp.setAudioAttributes(android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                    mp.setDataSource(file.absolutePath)
+                    val vol = a.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f)
+                    mp.setVolume(vol, vol)
+                    mp.setOnCompletionListener { synchronized(players) { if (players[f] === it) players.remove(f) }; it.release() }
+                    mp.prepare(); mp.start()
+                    players[f] = mp
+                } catch (e: Exception) { Diag.log("Sonido: ${e.message}"); mp.release() }
+            }
         }
     }
 

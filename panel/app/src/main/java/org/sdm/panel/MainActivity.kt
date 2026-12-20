@@ -279,6 +279,8 @@ class MainActivity : Activity() {
             when (json.optString("action")) {
                 "check" -> SelfUpdate.check(this@MainActivity, manual = true)
                 "install" -> SelfUpdate.install(this@MainActivity)
+                "reboot" -> powerNow(false)
+                "poweroff" -> powerNow(true)
                 "wifi" -> SelfUpdate.addWifi(this@MainActivity, json.optString("ssid"), json.optString("password"), json.optString("security"))
             }
         }
@@ -420,6 +422,24 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Reiniciar o apagar el móvil (con root), preguntando antes. */
+    private fun power(off: Boolean) {
+        android.app.AlertDialog.Builder(this)
+            .setMessage(if (off) "¿Apagar el móvil?" else "¿Reiniciar el móvil? SDM vuelve a abrirse solo al arrancar.")
+            .setPositiveButton(if (off) "Apagar" else "Reiniciar") { _, _ -> powerNow(off) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun powerNow(off: Boolean) {
+        Diag.log(if (off) "Apagando el móvil" else "Reiniciando el móvil")
+        thread {
+            try {
+                ProcessBuilder("su", "-c", if (off) "svc power shutdown || reboot -p" else "svc power reboot || reboot").start().waitFor()
+            } catch (_: Exception) {}
+        }
+    }
+
     /** Mantener pulsado «Editar» 10 s: salir del kiosco (para usar Android) o quitarlo. */
     private fun kioskMenu() {
         if (!Kiosk.isOwner(this)) {
@@ -439,14 +459,16 @@ class MainActivity : Activity() {
                 .show()
             return
         }
-        val opts = if (Kiosk.paused) arrayOf("Volver al modo kiosco", "Abrir Ajustes de Android", "Quitar el modo kiosco del todo")
-                   else arrayOf("Abrir Ajustes de Android", "Quitar el modo kiosco del todo")
+        val opts = (if (Kiosk.paused) arrayOf("Volver al modo kiosco", "Abrir Ajustes de Android", "Quitar el modo kiosco del todo")
+                   else arrayOf("Abrir Ajustes de Android", "Quitar el modo kiosco del todo")) + arrayOf("Reiniciar el móvil", "Apagar el móvil")
         android.app.AlertDialog.Builder(this)
             .setTitle("Modo kiosco")
             .setItems(opts) { _, i ->
                 when (opts[i]) {
                     "Volver al modo kiosco" -> Kiosk.resume(this)
                     "Abrir Ajustes de Android" -> Kiosk.pauseAndOpenSettings(this)
+                    "Reiniciar el móvil" -> power(false)
+                    "Apagar el móvil" -> power(true)
                     else -> android.app.AlertDialog.Builder(this)
                         .setMessage("¿Quitar el modo kiosco? Para volver a activarlo, mantén pulsado ⚙︎ Editar 10 segundos.")
                         .setPositiveButton("Quitar") { _, _ -> Kiosk.remove(this) }

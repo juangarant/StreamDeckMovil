@@ -246,6 +246,14 @@ object HidOut {
         return mods to codes
     }
 
+    /** Espera en la cola de pulsaciones (p. ej. a que se abra una ventana antes de escribir). */
+    fun pause(ms: Long) {
+        synchronized(lock) {
+            val o = out ?: throw IllegalStateException("teclado USB no activo")
+            try { o.write("sleep ${ms / 1000.0}\n".toByteArray()); o.flush() } catch (e: Exception) { ready = false; throw IllegalStateException("teclado USB desconectado") }
+        }
+    }
+
     fun hotkey(c: String) { val (m, k) = combo(c); write("kbd", listOf(kbd(m, k), kbd(0)), pause = true) }
     fun hold(c: String, down: Boolean) { val (m, k) = combo(c); write("kbd", listOf(if (down) kbd(m, k) else kbd(0))) }
     fun media(key: String) {

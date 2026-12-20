@@ -85,6 +85,7 @@ class EditorServer(private val ctx: Context, private val api: Api) {
             if (i > 0) headers[l.substring(0, i).trim().lowercase()] = l.substring(i + 1).trim()
         }
         val len = headers["content-length"]?.toIntOrNull() ?: 0
+        if (len > 25 * 1024 * 1024) return reply(sock, 413, json("error", "El archivo es demasiado grande (máx. 25 MB)"))
         val body = ByteArray(len)
         var n = 0
         while (n < len) { val r = inp.read(body, n, len - n); if (r < 0) break; n += r }
@@ -123,8 +124,16 @@ class EditorServer(private val ctx: Context, private val api: Api) {
                 api.update(JSONObject(String(body, Charsets.UTF_8).ifBlank { "{}" }))
                 reply(sock, 200, json("ok", true))
             }
-            method == "POST" && path == "/api/upload" ->
-                reply(sock, 200, json("error", "Los sonidos todavía necesitan SDM Hub en el ordenador"))
+            method == "POST" && path == "/api/upload" -> {
+                // Sonido para una tecla: se guarda en el móvil (files/sonidos) y suena por su altavoz.
+                val q = req[1].substringAfter("?", "")
+                val raw = q.split("&").firstOrNull { it.startsWith("name=") }?.substringAfter("=") ?: "sonido"
+                val name = java.net.URLDecoder.decode(raw, "UTF-8").substringAfterLast('/').substringAfterLast('\\')
+                    .replace(Regex("[^\\w. ()-]"), "_").ifBlank { "sonido" }
+                val dir = java.io.File(ctx.filesDir, "sonidos").apply { mkdirs() }
+                java.io.File(dir, name).writeBytes(body)
+                reply(sock, 200, JSONObject().put("ok", true).put("file", "sonidos/$name").toString().toByteArray())
+            }
             else -> reply(sock, 404, json("error", "no existe"))
         }
     }

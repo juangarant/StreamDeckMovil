@@ -825,11 +825,13 @@ function actionDetail(k) {
   if (a.type === "url") return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, "Dirección"),
     h("input", { id: "f-url", type: "url", placeholder: "twitch.tv/tu_canal", value: a.url || "",
       oninput: e => upd(() => { const v = e.target.value.trim(); k.action.url = v && !/^[a-z]+:/i.test(v) ? "https://" + v : v; }, "url") }))),
-    h("p", { class: "note" }, "Se abre en tu navegador."));
+    h("p", { class: "note" }, PHONE && !hubOn ? "Se abre en el navegador del ordenador: el móvil la escribe en " + (system === "Darwin" ? "Spotlight (⌘ Espacio)." : system === "Linux" ? "el cuadro Alt+F2." : "Ejecutar (Win+R).") : "Se abre en tu navegador."));
   if (a.type === "command") return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, "Orden"),
-    h("input", { id: "f-cmd", type: "text", placeholder: system === "Darwin" ? "open -a Spotify" : system === "Windows" ? "start spotify:" : "spotify", value: a.command || "",
+    h("input", { id: "f-cmd", type: "text", placeholder: PHONE && !hubOn ? (system === "Darwin" ? "Spotify" : system === "Windows" ? "spotify:" : "spotify") : system === "Darwin" ? "open -a Spotify" : system === "Windows" ? "start spotify:" : "spotify", value: a.command || "",
       oninput: e => upd(() => { k.action.command = e.target.value; }, "cmd") }))),
-    h("p", { class: "note" }, system === "Darwin" ? "Ejemplo para abrir una app en Mac: open -a \"Nombre de la app\"" : "Lo que escribirías en la terminal para abrir el programa."));
+    h("p", { class: "note" }, PHONE && !hubOn
+      ? (system === "Darwin" ? "El nombre de la app, tal como lo buscarías en Spotlight (⌘ Espacio)." : system === "Linux" ? "Lo que escribirías en el cuadro Alt+F2 (p. ej. spotify, firefox)." : "Lo que escribirías en Ejecutar (Win+R): p. ej. notepad, calc, spotify:, steam://open/main.")
+      : system === "Darwin" ? "Ejemplo para abrir una app en Mac: open -a \"Nombre de la app\"" : "Lo que escribirías en la terminal para abrir el programa."));
   if (a.type === "page") return h("div", {}, pickList([{ i: "⬅️", n: "Atrás (página anterior)", idx: "back" },
     ...cfg.pages.map((p, i) => ({ i: i === page ? "📍" : "📄", n: p.name || `Página ${i + 1}`, idx: i })).filter(x => !isFolderPage(x.idx))],
     p => p.idx === "back" ? a.to === "back" : p.idx === a.to - 1,
@@ -844,7 +846,7 @@ function actionDetail(k) {
     return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" },
       h("span", { class: "grow" }, a.file ? "🔔 " + a.file.split(/[\\/]/).pop() : "Ningún sonido elegido"),
       h("button", { class: "mini", onclick: () => file.click() }, a.file ? "Cambiar" : "Elegir sonido…"), file)),
-      h("p", { class: "note" }, "MP3, WAV u OGG. Se guarda una copia junto a tu configuración."));
+      h("p", { class: "note" }, PHONE ? "MP3, WAV u OGG. Suena por el altavoz del móvil." : "MP3, WAV u OGG. Se guarda una copia junto a tu configuración."));
   }
   if (a.type === "counter") return h("div", {}, h("div", { class: "card" },
       h("div", { class: "row" }, h("span", { class: "grow" }, "Sumar en cada pulsación"), h("span", { class: "val" }, String(a.step || 1)),
@@ -1167,6 +1169,10 @@ function drawSettings(keepScroll) {
       : "Déjala en blanco: SDM la lee de tu OBS. Solo hace falta si OBS está en otro equipo."),
     h("button", { class: "btn", style: "margin-top:10px", onclick: async () => { obsCache = null; const r = await loadObs();
       toast(r.ok ? `OBS conectado ✓ · ${r.scenes.length} escenas` : "⚠️ " + r.error); } }, "Comprobar conexión con OBS")));
+  if (PHONE && !hubOn) body.append(h("div", { class: "section" }, h("label", {}, "Móvil"),
+    h("button", { class: "btn", onclick: () => { if (confirm("¿Reiniciar el móvil? SDM vuelve a abrirse solo.")) api("POST", "/api/update", { action: "reboot" }); } }, "🔄 Reiniciar el móvil"),
+    h("button", { class: "btn danger", onclick: () => { if (confirm("¿Apagar el móvil?")) api("POST", "/api/update", { action: "poweroff" }); } }, "⏻ Apagar el móvil"),
+    h("p", { class: "note" }, "También desde el panel: mantén pulsado ⚙︎ Editar 10 segundos.")));
   if (cfg.pages.length > 1) body.append(h("button", { class: "btn danger", onclick: () => {
     if (!confirm(`¿Eliminar la página «${p.name}» y sus ${p.keys.length} teclas?`)) return;
     change(() => { removePage(page); page = 0; }); closeSheet(true); toast("Página eliminada · Ctrl+Z para recuperarla");
