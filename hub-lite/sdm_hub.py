@@ -47,6 +47,9 @@ def config_path():
     return os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "sdm", "layout.json")
 
 
+DEBUG = False
+
+
 def log(msg):
     print(time.strftime("%H:%M:%S"), msg, flush=True)
 
@@ -229,8 +232,10 @@ class Actions:
         if SYSTEM == "Linux":
             for cmd in self.LINUX_MEDIA[key]:
                 if shutil.which(cmd[0]):
-                    subprocess.run(cmd, capture_output=True, timeout=5)
-                    return
+                    r = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+                    if r.returncode == 0:
+                        return
+                    log(f"«{' '.join(cmd)}» falló: {(r.stderr or r.stdout).strip() or r.returncode}")
             if key in ("play_pause", "next", "previous"):
                 log("Para controlar la música sin permisos instala playerctl: sudo apt install playerctl")
         from pynput.keyboard import Key
@@ -474,6 +479,8 @@ class Session:
             try:
                 keys = self.cfg.get("pages", [])[page].get("keys", [])
                 key = next((k for k in keys if k.get("pos") == pos), None)
+                if DEBUG:
+                    log(f"Tecla {phase}: página {page + 1}, posición {pos} → {key.get('action') if key else 'sin tecla'}")
                 if key and key.get("action"):
                     self.actions.run(key["action"], self.cfg, phase, f"{page}:{pos}")
                     self.poke.set()  # actualiza enseguida el estado de las teclas
@@ -668,7 +675,10 @@ def main():
     ap.add_argument("--sin-adb", action="store_true", help="conectar directamente a localhost (pruebas)")
     ap.add_argument("--sin-navegador", action="store_true", help="no abrir el editor al arrancar")
     ap.add_argument("--sin-actualizar", action="store_true", help="no buscar actualizaciones")
+    ap.add_argument("--depurar", action="store_true", help="muestra cada pulsación en la terminal")
     args = ap.parse_args()
+    global DEBUG
+    DEBUG = args.depurar
 
     if not args.sin_adb and not shutil.which("adb"):
         sys.exit("No encuentro adb. Instálalo (Ubuntu: sudo apt install adb · Mac: brew install android-platform-tools).")
