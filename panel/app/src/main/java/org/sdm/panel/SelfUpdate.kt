@@ -133,7 +133,7 @@ object SelfUpdate {
      */
     fun scan(ctx: Context): JSONObject {
         try {
-            acquireWifi(ctx)
+            acquireWifi(ctx, report = false)
             val best = HashMap<String, Pair<Int, String>>()
             var raw = ""
             for (attempt in 0 until 3) {
@@ -193,7 +193,7 @@ object SelfUpdate {
 
     /** Enciende el wifi (si estaba apagado) y espera hasta 15 s a que esté encendido. */
     @Suppress("DEPRECATION")
-    private fun acquireWifi(ctx: Context) {
+    private fun acquireWifi(ctx: Context, report: Boolean = true) {
         val wifi = wm(ctx)
         var turnOn = false
         synchronized(wifiLock) {
@@ -202,7 +202,8 @@ object SelfUpdate {
             if (!wifi.isWifiEnabled) { turnOn = true; weTurnedOn = true }
         }
         if (!turnOn) return
-        state = "encendiendo el wifi"
+        // Buscar redes (report = false) no cambia el estado de las actualizaciones que ve el usuario.
+        if (report) state = "encendiendo el wifi"
         Diag.log("Wifi: encendiendo")
         // Como propietaria del dispositivo, la app puede encenderlo directamente; si no, con root.
         val direct = try { wifi.setWifiEnabled(true) } catch (_: Exception) { false }
