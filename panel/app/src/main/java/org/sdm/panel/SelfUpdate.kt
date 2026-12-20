@@ -185,21 +185,30 @@ object SelfUpdate {
     private var weTurnedOn = false
     private var offToken = 0
 
-    private fun wm(ctx: Context) = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+    private var appCtx: Context? = null
+    private fun wm(ctx: Context): WifiManager {
+        appCtx = ctx.applicationContext
+        return ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+    }
 
-    /** Enciende el wifi (si estaba apagado) y espera hasta 10 s a que esté encendido. */
+    /** Enciende el wifi (si estaba apagado) y espera hasta 15 s a que esté encendido. */
+    @Suppress("DEPRECATION")
     private fun acquireWifi(ctx: Context) {
         val wifi = wm(ctx)
+        var turnOn = false
         synchronized(wifiLock) {
             wifiUsers++
             offToken++
-            if (!wifi.isWifiEnabled) {
-                state = "encendiendo el wifi"
-                su("svc wifi enable")
-                weTurnedOn = true
-            }
+            if (!wifi.isWifiEnabled) { turnOn = true; weTurnedOn = true }
         }
-        for (i in 0 until 40) { if (wifi.isWifiEnabled) return; Thread.sleep(250) }
+        if (!turnOn) return
+        state = "encendiendo el wifi"
+        Diag.log("Wifi: encendiendo")
+        // Como propietaria del dispositivo, la app puede encenderlo directamente; si no, con root.
+        val direct = try { wifi.setWifiEnabled(true) } catch (_: Exception) { false }
+        if (!direct) try { su("svc wifi enable", 10) } catch (e: Exception) { Diag.log("Wifi: ${e.message}") }
+        for (i in 0 until 60) { if (wifi.isWifiEnabled) { Diag.log("Wifi: encendido"); return }; Thread.sleep(250) }
+        Diag.log("Wifi: no se encendió (estado ${wifi.wifiState})")
         throw IllegalStateException("no se pudo encender el wifi")
     }
 
@@ -214,8 +223,13 @@ object SelfUpdate {
         thread(isDaemon = true) {
             Thread.sleep(lingerMs)
             synchronized(wifiLock) {
-                if (offToken == token && wifiUsers == 0 && weTurnedOn) { su("svc wifi disable"); weTurnedOn = false }
+                if (offToken != token || wifiUsers != 0 || !weTurnedOn) return@thread
+                weTurnedOn = false
             }
+            Diag.log("Wifi: apagando")
+            @Suppress("DEPRECATION")
+            val direct = try { wm(appCtx ?: return@thread).setWifiEnabled(false) } catch (_: Exception) { false }
+            if (!direct) try { su("svc wifi disable", 10) } catch (_: Exception) {}
         }
     }
 
@@ -283,10 +297,17 @@ object SelfUpdate {
         } finally { c.disconnect() }
     }
 
-    private fun su(cmd: String): String {
+    /** Ejecuta con root; si no responde en [timeoutS] segundos, se corta (antes podía quedarse colgado). */
+    private fun su(cmd: String, timeoutS: Long = 20): String {
         val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
-        val out = p.inputStream.bufferedReader().readText()
-        p.waitFor()
-        return out
+        val out = StringBuilder()
+        val reader = thread(isDaemon = true) { try { out.append(p.inputStream.bufferedReader().readText()) } catch (_: Exception) {} }
+        if (!p.waitFor(timeoutS, java.util.concurrent.TimeUnit.SECONDS)) {
+            p.destroyForcibly()
+            Diag.log("Root no respondió en $timeoutS s: $cmd")
+            throw IllegalStateException("el permiso de root no respondió")
+        }
+        reader.join(1000)
+        return out.toString()
     }
 }
