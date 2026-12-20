@@ -14,7 +14,11 @@ C=$(ls -d "$G"/configs/*/ | head -n 1); C=${C%/}
 paths() {
   for f in kbd media; do
     dev=$(cat "$G/functions/hid.$f/dev" 2>/dev/null)
-    [ -n "$dev" ] && echo "/dev/hidg${dev#*:}" > "$D/$f.path"
+    [ -n "$dev" ] || continue
+    p=/dev/hidg${dev#*:}
+    # Android no siempre crea el archivo del dispositivo: lo creamos a mano.
+    if [ ! -c "$p" ]; then rm -f "$p"; mknod "$p" c "${dev%:*}" "${dev#*:}"; fi
+    echo "$p" > "$D/$f.path"
   done
   chmod 666 /dev/hidg* 2>/dev/null
   for f in kbd media; do echo "$f -> $(cat "$D/$f.path" 2>/dev/null)"; done
