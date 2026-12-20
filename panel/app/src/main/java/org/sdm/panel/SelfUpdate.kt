@@ -162,7 +162,8 @@ object SelfUpdate {
         for (l in raw.lines()) {
             val t = l.trim().split(Regex("\\s+"))
             if (t.size < 5 || !mac.matches(t[0])) continue
-            val rssi = t[2].toIntOrNull() ?: t[2].toDoubleOrNull()?.toInt() ?: continue
+            // Android 16 la escribe como «-70(0:-70)»: vale el primer número.
+            val rssi = Regex("^-?\\d+").find(t[2])?.value?.toIntOrNull() ?: continue
             val flagStart = t.indexOfFirst { it.startsWith("[") }.let { if (it < 4) t.size else it }
             val flags = t.subList(flagStart, t.size).joinToString("")
             val ssid = t.subList(4, flagStart).joinToString(" ").removeSurrounding("\"")
