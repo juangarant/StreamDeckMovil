@@ -46,6 +46,9 @@ object Kiosk {
             }
             dpm.addPersistentPreferredActivity(admin, home, ComponentName(a, MainActivity::class.java))
             dpm.setKeyguardDisabled(admin, true)
+            // Cámara concedida sin preguntar (para leer el QR de OBS): en el kiosco no se ve el diálogo de permisos.
+            dpm.setPermissionGrantState(admin, a.packageName, android.Manifest.permission.CAMERA,
+                DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
             dpm.setStatusBarDisabled(admin, true)
             // Pantalla encendida mientras esté enchufado (cable del ordenador o cargador).
             val plugged = BatteryManager.BATTERY_PLUGGED_AC or BatteryManager.BATTERY_PLUGGED_USB or

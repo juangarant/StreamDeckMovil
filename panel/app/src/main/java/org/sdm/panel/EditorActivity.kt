@@ -41,6 +41,15 @@ class EditorActivity : Activity() {
 
     private lateinit var web: WebView
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var camRequest: android.webkit.PermissionRequest? = null
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, perms, results)
+        val r = camRequest ?: return
+        camRequest = null
+        if (results.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            r.grant(arrayOf(android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE)) else r.deny()
+    }
 
     inner class Bridge {
         @JavascriptInterface fun close() { runOnUiThread { finish() } }
@@ -61,6 +70,19 @@ class EditorActivity : Activity() {
         }
         web.webChromeClient = object : WebChromeClient() {
             // Elegir imagen o sonido desde el móvil.
+            // Cámara para leer el QR de conexión de OBS (solo la pide el propio editor).
+            override fun onPermissionRequest(req: android.webkit.PermissionRequest) {
+                runOnUiThread {
+                    if (!req.resources.contains(android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE)) { req.deny(); return@runOnUiThread }
+                    if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        req.grant(arrayOf(android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+                    } else {
+                        camRequest = req
+                        requestPermissions(arrayOf(android.Manifest.permission.CAMERA), 7)
+                    }
+                }
+            }
+
             override fun onShowFileChooser(v: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
                 fileCallback?.onReceiveValue(null)
                 fileCallback = cb

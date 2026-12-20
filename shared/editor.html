@@ -1055,6 +1055,52 @@ function wifiSection() {
     h("p", { class: "note" }, "Solo hace falta una vez. La contraseña la guarda Android, no se copia a la configuración de SDM."));
 }
 
+// ------------------------------------------------------------------ QR de conexión de OBS (cámara del móvil)
+// OBS → Herramientas → Ajustes del servidor WebSocket → «Mostrar información de conexión» enseña un QR
+// con «obsws://IP:puerto/contraseña». Se lee con jsQR (libre, sin servicios de Google).
+let showPass = false;
+function loadJsQr() {
+  if (window.jsQR) return Promise.resolve();
+  return new Promise((ok, ko) => { const sc = document.createElement("script"); sc.src = "/jsqr.js"; sc.onload = ok; sc.onerror = ko; document.head.append(sc); });
+}
+async function scanObsQr(o) {
+  let stream;
+  try {
+    await loadJsQr();
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+  } catch (e) { toast("⚠️ No se puede usar la cámara: " + (e.message || e)); return; }
+  const video = h("video", { playsinline: true, muted: true, style: "max-width:100%;max-height:70vh;border-radius:12px" });
+  const box = h("div", { style: "position:fixed;inset:0;z-index:99;background:rgba(0,0,0,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#fff;padding:16px" },
+    h("div", { style: "font-size:17px;text-align:center" }, "Apunta al QR de OBS (Herramientas → Ajustes del servidor WebSocket → Mostrar información de conexión)"),
+    video, h("button", { class: "btn", style: "max-width:320px", onclick: () => stop() }, "Cancelar"));
+  document.body.append(box);
+  let done = false;
+  const stop = () => { done = true; stream.getTracks().forEach(t => t.stop()); box.remove(); };
+  video.srcObject = stream; await video.play().catch(() => {});
+  const cv = document.createElement("canvas"), cx = cv.getContext("2d", { willReadFrequently: true });
+  const tick = () => {
+    if (done) return;
+    if (video.videoWidth) {
+      const w = 640, hh = Math.round(video.videoHeight * w / video.videoWidth);
+      cv.width = w; cv.height = hh; cx.drawImage(video, 0, 0, w, hh);
+      const qr = jsQR(cx.getImageData(0, 0, w, hh).data, w, hh, { inversionAttempts: "dontInvert" });
+      const m = qr && /^obsws:\/\/([^:\/]+):(\d+)\/?(.*)$/i.exec(qr.data.trim());
+      if (m) {
+        stop();
+        let pw = m[3]; try { pw = decodeURIComponent(pw); } catch (e) {}
+        // Por el cable, «localhost» es el ordenador al otro lado: la IP del QR (la del wifi) no hace falta.
+        change(() => { o.port = +m[2] || 4455; o.password = pw; if (!PHONE || hubOn) o.host = m[1]; });
+        drawSettings(true);
+        obsCache = null;
+        loadObs().then(r => toast(r.ok ? `OBS conectado ✓ · ${r.scenes.length} escenas` : "Datos de OBS guardados ✓ (" + r.error + ")"));
+        return;
+      } else if (qr) toast("Ese QR no es el de OBS");
+    }
+    requestAnimationFrame(tick);
+  };
+  tick();
+}
+
 function drawSettings(keepScroll) {
   const body = $("#sheetBody"), scroll = body.scrollTop, fid = document.activeElement && document.activeElement.id;
   body.replaceChildren();
@@ -1087,8 +1133,10 @@ function drawSettings(keepScroll) {
   body.append(h("div", { class: "section" }, h("label", {}, "OBS"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", {}, "Equipo"), h("input", { id: "s-host", type: "text", value: o.host || "localhost", oninput: e => change(() => { o.host = e.target.value; }, "oh") })),
     h("div", { class: "row" }, h("span", {}, "Puerto"), h("input", { id: "s-port", type: "number", value: o.port || 4455, oninput: e => change(() => { o.port = +e.target.value || 4455; }, "op") })),
-    h("div", { class: "row" }, h("span", {}, "Contraseña"), h("input", { id: "s-pass", type: "password", placeholder: PHONE && !hubOn ? "La de OBS" : "Automática", value: o.password || "",
-      oninput: e => change(() => { o.password = e.target.value; }, "ow") }))),
+    h("div", { class: "row" }, h("span", {}, "Contraseña"), h("input", { id: "s-pass", type: showPass ? "text" : "password", placeholder: PHONE && !hubOn ? "La de OBS" : "Automática", value: o.password || "",
+      oninput: e => change(() => { o.password = e.target.value; }, "ow") }),
+      h("button", { class: "mini", title: showPass ? "Ocultar" : "Mostrar", onclick: () => { showPass = !showPass; drawSettings(true); } }, showPass ? "🙈" : "👁"))),
+    PHONE ? h("button", { class: "btn", style: "margin-top:10px", onclick: () => scanObsQr(o) }, "📷 Escanear el QR de conexión de OBS") : "",
     h("p", { class: "note" }, PHONE && !hubOn
       ? (obsLive ? "✓ Conectado a OBS por el cable. " : "") + "Deja «localhost» (el ordenador al otro lado del cable). Contraseña: en OBS → Herramientas → Ajustes del servidor WebSocket → «Mostrar información de conexión» (o desactiva «Activar autenticación»)."
       : "Déjala en blanco: SDM la lee de tu OBS. Solo hace falta si OBS está en otro equipo."),

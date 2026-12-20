@@ -97,6 +97,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         when {
             method == "GET" && (path == "/" || path == "/index.html") ->
                 reply(sock, 200, ctx.assets.open("editor.html").use { it.readBytes() }, "text/html; charset=utf-8")
+            method == "GET" && path == "/jsqr.js" ->
+                reply(sock, 200, ctx.assets.open("jsQR.min.js").use { it.readBytes() }, "application/javascript")
             method == "GET" && path == "/api/config" -> reply(sock, 200, api.config().toByteArray())
             method == "GET" && path == "/api/status" -> reply(sock, 200, api.status().toString().toByteArray())
             method == "GET" && path == "/api/obs" -> reply(sock, 200, api.obs().toString().toByteArray())
