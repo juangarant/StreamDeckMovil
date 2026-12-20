@@ -86,6 +86,7 @@ class MainActivity : Activity() {
         view.onSwipePage = { p -> link.send(JSONObject().put("t", "page").put("page", p)) }
         link.start()
         main.postDelayed(ticker, 1000)
+        main.postDelayed(fastTick, 250)
         // Actualizaciones por wifi: al enchufarlo a un ordenador, al arrancar y cada 6 horas.
         SelfUpdate.onAvailable = { v -> main.post { offerUpdate(v) } }
         HostDetect.onConnected = { SelfUpdate.check(this) }
@@ -118,6 +119,11 @@ class MainActivity : Activity() {
             if (ticks % (6 * 3600) == 0) SelfUpdate.check(this@MainActivity)
             main.postDelayed(this, 1000)
         }
+    }
+
+    /** 4 veces por segundo: reloj, contadores y tiempo de grabación/directo sin saltos. */
+    private val fastTick = object : Runnable {
+        override fun run() { refreshStates(); main.postDelayed(this, 250) }
     }
 
     private fun refreshStates() {
@@ -425,6 +431,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         main.removeCallbacks(ticker)
+        main.removeCallbacks(fastTick)
         editor.stop()
         link.stop()
         super.onDestroy()

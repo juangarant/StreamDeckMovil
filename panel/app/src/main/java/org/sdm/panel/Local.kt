@@ -73,6 +73,7 @@ class Local(private val ctx: Context) {
                             Obs.request(cfg, "SetInputMute", JSONObject().put("inputName", data?.optString("inputName").orEmpty())
                                 .put("inputMuted", phase == "up"), quick = true)
                         } else Obs.request(cfg, req, data, quick = true)
+                        Obs.poke()
                         return
                     } catch (e: Obs.ObsError) {
                         throw IllegalStateException(e.message)
@@ -103,6 +104,8 @@ class Local(private val ctx: Context) {
     /** Estados que calcula el móvil: el número del contador y la hora del reloj. */
     fun states(deck: Deck): Map<String, KeyState> {
         val out = HashMap<String, KeyState>(Obs.states)
+        val now = System.currentTimeMillis()
+        for ((id, t) in Obs.timers) out[id] = KeyState(true, t.label(now), null)
         val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         deck.pages.forEachIndexed { pi, p ->
             for (k in p.keys) {

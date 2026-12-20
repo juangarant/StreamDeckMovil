@@ -230,6 +230,23 @@ object Obs {
 
     /** Estados en vivo (grabando, en directo, silenciado…) por tecla, como hace SDM Hub. */
     val states = ConcurrentHashMap<String, KeyState>()
+
+    /**
+     * Contadores de tiempo (grabando / en directo): el móvil los cuenta con su propio reloj a partir del
+     * tiempo que dio OBS, así el número avanza segundo a segundo sin saltos ni retraso.
+     */
+    class Timer(val prefix: String, val baseMs: Long, val at: Long, val paused: Boolean) {
+        fun label(now: Long): String {
+            val ms = baseMs + if (paused) 0 else now - at
+            val t = ms / 1000
+            return prefix + String.format("%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
+        }
+    }
+    val timers = ConcurrentHashMap<String, Timer>()
+    private val wake = Object()
+
+    /** Pregunta el estado a OBS ya (tras pulsar una tecla de OBS), sin esperar a la siguiente vuelta. */
+    fun poke() { synchronized(wake) { wake.notifyAll() } }
     @Volatile private var poller: Thread? = null
     @Volatile var deckCfg: JSONObject? = null
 
@@ -241,12 +258,15 @@ object Obs {
                 val cfg = deckCfg
                 try {
                     if (cfg != null && hasObsKeys(cfg) && HidOut.netUp) {
-                        val st = compute(cfg)
+                        val tm = HashMap<String, Timer>()
+                        val st = compute(cfg, tm)
                         states.keys.retainAll(st.keys)
                         states.putAll(st)
-                    } else states.clear()
-                } catch (_: Exception) { states.clear() }
-                Thread.sleep(if (connected) 700 else 3000)
+                        timers.keys.retainAll(tm.keys)
+                        timers.putAll(tm)
+                    } else { states.clear(); timers.clear() }
+                } catch (_: Exception) { states.clear(); timers.clear() }
+                synchronized(wake) { wake.wait(if (connected) 1000 else 3000) }
             }
         }
     }
@@ -260,7 +280,7 @@ object Obs {
         return false
     }
 
-    private fun compute(cfg: JSONObject): Map<String, KeyState> {
+    private fun compute(cfg: JSONObject, tm: HashMap<String, Timer>): Map<String, KeyState> {
         val cache = HashMap<String, JSONObject?>()
         fun q(t: String, d: JSONObject? = null): JSONObject? {
             val ck = t + (d?.toString() ?: "")
@@ -279,10 +299,13 @@ object Obs {
                 val d = a.optJSONObject("data") ?: JSONObject()
                 when (a.optString("request")) {
                     "ToggleStream" -> q("GetStreamStatus")?.takeIf { it.optBoolean("outputActive") }?.let {
-                        out[id] = KeyState(true, "EN DIRECTO\n" + it.optString("outputTimecode").take(8), null)
+                        tm[id] = Timer("EN DIRECTO\n", it.optLong("outputDuration"), System.currentTimeMillis(), false)
+                        out[id] = KeyState(true, null, null)
                     }
                     "ToggleRecord" -> q("GetRecordStatus")?.takeIf { it.optBoolean("outputActive") }?.let {
-                        out[id] = KeyState(true, (if (it.optBoolean("outputPaused")) "⏸ " else "● ") + it.optString("outputTimecode").take(8), null)
+                        val paused = it.optBoolean("outputPaused")
+                        tm[id] = Timer(if (paused) "⏸ " else "● ", it.optLong("outputDuration"), System.currentTimeMillis(), paused)
+                        out[id] = KeyState(true, null, null)
                     }
                     "ToggleRecordPause" -> if (q("GetRecordStatus")?.optBoolean("outputPaused") == true) out[id] = KeyState(true, "En pausa", null)
                     "SaveReplayBuffer" -> if (q("GetReplayBufferStatus")?.optBoolean("outputActive") == true) out[id] = KeyState(true, null, null)
