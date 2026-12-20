@@ -272,10 +272,23 @@ class MainActivity : Activity() {
         Kiosk.enter(this)
     }
 
-    /** Mantener pulsado «Editar» 3 s: salir del kiosco (para usar Android) o quitarlo. */
+    /** Mantener pulsado «Editar» 10 s: salir del kiosco (para usar Android) o quitarlo. */
     private fun kioskMenu() {
         if (!Kiosk.isOwner(this)) {
-            android.widget.Toast.makeText(this, "El modo kiosco no está activado", android.widget.Toast.LENGTH_SHORT).show()
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Modo kiosco")
+                .setMessage("El modo kiosco está quitado. ¿Activarlo? SDM será lo único que se vea en el móvil y arrancará solo al encenderlo.")
+                .setPositiveButton("Activar") { _, _ ->
+                    thread {
+                        val err = Kiosk.activate(this)
+                        main.post {
+                            if (err == null) { Kiosk.setup(this); Kiosk.resume(this) }
+                            android.widget.Toast.makeText(this, err ?: "Modo kiosco activado", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
             return
         }
         val opts = if (Kiosk.paused) arrayOf("Volver al modo kiosco", "Abrir Ajustes de Android", "Quitar el modo kiosco del todo")
@@ -287,7 +300,7 @@ class MainActivity : Activity() {
                     "Volver al modo kiosco" -> Kiosk.resume(this)
                     "Abrir Ajustes de Android" -> Kiosk.pauseAndOpenSettings(this)
                     else -> android.app.AlertDialog.Builder(this)
-                        .setMessage("¿Quitar el modo kiosco? Para volver a activarlo hará falta el ordenador.")
+                        .setMessage("¿Quitar el modo kiosco? Para volver a activarlo, mantén pulsado ⚙︎ Editar 10 segundos.")
                         .setPositiveButton("Quitar") { _, _ -> Kiosk.remove(this) }
                         .setNegativeButton("Cancelar", null)
                         .show()

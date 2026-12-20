@@ -50,7 +50,7 @@ class DeckView(ctx: Context) : View(ctx) {
     var onSwipePage: ((Int) -> Unit)? = null
     /** Botón ⚙︎ de abajo a la izquierda: abrir el editor. */
     var onEdit: (() -> Unit)? = null
-    /** Mantener pulsado «Editar» 3 segundos: menú para salir del modo kiosco. */
+    /** Mantener pulsado «Editar» 10 segundos: menú para salir del modo kiosco. */
     var onKioskMenu: (() -> Unit)? = null
     private var editTouch = false
     private val editLong = Runnable {
@@ -397,7 +397,7 @@ class DeckView(ctx: Context) : View(ctx) {
                 gesture = false
                 if (folder == null && e.y > height - bottom - 6 * dp && e.x < width * 0.18f) {
                     editTouch = true
-                    postDelayed(editLong, 3000)
+                    postDelayed(editLong, 10_000)
                     return true
                 }
                 if (Build.VERSION.SDK_INT >= 30) requestUnbufferedDispatch(e) // cada toque llega al momento

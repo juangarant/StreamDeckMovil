@@ -191,7 +191,7 @@ object SelfUpdate {
             }
             throw IllegalStateException(
                 if (!wifi.isWifiEnabled) "no se pudo encender el wifi"
-                else "sin internet por wifi. ¿Hay una red guardada? Ajustes de Android: mantén ⚙︎ Editar 3 s (${last?.message})")
+                else "sin internet por wifi. Elige tu red en Editar → Ajustes (${last?.message})")
         } finally {
             if (!wasOn) su("svc wifi disable")
         }

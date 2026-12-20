@@ -15,8 +15,11 @@ adb shell am start -n org.sdm.panel/.MainActivity
 
 ## Salir un momento o quitarlo
 
-Mantén pulsado **⚙︎ Editar** 3 segundos:
+Mantén pulsado **⚙︎ Editar** 10 segundos:
 
 - **Abrir Ajustes de Android**: sale del kiosco para usar Android (wifi, ajustes…).
 - **Volver al modo kiosco**: vuelve a bloquear.
-- **Quitar el modo kiosco del todo**: deja el móvil normal (para reactivarlo hay que repetir el comando de adb).
+- **Quitar el modo kiosco del todo**: deja el móvil normal.
+
+Si el kiosco está quitado, los mismos 10 segundos ofrecen **Activar** (con root/Magisk, sin ordenador).
+Android solo lo permite si no hay ninguna cuenta añadida en el móvil.

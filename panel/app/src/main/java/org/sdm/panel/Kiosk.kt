@@ -76,7 +76,19 @@ object Kiosk {
         enter(a)
     }
 
-    /** Quita el modo kiosco del todo (para volver a activarlo hace falta adb otra vez). */
+    /**
+     * Vuelve a hacer a SDM propietaria del dispositivo con root (sin ordenador). Devuelve un error o null.
+     * Android solo lo permite si no hay cuentas añadidas en el móvil.
+     */
+    fun activate(ctx: Context): String? = try {
+        val p = ProcessBuilder("su", "-c", "dpm set-device-owner ${ctx.packageName}/.AdminReceiver").redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText()
+        p.waitFor()
+        Diag.log("Activar kiosco: ${out.trim()}")
+        if (isOwner(ctx)) null else "No se pudo activar: " + out.trim().lines().lastOrNull { it.isNotBlank() }.orEmpty()
+    } catch (e: Exception) { "No se pudo activar: ${e.message}" }
+
+    /** Quita el modo kiosco del todo (se puede volver a activar con ⚙︎ Editar 10 s). */
     fun remove(a: Activity) {
         if (!isOwner(a)) return
         val dpm = dpm(a)
