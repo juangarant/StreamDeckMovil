@@ -342,7 +342,17 @@ class DeckView(ctx: Context) : View(ctx) {
             val a = k.action
             val req = if (a?.optString("type") == "obs") a.optString("request") else ""
             val thumb = if (req == "SetCurrentProgramScene") thumbs[a?.optJSONObject("data")?.optString("sceneName").orEmpty()] else null
+            // Relieve: sombra debajo, la tecla y un brillo suave arriba (como un botón físico).
+            if (t < 0.5f) {
+                dst.set(r.left, r.top + 2.5f * dp, r.right, r.bottom + 2.5f * dp)
+                canvas.drawRoundRect(dst, radius, radius, shadow)
+            }
             canvas.drawRoundRect(r, radius, radius, fill)
+            if (thumb == null) {
+                gloss.reset(); gloss.setScale(1f, r.height()); gloss.postTranslate(0f, r.top)
+                shine.shader?.setLocalMatrix(gloss)
+                canvas.drawRoundRect(r, radius, radius, shine)
+            }
             if (thumb != null) drawThumb(canvas, thumb)
             if (st != null && st.on) {
                 // Tecla «activa» (grabando, en directo, escena en emisión…): aro bien visible
@@ -386,6 +396,13 @@ class DeckView(ctx: Context) : View(ctx) {
     }
 
     private val mini = RectF()
+    private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66000000 }
+    // Brillo: degradado de 0 a 1 en vertical, que se estira a cada tecla con una matriz (sin crear objetos).
+    private val shine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = android.graphics.LinearGradient(0f, 0f, 0f, 1f, intArrayOf(0x2EFFFFFF, 0x08FFFFFF, 0x00000000, 0x22000000),
+            floatArrayOf(0f, 0.45f, 0.6f, 1f), android.graphics.Shader.TileMode.CLAMP)
+    }
+    private val gloss = android.graphics.Matrix()
     private val clip = android.graphics.Path()
     private var shadeKey = 0f
     private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
