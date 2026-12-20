@@ -175,9 +175,11 @@ object HidOut {
     /** Servidor DHCP (con root) para que el ordenador reciba 192.168.77.2 al enchufar. */
     private fun startDhcp(ctx: Context, iface: String) {
         val apk = ctx.applicationInfo.sourceDir
-        // «Root[D]hcp»: así pkill no se encuentra a sí mismo (su orden también contiene el nombre).
-        val cmd = "pkill -f 'org.sdm.panel.Root[D]hcp'; " +
-            "(CLASSPATH=$apk nohup app_process /system/bin org.sdm.panel.RootDhcp $iface > $D/dhcp.log 2>&1 &)"
+        // Se para el anterior por su número de proceso (guardado en dhcp.pid), no por su nombre:
+        // buscarlo por nombre encontraba también esta misma orden y la mataba antes de arrancarlo.
+        val cmd = "kill \$(cat $D/dhcp.pid 2>/dev/null) 2>/dev/null; " +
+            "CLASSPATH=$apk nohup app_process /system/bin org.sdm.panel.RootDhcp $iface > $D/dhcp.log 2>&1 < /dev/null & " +
+            "echo \$! > $D/dhcp.pid"
         thread(isDaemon = true) {
             try {
                 ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start().waitFor()
