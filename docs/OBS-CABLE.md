@@ -1,0 +1,28 @@
+# OBS por el cable (sin instalar nada en el ordenador)
+
+Al enchufar el móvil, además de teclado aparece una **tarjeta de red USB** (NCM: Windows 10/11, macOS y
+Linux la reconocen sin drivers). El móvil es `192.168.77.1` y le da al ordenador `192.168.77.2` con su
+propio DHCP (solo a esa tarjeta; no da internet ni DNS, el ordenador sigue usando su red de siempre).
+
+Por esa red el móvil habla directamente con el **servidor WebSocket de OBS**: las teclas se iluminan con
+lo que pasa en OBS (grabando, en directo, micro silenciado, escena activa…) y en el editor se eligen las
+escenas y fuentes de una lista. Si OBS no contesta, cada tecla usa su atajo de teclado como reserva.
+
+## Una sola vez
+
+1. En OBS: **Herramientas → Ajustes del servidor WebSocket → Activar el servidor WebSocket**.
+2. Copia la contraseña («Mostrar información de conexión») en **Editar → Ajustes → OBS → Contraseña**,
+   o desactiva «Activar autenticación». Deja «Equipo» en `localhost`.
+3. **Windows**: la red del móvil sale como red pública. Si OBS no responde, permite OBS en el firewall
+   también en redes públicas, o marca la red como privada (PowerShell como administrador):
+
+   ```powershell
+   Get-NetConnectionProfile | Where-Object { $_.InterfaceAlias -notmatch 'Wi-Fi|Ethernet$' } | Set-NetConnectionProfile -NetworkCategory Private
+   ```
+
+4. **Mac**: la primera vez puede preguntar si OBS acepta conexiones entrantes: pulsa «Permitir».
+
+## Comprobar
+
+- En el editor: **Ajustes → OBS → Comprobar conexión con OBS**.
+- Registro del móvil: `adb shell run-as org.sdm.panel cat files/sdm.log` (busca «Red USB» y «OBS conectado»).

@@ -64,7 +64,22 @@ class Local(private val ctx: Context) {
             "text" -> HidOut.text(a.optString("text"))
             "media" -> HidOut.media(a.optString("key"))
             "obs" -> {
-                // Sin red con el ordenador, OBS se controla con sus atajos: cada acción tiene su combinación.
+                // Primero, directo a OBS por la red del cable. Si OBS no contesta, con su atajo de teclado.
+                if (HidOut.netUp) {
+                    try {
+                        val req = a.optString("request")
+                        val data = a.optJSONObject("data")
+                        if (a.optBoolean("ptt") && req == "ToggleInputMute") {
+                            Obs.request(cfg, "SetInputMute", JSONObject().put("inputName", data?.optString("inputName").orEmpty())
+                                .put("inputMuted", phase == "up"), quick = true)
+                        } else Obs.request(cfg, req, data, quick = true)
+                        return
+                    } catch (e: Obs.ObsError) {
+                        throw IllegalStateException(e.message)
+                    } catch (e: Exception) {
+                        if (a.optString("hotkey").isEmpty()) throw IllegalStateException(e.message)
+                    }
+                }
                 val combo = a.optString("hotkey")
                 if (combo.isEmpty()) throw IllegalStateException("esta tecla de OBS no tiene atajo asignado (ábrela en el editor)")
                 if (a.optBoolean("ptt")) HidOut.hold(combo, phase == "down") else HidOut.hotkey(combo)
@@ -87,7 +102,7 @@ class Local(private val ctx: Context) {
 
     /** Estados que calcula el móvil: el número del contador y la hora del reloj. */
     fun states(deck: Deck): Map<String, KeyState> {
-        val out = HashMap<String, KeyState>()
+        val out = HashMap<String, KeyState>(Obs.states)
         val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         deck.pages.forEachIndexed { pi, p ->
             for (k in p.keys) {

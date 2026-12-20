@@ -46,6 +46,8 @@ class MainActivity : Activity() {
         HostDetect.init(this)
         local = Local(this)
         HidOut.start(this)
+        Obs.deckCfg = cfg()
+        Obs.startPolling()
         editor = EditorServer(this, editorApi())
         editor.start()
 
@@ -154,6 +156,7 @@ class MainActivity : Activity() {
     private fun applyDeck(d: Deck) {
         Store.save(this, d)
         deck = d
+        Obs.deckCfg = try { JSONObject(d.raw) } catch (_: Exception) { null }
         main.post { view.deck = d; applyBrightness(d); refreshStates() }
     }
 
@@ -171,6 +174,7 @@ class MainActivity : Activity() {
                 .put("hid", HidOut.ready).put("hid_problem", HidOut.problem)
                 .put("system", when (os) { "mac" -> "Darwin"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "" })
                 .put("detected", HostDetect.host)
+                .put("obs", Obs.connected).put("net", HidOut.netUp)
                 .put("update", JSONObject().put("latest", SelfUpdate.latest).put("state", SelfUpdate.state))
                 .put("app_version", appVersion()).put("app_name", packageManager.getPackageInfo(packageName, 0).versionName ?: "")
                 .put("build", appVersion().toString())
@@ -190,9 +194,13 @@ class MainActivity : Activity() {
             return err
         }
         override fun obs(): JSONObject {
-            val r = askHub(JSONObject().put("t", "obs_list"))
-                ?: return JSONObject().put("error", "Sin SDM Hub, OBS se controla con sus atajos de teclado").put("standalone", true)
-            return r
+            askHub(JSONObject().put("t", "obs_list"))?.let { return it }
+            // Sin SDM Hub: directo a OBS por la red del cable.
+            if (!HidOut.netUp) return JSONObject().put("error", "La red por el cable no está activa: OBS se controla con sus atajos").put("standalone", true)
+            return try { Obs.lists(cfg()) } catch (e: Exception) {
+                JSONObject().put("error", (e.message ?: "OBS no responde") +
+                    ". Comprueba que OBS está abierto con el servidor WebSocket activado (Herramientas → Ajustes del servidor WebSocket).").put("standalone", true)
+            }
         }
         override fun setCounter(id: String, value: Int) { local.setCounter(id, value); main.post { refreshStates() } }
         override fun update(json: JSONObject) {

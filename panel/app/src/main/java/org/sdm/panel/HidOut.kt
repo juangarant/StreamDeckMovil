@@ -95,10 +95,11 @@ object HidOut {
         val p = ProcessBuilder("su").redirectErrorStream(true).start()
         val w = p.outputStream
         w.write(TRACE_ON.toByteArray())
-        w.write(("mkdir -p $D && cp ${dir.absolutePath}/* $D/ && SDM_FORCE=${if (force) 1 else 0} sh $D/hid_setup.sh 2>&1; echo __FIN__\n").toByteArray())
+        w.write(("mkdir -p $D && cp ${dir.absolutePath}/* $D/ && SDM_NET=1 SDM_FORCE=${if (force) 1 else 0} sh $D/hid_setup.sh 2>&1; echo __FIN__\n").toByteArray())
         w.flush()
         val reader = p.inputStream.bufferedReader()
         val found = HashMap<String, String>()
+        var net = ""
         var ok = false
         val log = StringBuilder()
         while (true) {
@@ -108,6 +109,7 @@ object HidOut {
             log.append(line).append('\n')
             Regex("^(kbd|media) -> (/dev/hidg\\d+)$").find(line.trim())?.let { found[it.groupValues[1]] = it.groupValues[2] }
             if (line.trim() == "OK") ok = true
+            Regex("^net -> (\\S+)$").find(line.trim())?.let { net = it.groupValues[1] }
         }
         Diag.log("Activar teclado USB:\n$log")
         force = false
@@ -145,6 +147,9 @@ object HidOut {
         errors = 0
         problem = ""
         ready = true
+        netIf = net
+        netUp = net.isNotEmpty()
+        if (netUp) startDhcp(ctx, net) else Diag.log("Red USB no disponible (OBS por el cable desactivado)")
     }
 
     /** Suelta todas las teclas (tras detectar el USB el ordenador, por si se quedó alguna «pulsada»). */
@@ -155,11 +160,36 @@ object HidOut {
         }
     }
 
+    // ---------------------------------------------------------------- red USB (OBS por el cable)
+
+    /** Interfaz de la red USB (p. ej. usb0) y si está lista. */
+    @Volatile var netIf = ""
+        private set
+    @Volatile var netUp = false
+        private set
+
+    /** Si Android quita la red USB o su dirección, se vuelve a activar todo. */
+    private fun netCheck(): String = if (netIf.isEmpty()) "" else
+        "ip addr show $netIf 2>/dev/null | grep -q 192.168.77.1 || echo __GONE__\n"
+
+    /** Servidor DHCP (con root) para que el ordenador reciba 192.168.77.2 al enchufar. */
+    private fun startDhcp(ctx: Context, iface: String) {
+        val apk = ctx.applicationInfo.sourceDir
+        val cmd = "pkill -f org.sdm.panel.RootDhcp; " +
+            "(CLASSPATH=$apk nohup app_process /system/bin org.sdm.panel.RootDhcp $iface > $D/dhcp.log 2>&1 &)"
+        thread(isDaemon = true) {
+            try {
+                ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start().waitFor()
+                Diag.log("Red USB lista en $iface (móvil 192.168.77.1, ordenador 192.168.77.2)")
+            } catch (e: Exception) { Diag.log("DHCP: ${e.message}") }
+        }
+    }
+
     /** Comprueba que Android no haya reiniciado el USB (p. ej. al cambiar el modo USB); si es así, se reactiva. */
     fun check(ctx: Context) {
         if (!ready) { start(ctx); return }
         synchronized(lock) {
-            try { out?.write(("[ -e /sys/class/hidg/hidg0 ] || echo __GONE__\n" + TRACE_READ).toByteArray()); out?.flush() } catch (_: Exception) { ready = false }
+            try { out?.write(("[ -e /sys/class/hidg/hidg0 ] || echo __GONE__\n" + netCheck() + TRACE_READ).toByteArray()); out?.flush() } catch (_: Exception) { ready = false }
         }
     }
 

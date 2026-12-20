@@ -332,7 +332,7 @@ const MEDIA = [
 const PHONE = /SDMPanel/.test(navigator.userAgent) || location.search.includes("movil");
 if (PHONE) document.body.classList.add("phone");
 let build = "", pendingReload = false;
-let cfg = null, page = 0, editing = null, sheetMode = null, system = "", detected = null, appVer = "", appCode = 0, updInfo = null, hubOn = !PHONE;
+let cfg = null, page = 0, editing = null, sheetMode = null, system = "", detected = null, appVer = "", appCode = 0, updInfo = null, hubOn = !PHONE, obsOn = !PHONE, obsLive = false;
 let history = [], future = [], lastTag = null, lastTime = 0, saveTimer = null, obsCache = null;
 const $ = (s, el = document) => el.querySelector(s);
 const h = (tag, props = {}, ...kids) => {
@@ -405,6 +405,7 @@ async function status() {
     const el = $("#status");
     if (s.phone) {
       hubOn = !!s.hub;
+      obsOn = !!(s.hub || s.net); obsLive = !!s.obs;
       el.classList.toggle("on", !!s.hid);
       $(".txt", el).textContent = s.hid ? "Teclado USB activo" : "Teclado USB no activo";
     } else {
@@ -761,12 +762,12 @@ function actionDetail(k) {
       h("div", { class: "card" }, h("div", { class: "row" }, h("span", { class: "grow" }, ...caps(a.hotkey)),
         h("button", { class: "mini", onclick: () => testAction({ type: "hotkey", keys: a.hotkey }) }, "Enviar"))),
       h("p", { class: "note" }, `Una sola vez: en OBS → Ajustes → Atajos, busca ${OBS_WHERE[op.r] || "esta acción"}, haz clic en su casilla y toca «Enviar». ` +
-        "Así el móvil controla OBS sin instalar nada en el ordenador." + (hubOn ? " Con SDM Hub abierto se usa la conexión directa (y verás los estados en vivo)." : "")));
+        (obsOn ? "Es la reserva: por el cable el móvil habla directamente con OBS; el atajo solo se usa si OBS no responde." : "Así el móvil controla OBS sin instalar nada en el ordenador.")));
     const box = h("div", {}, pickList(OBS_OPS, o => o.r === a.request, o => upd(() => {
       k.action = { type: "obs", request: o.r }; if (o.field) k.action.data = { [o.field]: "" };
       smart(o.s, o.i);
     })));
-    if (op.field && !hubOn) {
+    if (op.field && !obsOn) {
       // Sin SDM Hub no se puede leer la lista de OBS: se escribe el nombre (solo para saber qué atajo es).
       const what = op.field === "sceneName" ? "Escena" : op.field === "inputName" ? "Audio" : "Fuente";
       box.append(h("div", { class: "section", style: "margin-top:12px" }, h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, what),
@@ -801,7 +802,7 @@ function actionDetail(k) {
         h("span", { class: "grow" }, "Pulsar para hablar (micro abierto solo mientras mantienes la tecla)"),
         h("input", { type: "checkbox", class: "toggle", checked: !!a.ptt, onchange: e => upd(() => { if (e.target.checked) k.action.ptt = true; else delete k.action.ptt; }) }))));
       if (op.r === "ToggleSourceVisibility") box.append(h("p", { class: "note" }, "Actúa sobre la fuente en la escena que se esté emitiendo en ese momento."));
-    } else if (hubOn) box.append(h("p", { class: "note" }, "Con SDM Hub: necesita OBS abierto con el servidor WebSocket activado (Herramientas → Ajustes del servidor WebSocket)."));
+    } else if (obsOn) box.append(h("p", { class: "note" }, "Necesita OBS abierto con el servidor WebSocket activado (Herramientas → Ajustes del servidor WebSocket)."));
     box.append(hk);
     return box;
   }
@@ -940,7 +941,7 @@ function hotkeyDetail(k) {
 }
 
 async function loadObs() {
-  const r = await api("GET", "/api/obs").catch(() => ({ error: "SDM Hub no responde" }));
+  const r = await api("GET", "/api/obs").catch(() => ({ error: PHONE ? "OBS no responde" : "SDM Hub no responde" }));
   obsCache = r.error ? { ok: false, error: r.error } : { ok: true, scenes: r.scenes, inputs: r.inputs };
   return obsCache;
 }
@@ -1086,9 +1087,11 @@ function drawSettings(keepScroll) {
   body.append(h("div", { class: "section" }, h("label", {}, "OBS"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", {}, "Equipo"), h("input", { id: "s-host", type: "text", value: o.host || "localhost", oninput: e => change(() => { o.host = e.target.value; }, "oh") })),
     h("div", { class: "row" }, h("span", {}, "Puerto"), h("input", { id: "s-port", type: "number", value: o.port || 4455, oninput: e => change(() => { o.port = +e.target.value || 4455; }, "op") })),
-    h("div", { class: "row" }, h("span", {}, "Contraseña"), h("input", { id: "s-pass", type: "password", placeholder: "Automática", value: o.password || "",
+    h("div", { class: "row" }, h("span", {}, "Contraseña"), h("input", { id: "s-pass", type: "password", placeholder: PHONE && !hubOn ? "La de OBS" : "Automática", value: o.password || "",
       oninput: e => change(() => { o.password = e.target.value; }, "ow") }))),
-    h("p", { class: "note" }, "Déjala en blanco: SDM la lee de tu OBS. Solo hace falta si OBS está en otro equipo."),
+    h("p", { class: "note" }, PHONE && !hubOn
+      ? (obsLive ? "✓ Conectado a OBS por el cable. " : "") + "Deja «localhost» (el ordenador al otro lado del cable). Contraseña: en OBS → Herramientas → Ajustes del servidor WebSocket → «Mostrar información de conexión» (o desactiva «Activar autenticación»)."
+      : "Déjala en blanco: SDM la lee de tu OBS. Solo hace falta si OBS está en otro equipo."),
     h("button", { class: "btn", style: "margin-top:10px", onclick: async () => { obsCache = null; const r = await loadObs();
       toast(r.ok ? `OBS conectado ✓ · ${r.scenes.length} escenas` : "⚠️ " + r.error); } }, "Comprobar conexión con OBS")));
   if (cfg.pages.length > 1) body.append(h("button", { class: "btn danger", onclick: () => {
