@@ -330,7 +330,7 @@ const MEDIA = [
 const PHONE = /SDMPanel/.test(navigator.userAgent) || location.search.includes("movil");
 if (PHONE) document.body.classList.add("phone");
 let build = "", pendingReload = false;
-let cfg = null, page = 0, editing = null, sheetMode = null, system = "", detected = null, hubOn = !PHONE;
+let cfg = null, page = 0, editing = null, sheetMode = null, system = "", detected = null, appVer = "", hubOn = !PHONE;
 let history = [], future = [], lastTag = null, lastTime = 0, saveTimer = null, obsCache = null;
 const $ = (s, el = document) => el.querySelector(s);
 const h = (tag, props = {}, ...kids) => {
@@ -383,6 +383,7 @@ async function status() {
   try {
     const s = await api("GET", "/api/status"); system = s.system;
     if ("detected" in s) detected = s.detected;
+    if (s.app_version) appVer = String(s.app_version) + (s.app_name ? " (" + s.app_name + ")" : "");
     // SDM Hub se ha actualizado solo: recargamos el editor (si no estás a mitad de editar una tecla).
     if (s.build) { if (build && s.build !== build) pendingReload = true; build = s.build; }
     if (pendingReload && !$("#sheet").classList.contains("open")) { location.reload(); return; }
@@ -1040,6 +1041,8 @@ function drawSettings(keepScroll) {
     if (!confirm(`¿Eliminar la página «${p.name}» y sus ${p.keys.length} teclas?`)) return;
     change(() => { removePage(page); page = 0; }); closeSheet(true); toast("Página eliminada · Ctrl+Z para recuperarla");
   } }, "Eliminar esta página"));
+  body.append(h("div", { class: "section" }, h("label", {}, "Versión"), h("div", { class: "card" },
+    h("div", { class: "row" }, h("span", { class: "grow" }, "SDM Panel instalado en el móvil"), h("span", { class: "val" }, appVer || "—")))));
   if (keepScroll) { body.scrollTop = scroll; if (fid) { const f = document.getElementById(fid); f && f.focus(); } }
 }
 $("#settingsBtn").onclick = openSettings;

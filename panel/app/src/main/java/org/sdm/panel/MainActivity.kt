@@ -147,6 +147,7 @@ class MainActivity : Activity() {
                 .put("hid", HidOut.ready).put("hid_problem", HidOut.problem)
                 .put("system", when (os) { "mac" -> "Darwin"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "" })
                 .put("detected", HostDetect.host)
+                .put("app_version", appVersion()).put("app_name", packageManager.getPackageInfo(packageName, 0).versionName ?: "")
                 .put("build", appVersion().toString())
         }
         override fun test(a: JSONObject): String? {

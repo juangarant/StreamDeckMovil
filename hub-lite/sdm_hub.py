@@ -639,7 +639,7 @@ def make_editor(path, actions):
             elif self.path == "/api/config":
                 self.reply(200, self.load())
             elif self.path == "/api/status":
-                self.reply(200, {"connected": STATE["connected"], "system": SYSTEM, "build": STATE["build"]})
+                self.reply(200, {"connected": STATE["connected"], "system": SYSTEM, "build": STATE["build"], "app_version": STATE["app_version"]})
             elif self.path == "/api/obs":
                 cfg = self.load().get("obs", {})
                 scenes = actions.obs.request(cfg, "GetSceneList")
