@@ -75,7 +75,11 @@ class MainActivity : Activity() {
                 else runLocal(k, p, "up")
             }
         }
-        view.onEdit = { startActivity(android.content.Intent(this, EditorActivity::class.java)) }
+        // El editor se abre en la página (o carpeta) que se está viendo.
+        view.onEdit = {
+            startActivity(android.content.Intent(this, EditorActivity::class.java)
+                .putExtra("pagina", view.page).putExtra("carpeta", view.folder ?: -1))
+        }
         view.onKioskMenu = { kioskMenu() }
         view.onSwipePage = { p -> link.send(JSONObject().put("t", "page").put("page", p)) }
         link.start()
@@ -89,6 +93,14 @@ class MainActivity : Activity() {
         }, 20_000)
         SelfUpdate.onNoWifi = { main.post { askWifi() } }
         view.version = "v${appVersion()}"
+        // Todo el móvil en horizontal: así las pantallas de Android que salen mientras la app se
+        // actualiza o arranca (el círculo de «cargando») también se ven en horizontal, como el panel.
+        thread {
+            try {
+                ProcessBuilder("su", "-c", "settings put system accelerometer_rotation 0; settings put system user_rotation 1")
+                    .start().waitFor()
+            } catch (_: Exception) {}
+        }
     }
 
     /** Cada segundo: reloj y contadores; cada 5 s, comprueba que el teclado USB siga activo. */

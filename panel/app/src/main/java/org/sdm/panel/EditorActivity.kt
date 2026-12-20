@@ -73,7 +73,10 @@ class EditorActivity : Activity() {
         }
         setContentView(web)
         hideSystemBars()
-        web.loadUrl(if (intent.getBooleanExtra("ajustes", false)) "$URL&ajustes=1" else URL)
+        var url = URL + "&pagina=" + intent.getIntExtra("pagina", 0)
+        intent.getIntExtra("carpeta", -1).let { if (it >= 0) url += "&carpeta=$it" }
+        if (intent.getBooleanExtra("ajustes", false)) url += "&ajustes=1"
+        web.loadUrl(url)
     }
 
     @Deprecated("API antigua, suficiente aquí")

@@ -370,6 +370,11 @@ async function load() {
   cfg = c && Array.isArray(c.pages) && c.pages.length ? c : defaults();
   cfg.cols = cfg.cols || 6; cfg.rows = cfg.rows || 3;
   for (const p of cfg.pages) p.keys = p.keys || [];
+  // El móvil abre el editor en la página (o carpeta) que se estaba viendo.
+  const qs = new URLSearchParams(location.search);
+  const pg = +qs.get("pagina"), fo = qs.has("carpeta") ? +qs.get("carpeta") : -1;
+  if (cfg.pages[pg]) page = pg;
+  if (fo >= 0 && cfg.pages[fo]) { folderParent = page; page = fo; }
   render();
   // El móvil abre el editor directamente en los ajustes cuando pide elegir el wifi.
   if (PHONE && /ajustes=1/.test(location.search)) openSettings();
