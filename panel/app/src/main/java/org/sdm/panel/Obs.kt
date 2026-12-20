@@ -327,7 +327,6 @@ object Obs {
     /** Arranca (una vez) el hilo que pregunta a OBS los estados cada ~0,7 s. */
     /** Miniatura en vivo de cada escena (por nombre), para las teclas de escena. */
     val thumbs = ConcurrentHashMap<String, android.graphics.Bitmap>()
-    private var lastThumbs = 0L
     /** Cambia cada vez que llegan miniaturas nuevas (para redibujar). */
     @Volatile var thumbsStamp = 0L
 
@@ -341,24 +340,46 @@ object Obs {
         return out
     }
 
-    /** Pide a OBS una captura pequeña de cada escena (cada ~1,5 s; es poco: unos KB por escena). */
-    private fun refreshThumbs(cfg: JSONObject) {
-        if (System.currentTimeMillis() - lastThumbs < 1500) return
-        lastThumbs = System.currentTimeMillis()
-        val names = sceneNames(cfg)
-        thumbs.keys.retainAll(names)
-        for (n in names.take(16)) {
-            try {
-                val r = bg.request(cfg, "GetSourceScreenshot", JSONObject().put("sourceName", n).put("imageFormat", "jpg")
-                    .put("imageWidth", 240).put("imageCompressionQuality", 70), true)
-                val b = Base64.decode(r.optString("imageData").substringAfter(","), Base64.DEFAULT)
-                android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)?.let { thumbs[n] = it; thumbsStamp++ }
-            } catch (_: ObsError) { thumbs.remove(n) }
+    /** Escenas que se ven ahora mismo en el panel (las demás no se piden). */
+    @Volatile var visibleScenes: Set<String> = emptySet()
+    /** Se llama al llegar una miniatura nueva (para redibujar al momento). */
+    var onThumb: (() -> Unit)? = null
+    private val th = Client()
+    @Volatile private var thumber: Thread? = null
+
+    /**
+     * Miniaturas casi en tiempo real: una conexión solo para ellas que pide, una tras otra, una foto
+     * pequeña de cada escena visible (OBS tarda un fotograma en hacerla), con un máximo de ~12 por segundo
+     * en total para no cargar el ordenador. Con 1–2 escenas visibles se ven a unos 6–10 fotogramas por segundo.
+     */
+    private fun startThumbs() {
+        if (thumber != null) return
+        thumber = thread(name = "sdm-obs-miniaturas", isDaemon = true) {
+            while (true) {
+                val cfg = deckCfg
+                val names = visibleScenes
+                if (cfg == null || names.isEmpty() || !HidOut.netUp || !connected) {
+                    thumbs.keys.retainAll(sceneNames(cfg ?: JSONObject()))
+                    Thread.sleep(400); continue
+                }
+                for (n in names) {
+                    val t0 = System.currentTimeMillis()
+                    try {
+                        val r = th.request(cfg, "GetSourceScreenshot", JSONObject().put("sourceName", n).put("imageFormat", "jpg")
+                            .put("imageWidth", 240).put("imageCompressionQuality", 60), true)
+                        val b = Base64.decode(r.optString("imageData").substringAfter(","), Base64.DEFAULT)
+                        android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)?.let { thumbs[n] = it; thumbsStamp++; onThumb?.invoke() }
+                    } catch (_: ObsError) { thumbs.remove(n) } catch (_: Exception) { Thread.sleep(1000); break }
+                    val wait = 80 - (System.currentTimeMillis() - t0)
+                    if (wait > 0) Thread.sleep(wait)
+                }
+            }
         }
     }
 
     fun startPolling() {
         startMeters()
+        startThumbs()
         if (poller != null) return
         poller = thread(name = "sdm-obs", isDaemon = true) {
             while (true) {
@@ -371,10 +392,8 @@ object Obs {
                         states.putAll(st)
                         timers.keys.retainAll(tm.keys)
                         timers.putAll(tm)
-                        refreshThumbs(cfg)
                     } else { states.clear(); timers.clear(); thumbs.clear() }
                 } catch (_: Exception) { states.clear(); timers.clear(); thumbs.clear() }
-                // Con miniaturas, algo más a menudo (se piden cada 1,5 s dentro de refreshThumbs).
                 synchronized(wake) { wake.wait(if (connected) 750 else 3000) }
             }
         }

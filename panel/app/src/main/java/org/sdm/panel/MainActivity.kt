@@ -86,6 +86,7 @@ class MainActivity : Activity() {
         view.onActivity = { lastTouch = System.currentTimeMillis() }
         view.onWake = { wake() }
         view.thumbs = Obs.thumbs
+        Obs.onThumb = { view.postInvalidateOnAnimation() }
         view.levels = Obs.levels
         // Acciones delicadas: hay que mantener la tecla pulsada un momento (el anillo se llena).
         view.needsConfirm = { p, k ->
@@ -143,11 +144,22 @@ class MainActivity : Activity() {
     }
 
     /** 4 veces por segundo: reloj, contadores y tiempo de grabación/directo sin saltos. */
-    private var thumbsSeen = 0L
+    /** Escenas de OBS de las teclas que se ven ahora (página y carpeta abierta): solo de esas se piden miniaturas. */
+    private fun visibleScenes(): Set<String> {
+        val d = deck ?: return emptySet()
+        if (view.sleeping) return emptySet()
+        val out = HashSet<String>()
+        for (p in listOfNotNull(view.page, view.folder)) for (k in d.pages.getOrNull(p)?.keys ?: emptyList()) {
+            val a = k.action ?: continue
+            if (a.optString("type") == "obs" && a.optString("request") == "SetCurrentProgramScene")
+                a.optJSONObject("data")?.optString("sceneName")?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+        }
+        return out
+    }
     private val fastTick = object : Runnable {
         override fun run() {
             refreshStates()
-            if (Obs.thumbsStamp != thumbsSeen) { thumbsSeen = Obs.thumbsStamp; view.invalidate() }
+            Obs.visibleScenes = visibleScenes()
             // Con niveles de audio llegando, la vista ya se redibuja sola en cada fotograma.
             if (Obs.levels.isNotEmpty() && !view.sleeping) view.postInvalidateOnAnimation()
             main.postDelayed(this, 250)
