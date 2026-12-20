@@ -2,7 +2,7 @@ name: SDM Panel (APK)
 
 on:
   push:
-    paths: ["panel/**", ".github/workflows/panel.yml"]
+    paths: ["panel/**", "shared/**", ".github/workflows/panel.yml"]
   workflow_dispatch:
 
 permissions:
