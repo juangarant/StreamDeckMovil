@@ -460,6 +460,10 @@ class Session:
             log(f"Hay una versión nueva de la app del móvil ({current} → {latest}). Descargando…")
             with urllib.request.urlopen(RELEASE + "sdm-panel.apk", timeout=60) as r:
                 apk = r.read()
+            try:  # LineageOS: permite a SDM instalar sus propias actualizaciones (sin ir a Ajustes)
+                adb("shell", "appops", "set", "org.sdm.panel", "REQUEST_INSTALL_PACKAGES", "allow")
+            except Exception:
+                pass
             self.send({"t": "update", "version": latest, "apk": base64.b64encode(apk).decode()})
             log("Enviada al móvil: toca «Actualizar» en la pantalla del móvil.")
         except Exception as e:
