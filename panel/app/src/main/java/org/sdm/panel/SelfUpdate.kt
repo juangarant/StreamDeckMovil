@@ -238,15 +238,17 @@ object SelfUpdate {
      * ¿Está el wifi conectado a una red? No se espera a que Android dé el internet por «comprobado»
      * (esa prueba a veces tarda más de 30 s o no se hace): se intenta la descarga directamente.
      */
+    /** Red wifi conectada (aunque Android aún no la haya dado por «comprobada»), o null. */
     @Suppress("DEPRECATION")
-    private fun online(ctx: Context): Boolean {
+    private fun wifiNet(ctx: Context): android.net.Network? {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
         for (n in cm.allNetworks) {
             val caps = cm.getNetworkCapabilities(n) ?: continue
-            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return true
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return n
         }
-        return false
+        return null
     }
+    private fun online(ctx: Context) = wifiNet(ctx) != null
 
     /**
      * Enciende el wifi, espera a tener internet (hasta 30 s, mirándolo cada medio segundo), hace [block]
@@ -266,14 +268,15 @@ object SelfUpdate {
                 }
             }
             state = doing
+            net = wifiNet(ctx)
             var last: Exception? = null
             // Recién conectado, las primeras peticiones pueden fallar unos segundos: se reintenta.
-            repeat(6) {
+            repeat(10) {
                 try {
                     val r = block()
                     if (doing == "buscando" && r is Long && r > installed(ctx)) linger = 120_000
                     return r
-                } catch (e: Exception) { last = e; Thread.sleep(2000) }
+                } catch (e: Exception) { last = e; Thread.sleep(3000); net = wifiNet(ctx) ?: net }
             }
             throw IllegalStateException("sin conexión con GitHub (${last?.message})")
         } finally {
@@ -281,8 +284,15 @@ object SelfUpdate {
         }
     }
 
+    /**
+     * Las descargas van siempre por el wifi (y con su DNS): mientras Android no lo da por «comprobado»,
+     * no es la red principal y una conexión normal no sabría encontrar github.com.
+     */
+    @Volatile private var net: android.net.Network? = null
+
     private fun get(url: String, progress: ((Int) -> Unit)? = null): ByteArray {
-        val c = URL(url).openConnection() as HttpURLConnection
+        val n = net
+        val c = (if (n != null) n.openConnection(URL(url)) else URL(url).openConnection()) as HttpURLConnection
         c.connectTimeout = 8000; c.readTimeout = 20000
         c.instanceFollowRedirects = true
         try {
