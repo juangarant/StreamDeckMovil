@@ -23,15 +23,9 @@ object Obs {
     /** Dirección del ordenador en la red USB (la da el servidor DHCP del móvil). */
     const val PC = "192.168.77.2"
 
-    @Volatile var connected = false
-        private set
-    @Volatile var problem = ""
-        private set
-    private var sock: Socket? = null
-    private var inp: InputStream? = null
-    private var out: OutputStream? = null
-    private val lock = Any()
-    @Volatile private var downUntil = 0L
+    /** ¿Responde OBS? (por cualquiera de las conexiones). */
+    val connected get() = main.connected || bg.connected
+    val problem get() = main.problem.ifEmpty { bg.problem }
 
     /**
      * Dónde buscar OBS. Con la red del cable activa, primero el ordenador al otro lado del cable
@@ -50,58 +44,81 @@ object Obs {
     }
 
     /**
-     * Hace una petición a OBS y devuelve responseData (o un objeto vacío si no trae datos).
-     * Lanza una excepción si OBS no está disponible. [quick]: si falló hace poco, ni lo intenta.
+     * Las pulsaciones van por su propia conexión ([main]); los estados y las miniaturas por otra ([bg]),
+     * así una consulta nunca retrasa una tecla.
      */
+    private val main = Client()
+    private val bg = Client()
+
+    /** Petición de una tecla. Devuelve responseData; lanza una excepción si OBS no está disponible. */
     fun request(cfg: JSONObject, type: String, data: JSONObject? = null, quick: Boolean = false): JSONObject {
-        if (type == "ToggleSourceVisibility") return toggleSource(cfg, data?.optString("sourceName").orEmpty())
-        if (quick && System.currentTimeMillis() < downUntil) throw IllegalStateException(problem.ifEmpty { "OBS no disponible" })
-        synchronized(lock) {
-            for (attempt in 1..2) {
-                try {
-                    if (sock == null) connect(cfg)
-                    val id = UUID.randomUUID().toString()
-                    send(JSONObject().put("op", 6).put("d", JSONObject().put("requestType", type).put("requestId", id)
-                        .put("requestData", data ?: JSONObject())))
-                    while (true) {
-                        val m = JSONObject(recv())
-                        if (m.optInt("op") != 7) continue
-                        val d = m.getJSONObject("d")
-                        if (d.optString("requestId") != id) continue
-                        val st = d.optJSONObject("requestStatus")
-                        if (st != null && !st.optBoolean("result")) {
-                            throw ObsError("OBS: ${st.optString("comment", "código " + st.optInt("code"))}")
+        if (type == "ToggleSourceVisibility") return toggleSource(main, cfg, data?.optString("sourceName").orEmpty())
+        return main.request(cfg, type, data, quick)
+    }
+
+    private class Client {
+        @Volatile var connected = false
+        @Volatile var problem = ""
+        private var conn: Conn? = null
+        private val lock = Any()
+        @Volatile private var downUntil = 0L
+
+        fun request(cfg: JSONObject, type: String, data: JSONObject?, quick: Boolean): JSONObject {
+            if (quick && System.currentTimeMillis() < downUntil) throw IllegalStateException(problem.ifEmpty { "OBS no disponible" })
+            synchronized(lock) {
+                for (attempt in 1..2) {
+                    try {
+                        if (conn == null) { conn = open(cfg, 0); connected = true; problem = "" }
+                        val c = conn!!
+                        val id = UUID.randomUUID().toString()
+                        c.send(JSONObject().put("op", 6).put("d", JSONObject().put("requestType", type).put("requestId", id)
+                            .put("requestData", data ?: JSONObject())))
+                        while (true) {
+                            val m = JSONObject(c.recv())
+                            if (m.optInt("op") != 7) continue
+                            val d = m.getJSONObject("d")
+                            if (d.optString("requestId") != id) continue
+                            val st = d.optJSONObject("requestStatus")
+                            if (st != null && !st.optBoolean("result")) {
+                                throw ObsError("OBS: ${st.optString("comment", "código " + st.optInt("code"))}")
+                            }
+                            return d.optJSONObject("responseData") ?: JSONObject()
                         }
-                        return d.optJSONObject("responseData") ?: JSONObject()
-                    }
-                } catch (e: ObsError) {
-                    throw e
-                } catch (e: Exception) {
-                    close()
-                    if (attempt == 2) {
-                        problem = e.message ?: e.toString()
-                        downUntil = System.currentTimeMillis() + 4000
-                        throw IllegalStateException("OBS no responde por el cable ($problem)")
+                    } catch (e: ObsError) {
+                        throw e
+                    } catch (e: Exception) {
+                        close()
+                        if (attempt == 2) {
+                            problem = e.message ?: e.toString()
+                            downUntil = System.currentTimeMillis() + 4000
+                            throw IllegalStateException("OBS no responde por el cable ($problem)")
+                        }
                     }
                 }
             }
+            throw IllegalStateException("OBS no responde")
         }
-        throw IllegalStateException("OBS no responde")
+
+        fun close() { connected = false; conn?.close(); conn = null }
     }
 
     class ObsError(msg: String) : Exception(msg)
 
-    private fun toggleSource(cfg: JSONObject, source: String): JSONObject {
-        val scene = request(cfg, "GetCurrentProgramScene").optString("currentProgramSceneName")
-        val item = request(cfg, "GetSceneItemId", JSONObject().put("sceneName", scene).put("sourceName", source)).optInt("sceneItemId", -1)
+    private fun toggleSource(cl: Client, cfg: JSONObject, source: String): JSONObject {
+        val scene = cl.request(cfg, "GetCurrentProgramScene", null, false).optString("currentProgramSceneName")
+        val item = cl.request(cfg, "GetSceneItemId", JSONObject().put("sceneName", scene).put("sourceName", source), false).optInt("sceneItemId", -1)
         if (item < 0) throw IllegalStateException("la escena actual no tiene la fuente «$source»")
-        val on = request(cfg, "GetSceneItemEnabled", JSONObject().put("sceneName", scene).put("sceneItemId", item)).optBoolean("sceneItemEnabled", true)
-        return request(cfg, "SetSceneItemEnabled", JSONObject().put("sceneName", scene).put("sceneItemId", item).put("sceneItemEnabled", !on))
+        val on = cl.request(cfg, "GetSceneItemEnabled", JSONObject().put("sceneName", scene).put("sceneItemId", item), false).optBoolean("sceneItemEnabled", true)
+        return cl.request(cfg, "SetSceneItemEnabled", JSONObject().put("sceneName", scene).put("sceneItemId", item).put("sceneItemEnabled", !on), false)
     }
 
     // ---------------------------------------------------------------- conexión
 
-    private fun connect(cfg: JSONObject) {
+    /**
+     * Abre una conexión con OBS. [subs] = avisos que se quieren recibir (0 = ninguno; las peticiones
+     * van por una conexión y los niveles de audio, que llegan ~20 veces por segundo, por otra).
+     */
+    private fun open(cfg: JSONObject, subs: Int): Conn {
         var s = Socket()
         var host = ""; var port = 0
         var err: Exception? = null
@@ -113,106 +130,163 @@ object Obs {
             "el ordenador no acepta la conexión en el puerto ${targets(cfg).first().second}: ¿está activado el servidor WebSocket en OBS?" else it.message ?: it.toString()) }
         s.soTimeout = 3000
         s.tcpNoDelay = true
-        val i = s.getInputStream()
-        val o = s.getOutputStream()
-        // Petición de apertura del WebSocket.
-        val key = Base64.encodeToString(ByteArray(16).also { SecureRandom().nextBytes(it) }, Base64.NO_WRAP)
-        o.write(("GET / HTTP/1.1\r\nHost: $host:$port\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-            "Sec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: obswebsocket.json\r\n\r\n").toByteArray())
-        o.flush()
-        val status = readLine(i)
-        while (readLine(i).isNotEmpty()) { }
-        if (!status.contains(" 101")) throw IllegalStateException("OBS respondió: $status")
-        sock = s; inp = i; out = o
-        // Saludo de OBS (op 0) y presentación (op 1), con contraseña si la pide.
-        val hello = JSONObject(recv()).getJSONObject("d")
-        val ident = JSONObject().put("rpcVersion", 1).put("eventSubscriptions", 0)
-        hello.optJSONObject("authentication")?.let { a ->
-            val pw = cfg.optJSONObject("obs")?.optString("password").orEmpty()
-            if (pw.isEmpty()) throw ObsError("OBS pide contraseña: escríbela en Editar → Ajustes → OBS")
-            val secret = b64(sha256(pw + a.getString("salt")))
-            ident.put("authentication", b64(sha256(secret + a.getString("challenge"))))
-        }
-        send(JSONObject().put("op", 1).put("d", ident))
-        val r = JSONObject(recv())
-        if (r.optInt("op") != 2) throw ObsError("OBS rechazó la conexión: ¿contraseña correcta?")
-        connected = true
-        problem = ""
-        Diag.log("OBS conectado en $host:$port")
-    }
-
-    private fun close() {
-        connected = false
-        try { sock?.close() } catch (_: Exception) {}
-        sock = null; inp = null; out = null
+        val c = Conn(s)
+        try {
+            // Petición de apertura del WebSocket.
+            val key = Base64.encodeToString(ByteArray(16).also { SecureRandom().nextBytes(it) }, Base64.NO_WRAP)
+            c.out.write(("GET / HTTP/1.1\r\nHost: $host:$port\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+                "Sec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: obswebsocket.json\r\n\r\n").toByteArray())
+            c.out.flush()
+            val status = c.readLine()
+            while (c.readLine().isNotEmpty()) { }
+            if (!status.contains(" 101")) throw IllegalStateException("OBS respondió: $status")
+            // Saludo de OBS (op 0) y presentación (op 1), con contraseña si la pide.
+            val hello = JSONObject(c.recv()).getJSONObject("d")
+            val ident = JSONObject().put("rpcVersion", 1).put("eventSubscriptions", subs)
+            hello.optJSONObject("authentication")?.let { a ->
+                val pw = cfg.optJSONObject("obs")?.optString("password").orEmpty()
+                if (pw.isEmpty()) throw ObsError("OBS pide contraseña: escríbela en Editar → Ajustes → OBS")
+                val secret = b64(sha256(pw + a.getString("salt")))
+                ident.put("authentication", b64(sha256(secret + a.getString("challenge"))))
+            }
+            c.send(JSONObject().put("op", 1).put("d", ident))
+            val r = JSONObject(c.recv())
+            if (r.optInt("op") != 2) throw ObsError("OBS rechazó la conexión: ¿contraseña correcta?")
+        } catch (e: Exception) { c.close(); throw e }
+        if (subs == 0) Diag.log("OBS conectado en $host:$port")
+        return c
     }
 
     private fun sha256(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray())
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
 
-    private fun readLine(i: InputStream): String {
-        val b = ByteArrayOutputStream()
-        while (true) {
-            val c = i.read()
-            if (c < 0) throw IllegalStateException("conexión cerrada")
-            if (c == '\n'.code) break
-            if (c != '\r'.code) b.write(c)
-        }
-        return b.toString("UTF-8")
-    }
+    /** Una conexión WebSocket mínima (texto, con máscara, ping/pong y fragmentos). */
+    private class Conn(val sock: Socket) {
+        val inp: InputStream = sock.getInputStream()
+        val out: OutputStream = sock.getOutputStream()
 
-    /** Envía un mensaje de texto (con máscara, como exige el protocolo a los clientes). */
-    private fun send(msg: JSONObject) {
-        val data = msg.toString().toByteArray()
-        val o = out ?: throw IllegalStateException("sin conexión")
-        val f = ByteArrayOutputStream()
-        f.write(0x81)
-        when {
-            data.size < 126 -> f.write(0x80 or data.size)
-            data.size < 65536 -> { f.write(0x80 or 126); f.write(data.size shr 8); f.write(data.size and 0xFF) }
-            else -> { f.write(0x80 or 127); for (i in 7 downTo 0) f.write(((data.size.toLong() shr (8 * i)) and 0xFF).toInt()) }
-        }
-        val mask = ByteArray(4).also { SecureRandom().nextBytes(it) }
-        f.write(mask)
-        for (i in data.indices) f.write(data[i].toInt() xor mask[i % 4].toInt())
-        o.write(f.toByteArray())
-        o.flush()
-    }
+        fun close() { try { sock.close() } catch (_: Exception) {} }
 
-    /** Lee el siguiente mensaje de texto completo (responde a los ping y junta los fragmentos). */
-    private fun recv(): String {
-        val i = inp ?: throw IllegalStateException("sin conexión")
-        val msg = ByteArrayOutputStream()
-        while (true) {
-            val b0 = i.read(); val b1 = i.read()
-            if (b0 < 0 || b1 < 0) throw IllegalStateException("conexión cerrada")
-            var len = (b1 and 0x7F).toLong()
-            if (len == 126L) len = ((i.read() shl 8) or i.read()).toLong()
-            else if (len == 127L) { len = 0; repeat(8) { len = (len shl 8) or i.read().toLong() } }
-            val mask = if (b1 and 0x80 != 0) ByteArray(4) { i.read().toByte() } else null
-            val payload = ByteArray(len.toInt())
-            var n = 0
-            while (n < payload.size) { val r = i.read(payload, n, payload.size - n); if (r < 0) throw IllegalStateException("conexión cerrada"); n += r }
-            if (mask != null) for (k in payload.indices) payload[k] = (payload[k].toInt() xor mask[k % 4].toInt()).toByte()
-            when (b0 and 0x0F) {
-                0x8 -> throw IllegalStateException("OBS cerró la conexión")
-                0x9 -> { pong(payload); continue }
-                0xA -> continue
-                else -> {
-                    msg.write(payload)
-                    if (b0 and 0x80 != 0) return msg.toString("UTF-8")
+        fun readLine(): String {
+            val b = ByteArrayOutputStream()
+            while (true) {
+                val c = inp.read()
+                if (c < 0) throw IllegalStateException("conexión cerrada")
+                if (c == '\n'.code) break
+                if (c != '\r'.code) b.write(c)
+            }
+            return b.toString("UTF-8")
+        }
+
+        fun send(msg: JSONObject) {
+            val data = msg.toString().toByteArray()
+            val f = ByteArrayOutputStream()
+            f.write(0x81)
+            when {
+                data.size < 126 -> f.write(0x80 or data.size)
+                data.size < 65536 -> { f.write(0x80 or 126); f.write(data.size shr 8); f.write(data.size and 0xFF) }
+                else -> { f.write(0x80 or 127); for (i in 7 downTo 0) f.write(((data.size.toLong() shr (8 * i)) and 0xFF).toInt()) }
+            }
+            val mask = ByteArray(4).also { SecureRandom().nextBytes(it) }
+            f.write(mask)
+            for (i in data.indices) f.write(data[i].toInt() xor mask[i % 4].toInt())
+            synchronized(this) { out.write(f.toByteArray()); out.flush() }
+        }
+
+        fun recv(): String {
+            val msg = ByteArrayOutputStream()
+            while (true) {
+                val b0 = inp.read(); val b1 = inp.read()
+                if (b0 < 0 || b1 < 0) throw IllegalStateException("conexión cerrada")
+                var len = (b1 and 0x7F).toLong()
+                if (len == 126L) len = ((inp.read() shl 8) or inp.read()).toLong()
+                else if (len == 127L) { len = 0; repeat(8) { len = (len shl 8) or inp.read().toLong() } }
+                val mask = if (b1 and 0x80 != 0) ByteArray(4) { inp.read().toByte() } else null
+                val payload = ByteArray(len.toInt())
+                var n = 0
+                while (n < payload.size) { val r = inp.read(payload, n, payload.size - n); if (r < 0) throw IllegalStateException("conexión cerrada"); n += r }
+                if (mask != null) for (k in payload.indices) payload[k] = (payload[k].toInt() xor mask[k % 4].toInt()).toByte()
+                when (b0 and 0x0F) {
+                    0x8 -> throw IllegalStateException("OBS cerró la conexión")
+                    0x9 -> { pong(payload); continue }
+                    0xA -> continue
+                    else -> {
+                        msg.write(payload)
+                        if (b0 and 0x80 != 0) return msg.toString("UTF-8")
+                    }
                 }
+            }
+        }
+
+        private fun pong(p: ByteArray) {
+            val mask = ByteArray(4).also { SecureRandom().nextBytes(it) }
+            synchronized(this) {
+                out.write(byteArrayOf(0x8A.toByte(), (0x80 or p.size).toByte()))
+                out.write(mask)
+                out.write(ByteArray(p.size) { (p[it].toInt() xor mask[it % 4].toInt()).toByte() })
+                out.flush()
             }
         }
     }
 
-    private fun pong(p: ByteArray) {
-        val o = out ?: return
-        val mask = ByteArray(4).also { SecureRandom().nextBytes(it) }
-        o.write(byteArrayOf(0x8A.toByte(), (0x80 or p.size).toByte()))
-        o.write(mask)
-        o.write(ByteArray(p.size) { (p[it].toInt() xor mask[it % 4].toInt()).toByte() })
-        o.flush()
+    // ---------------------------------------------------------------- niveles de audio (2.ª conexión)
+
+    /** Nivel actual (0..1, escala de dB) de cada fuente de audio, para la barrita de las teclas de micro. */
+    val levels = ConcurrentHashMap<String, Float>()
+    @Volatile var levelsAt = 0L
+    @Volatile private var meter: Thread? = null
+
+    private fun startMeters() {
+        if (meter != null) return
+        meter = thread(name = "sdm-obs-niveles", isDaemon = true) {
+            while (true) {
+                val cfg = deckCfg
+                if (cfg == null || !HidOut.netUp || !connected || !hasMeterKeys(cfg)) { levels.clear(); Thread.sleep(2000); continue }
+                var c: Conn? = null
+                try {
+                    c = open(cfg, 1 shl 16) // InputVolumeMeters
+                    c.sock.soTimeout = 5000
+                    var checked = System.currentTimeMillis()
+                    while (true) {
+                        // Cada 2 s: ¿sigue haciendo falta? (sin teclas de micro, sin cable o sin OBS, se cierra)
+                        if (System.currentTimeMillis() - checked > 2000) {
+                            checked = System.currentTimeMillis()
+                            val now = deckCfg
+                            if (now == null || !HidOut.netUp || !connected || !hasMeterKeys(now)) break
+                        }
+                        val m = JSONObject(c.recv())
+                        if (m.optInt("op") != 5) continue
+                        val d = m.optJSONObject("d") ?: continue
+                        if (d.optString("eventType") != "InputVolumeMeters") continue
+                        val inputs = d.optJSONObject("eventData")?.optJSONArray("inputs") ?: continue
+                        for (i in 0 until inputs.length()) {
+                            val inp = inputs.optJSONObject(i) ?: continue
+                            val ch = inp.optJSONArray("inputLevelsMul") ?: continue
+                            var peak = 0.0
+                            for (k in 0 until ch.length()) peak = maxOf(peak, ch.optJSONArray(k)?.optDouble(1, 0.0) ?: 0.0)
+                            // -60 dB … 0 dB → 0 … 1
+                            val db = if (peak <= 0.000001) -60.0 else 20 * Math.log10(peak)
+                            levels[inp.optString("inputName")] = ((db + 60) / 60).coerceIn(0.0, 1.0).toFloat()
+                        }
+                        levelsAt = System.currentTimeMillis()
+                    }
+                } catch (_: Exception) {
+                    levels.clear()
+                    Thread.sleep(2000)
+                } finally { c?.close() }
+            }
+        }
+    }
+
+    private fun hasMeterKeys(cfg: JSONObject) = anyKey(cfg) { it.optString("type") == "obs" && it.optString("request") == "ToggleInputMute" }
+
+    private fun anyKey(cfg: JSONObject, f: (JSONObject) -> Boolean): Boolean {
+        val pages = cfg.optJSONArray("pages") ?: return false
+        for (p in 0 until pages.length()) {
+            val keys = pages.optJSONObject(p)?.optJSONArray("keys") ?: continue
+            for (k in 0 until keys.length()) { val a = keys.optJSONObject(k)?.optJSONObject("action") ?: continue; if (f(a)) return true }
+        }
+        return false
     }
 
     // ---------------------------------------------------------------- listas y estados
@@ -251,7 +325,40 @@ object Obs {
     @Volatile var deckCfg: JSONObject? = null
 
     /** Arranca (una vez) el hilo que pregunta a OBS los estados cada ~0,7 s. */
+    /** Miniatura en vivo de cada escena (por nombre), para las teclas de escena. */
+    val thumbs = ConcurrentHashMap<String, android.graphics.Bitmap>()
+    private var lastThumbs = 0L
+    /** Cambia cada vez que llegan miniaturas nuevas (para redibujar). */
+    @Volatile var thumbsStamp = 0L
+
+    private fun sceneNames(cfg: JSONObject): Set<String> {
+        val out = LinkedHashSet<String>()
+        anyKey(cfg) { a ->
+            if (a.optString("type") == "obs" && a.optString("request") == "SetCurrentProgramScene")
+                a.optJSONObject("data")?.optString("sceneName")?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+            false
+        }
+        return out
+    }
+
+    /** Pide a OBS una captura pequeña de cada escena (cada ~1,5 s; es poco: unos KB por escena). */
+    private fun refreshThumbs(cfg: JSONObject) {
+        if (System.currentTimeMillis() - lastThumbs < 1500) return
+        lastThumbs = System.currentTimeMillis()
+        val names = sceneNames(cfg)
+        thumbs.keys.retainAll(names)
+        for (n in names.take(16)) {
+            try {
+                val r = bg.request(cfg, "GetSourceScreenshot", JSONObject().put("sourceName", n).put("imageFormat", "jpg")
+                    .put("imageWidth", 240).put("imageCompressionQuality", 70), true)
+                val b = Base64.decode(r.optString("imageData").substringAfter(","), Base64.DEFAULT)
+                android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)?.let { thumbs[n] = it; thumbsStamp++ }
+            } catch (_: ObsError) { thumbs.remove(n) }
+        }
+    }
+
     fun startPolling() {
+        startMeters()
         if (poller != null) return
         poller = thread(name = "sdm-obs", isDaemon = true) {
             while (true) {
@@ -264,9 +371,11 @@ object Obs {
                         states.putAll(st)
                         timers.keys.retainAll(tm.keys)
                         timers.putAll(tm)
-                    } else { states.clear(); timers.clear() }
-                } catch (_: Exception) { states.clear(); timers.clear() }
-                synchronized(wake) { wake.wait(if (connected) 1000 else 3000) }
+                        refreshThumbs(cfg)
+                    } else { states.clear(); timers.clear(); thumbs.clear() }
+                } catch (_: Exception) { states.clear(); timers.clear(); thumbs.clear() }
+                // Con miniaturas, algo más a menudo (se piden cada 1,5 s dentro de refreshThumbs).
+                synchronized(wake) { wake.wait(if (connected) 750 else 3000) }
             }
         }
     }
@@ -284,7 +393,7 @@ object Obs {
         val cache = HashMap<String, JSONObject?>()
         fun q(t: String, d: JSONObject? = null): JSONObject? {
             val ck = t + (d?.toString() ?: "")
-            return cache.getOrPut(ck) { try { request(cfg, t, d, quick = true) } catch (e: ObsError) { null } }
+            return cache.getOrPut(ck) { try { bg.request(cfg, t, d, true) } catch (e: ObsError) { null } }
         }
         q("GetVersion") // si OBS no está, esto lanza y no se sigue
         val out = HashMap<String, KeyState>()

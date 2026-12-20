@@ -83,6 +83,25 @@ class MainActivity : Activity() {
                 .putExtra("pagina", view.page).putExtra("carpeta", view.folder ?: -1))
         }
         view.onKioskMenu = { kioskMenu() }
+        view.onActivity = { lastTouch = System.currentTimeMillis() }
+        view.onWake = { wake() }
+        view.thumbs = Obs.thumbs
+        view.levels = Obs.levels
+        // Acciones delicadas: hay que mantener la tecla pulsada un momento (el anillo se llena).
+        view.needsConfirm = { p, k ->
+            val a = k.action
+            val on = view.states["$p:${k.pos}"]?.on == true
+            when {
+                a == null -> false
+                a.optBoolean("confirm") -> true
+                a.optString("type") != "obs" -> false
+                else -> when (a.optString("request")) {
+                    "ToggleStream", "StopStream" -> true
+                    "ToggleRecord", "StopRecord" -> on
+                    else -> false
+                }
+            }
+        }
         view.onSwipePage = { p -> link.send(JSONObject().put("t", "page").put("page", p)) }
         link.start()
         main.postDelayed(ticker, 1000)
@@ -116,14 +135,44 @@ class MainActivity : Activity() {
             val on = hub || HidOut.ready
             if (view.connected != on) { view.connected = on; view.invalidate() }
             if (++ticks % 5 == 0) HidOut.check(this@MainActivity)
+            checkSleep()
+            if (view.sleeping) view.invalidate() // la hora del salvapantallas
             if (ticks % (6 * 3600) == 0) SelfUpdate.check(this@MainActivity)
             main.postDelayed(this, 1000)
         }
     }
 
     /** 4 veces por segundo: reloj, contadores y tiempo de grabación/directo sin saltos. */
+    private var thumbsSeen = 0L
     private val fastTick = object : Runnable {
-        override fun run() { refreshStates(); main.postDelayed(this, 250) }
+        override fun run() {
+            refreshStates()
+            if (Obs.thumbsStamp != thumbsSeen) { thumbsSeen = Obs.thumbsStamp; view.invalidate() }
+            // Con niveles de audio llegando, la vista ya se redibuja sola en cada fotograma.
+            if (Obs.levels.isNotEmpty() && !view.sleeping) view.postInvalidateOnAnimation()
+            main.postDelayed(this, 250)
+        }
+    }
+
+    // ---------------------------------------------------------------- salvapantallas
+    private var lastTouch = System.currentTimeMillis()
+
+    /** Minutos sin tocar hasta el salvapantallas (Ajustes → Pantalla; 0 = nunca). No salta grabando ni en directo. */
+    private fun checkSleep() {
+        val mins = cfg().optInt("salvapantallas", 10)
+        if (mins <= 0 || view.sleeping || Obs.timers.isNotEmpty()) return
+        if (System.currentTimeMillis() - lastTouch < mins * 60_000L) return
+        view.sleeping = true
+        val lp = window.attributes
+        lp.screenBrightness = 0.01f
+        window.attributes = lp
+    }
+
+    private fun wake() {
+        lastTouch = System.currentTimeMillis()
+        if (!view.sleeping) return
+        view.sleeping = false
+        deck?.let { applyBrightness(it) }
     }
 
     private fun refreshStates() {

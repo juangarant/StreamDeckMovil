@@ -44,6 +44,28 @@ class DeckView(ctx: Context) : View(ctx) {
     var version = ""
         set(v) { field = v; invalidate() }
 
+    /** Miniaturas en vivo de las escenas de OBS (por nombre de escena) y nivel de audio (0..1) por fuente. */
+    var thumbs: Map<String, android.graphics.Bitmap> = emptyMap()
+    var levels: Map<String, Float> = emptyMap()
+    /** ¿Esta tecla necesita mantenerse pulsada para confirmar? (p. ej. terminar el directo) */
+    var needsConfirm: ((Int, Key) -> Boolean)? = null
+    /** Salvapantallas: pantalla oscura con la hora; el primer toque solo despierta. */
+    var sleeping = false
+        set(v) { field = v; invalidate() }
+    var onWake: (() -> Unit)? = null
+    /** Cualquier toque (para el salvapantallas). */
+    var onActivity: (() -> Unit)? = null
+
+    // Animación de pulsar: cuándo se apretó y cuándo se soltó cada tecla ("página:posición").
+    private val downAt = HashMap<String, Long>()
+    private val upAt = HashMap<String, Long>()
+    // Mantener para confirmar: dedo -> inicio; y aviso «Mantén pulsado» si se suelta antes.
+    private val confirmAt = HashMap<Int, Pair<String, Long>>()
+    private var hintKey: String? = null
+    private var hintAt = 0L
+    private val HOLD = 650L
+    private var swallow = false
+
     var onDown: ((Int, Key) -> Unit)? = null
     var onUp: ((Int, Key) -> Unit)? = null
     /** Página cambiada con el gesto de dos dedos. */
@@ -181,7 +203,31 @@ class DeckView(ctx: Context) : View(ctx) {
 
     // ---------------------------------------------------------------- dibujo
 
+    /** Si algo se está animando (pulsar, confirmar, niveles), se vuelve a dibujar en el siguiente fotograma. */
+    private var animating = false
+
     override fun onDraw(canvas: Canvas) {
+        animating = false
+        drawAll(canvas)
+        if (sleeping) drawSleep(canvas)
+        if (animating && !sleeping) postInvalidateOnAnimation()
+    }
+
+    private val clockFmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+
+    /** Salvapantallas: casi negro, con la hora en grande. */
+    private fun drawSleep(canvas: Canvas) {
+        canvas.drawColor(Color.argb(242, 0, 0, 0))
+        title.alpha = 110
+        title.textSize = height * 0.28f
+        canvas.drawText(clockFmt.format(java.util.Date()), width / 2f, height / 2f + title.textSize * 0.35f, title)
+        title.alpha = 70
+        title.textSize = 14 * dp
+        canvas.drawText("Toca para despertar", width / 2f, height * 0.85f, title)
+        title.alpha = 255
+    }
+
+    private fun drawAll(canvas: Canvas) {
         canvas.drawColor(bg)
         canvas.save()
         canvas.translate(slide, 0f)
@@ -226,24 +272,122 @@ class DeckView(ctx: Context) : View(ctx) {
         for (pos in 0 until deck.cols * deck.rows) if (pos !in used) {
             rectOf(pos, 1, 1, r); canvas.drawRoundRect(r, radius, radius, emptyStroke)
         }
-        val down = pressed.values.filter { it.first == p }.map { it.second }.toSet()
+        val now = System.currentTimeMillis()
         for (k in keys) {
             rectOf(k.pos, k.w, k.h, r)
             if (k === hidden && folderT > 0.02f) continue // la carpeta «sale» de su tecla
-            fill.color = if (k in down) lighten(k.color) else k.color
-            if (k in down) r.inset(2 * dp, 2 * dp)
+            val id = "$p:${k.pos}"
+            // Pulsar: la tecla se hunde un poco y se ilumina; al soltar vuelve con un pequeño rebote.
+            val t = pressT(id, now)
+            if (t > 0f) {
+                val sh = minOf(r.width(), r.height()) * 0.045f * t
+                r.inset(sh, sh)
+                animating = true
+            }
+            fill.color = if (t > 0f) blend(k.color, lighten(k.color), t) else k.color
+            val st = states[id]
+            val a = k.action
+            val req = if (a?.optString("type") == "obs") a.optString("request") else ""
+            val thumb = if (req == "SetCurrentProgramScene") thumbs[a?.optJSONObject("data")?.optString("sceneName").orEmpty()] else null
             canvas.drawRoundRect(r, radius, radius, fill)
-            val st = states["$p:${k.pos}"]
+            if (thumb != null) drawThumb(canvas, thumb)
             if (st != null && st.on) {
-                // Tecla «activa» (grabando, en directo, silenciado…): aro blanco bien visible.
+                // Tecla «activa» (grabando, en directo, escena en emisión…): aro bien visible
+                // (rojo en las escenas con miniatura, como el «programa» de OBS).
+                ring.color = if (thumb != null) 0xFFFF3B30.toInt() else Color.WHITE
                 ring.strokeWidth = 3.5f * dp
                 r.inset(ring.strokeWidth / 2, ring.strokeWidth / 2)
                 canvas.drawRoundRect(r, radius, radius, ring)
                 r.inset(-ring.strokeWidth / 2, -ring.strokeWidth / 2)
             }
             if (k.folderPage != null && k.icon.isEmpty() && k.image == null) drawFolderIcon(canvas, k)
+            else if (thumb != null) drawThumbLabel(canvas, k, st)
             else drawContent(canvas, k, st)
+            if (req == "ToggleInputMute") drawLevel(canvas, a?.optJSONObject("data")?.optString("inputName").orEmpty(), st?.on == true)
+            drawConfirm(canvas, id, now)
+            if (hintKey == id && now - hintAt < 1300) {
+                animating = true
+                fill.color = Color.argb(200, 0, 0, 0)
+                canvas.drawRoundRect(r, radius, radius, fill)
+                text.color = Color.WHITE
+                text.textSize = (minOf(r.height(), r.width()) * 0.13f).coerceIn(9 * dp, 16 * dp)
+                canvas.drawText("Mantén", r.centerX(), r.centerY() - text.textSize * 0.15f, text)
+                canvas.drawText("pulsado", r.centerX(), r.centerY() + text.textSize * 1.05f, text)
+            }
         }
+    }
+
+    /** Progreso (0..1) de la animación de pulsar de una tecla. */
+    private fun pressT(id: String, now: Long): Float {
+        downAt[id]?.let { return ((now - it) / 70f).coerceIn(0f, 1f) }
+        val u = upAt[id] ?: return 0f
+        val x = (now - u) / 200f
+        if (x >= 1f) { upAt.remove(id); return 0f }
+        // Vuelta con rebote suave.
+        return (1f - x) * (1f - x) * (1f + 2.2f * x)
+    }
+
+    private fun blend(a: Int, b: Int, t: Float): Int {
+        fun ch(sh: Int) = (((a shr sh) and 0xFF) + ((((b shr sh) and 0xFF) - ((a shr sh) and 0xFF)) * t)).toInt()
+        return Color.argb((a ushr 24) and 0xFF, ch(16), ch(8), ch(0))
+    }
+
+    private val clip = android.graphics.Path()
+    private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /** Miniatura de la escena, recortada a la forma de la tecla, con sombra abajo para el nombre. */
+    private fun drawThumb(canvas: Canvas, b: android.graphics.Bitmap) {
+        canvas.save()
+        clip.reset(); clip.addRoundRect(r, radius, radius, android.graphics.Path.Direction.CW)
+        canvas.clipPath(clip)
+        val sc = maxOf(r.width() / b.width, r.height() / b.height)
+        val w = b.width * sc; val h = b.height * sc
+        dst.set(r.centerX() - w / 2, r.centerY() - h / 2, r.centerX() + w / 2, r.centerY() + h / 2)
+        canvas.drawBitmap(b, null, dst, bmpPaint)
+        shade.shader = android.graphics.LinearGradient(0f, r.top + r.height() * 0.45f, 0f, r.bottom,
+            0x00000000, 0xC8000000.toInt(), android.graphics.Shader.TileMode.CLAMP)
+        canvas.drawRect(r, shade)
+        canvas.restore()
+    }
+
+    private fun drawThumbLabel(canvas: Canvas, k: Key, st: KeyState?) {
+        val label = (st?.label ?: k.label).replace("\n", " ")
+        if (label.isEmpty()) return
+        text.color = Color.WHITE
+        text.textSize = (minOf(r.height(), r.width()) * 0.14f).coerceIn(10 * dp, 20 * dp)
+        while (text.measureText(label) > r.width() - 12 * dp && text.textSize > 8 * dp) text.textSize -= dp
+        canvas.drawText(label, r.centerX(), r.bottom - 9 * dp, text)
+    }
+
+    /** Barrita de nivel del micro en la parte de abajo de la tecla (verde → amarillo → rojo). */
+    private fun drawLevel(canvas: Canvas, input: String, muted: Boolean) {
+        val lv = levels[input] ?: return
+        animating = true
+        val h = 5 * dp
+        val m = 9 * dp
+        dst.set(r.left + m, r.bottom - m - h, r.right - m, r.bottom - m)
+        fill.color = Color.argb(90, 0, 0, 0)
+        canvas.drawRoundRect(dst, h / 2, h / 2, fill)
+        if (muted) return
+        dst.right = dst.left + (dst.width() * lv).coerceAtLeast(h)
+        fill.color = when { lv > 0.92f -> 0xFFFF453A.toInt(); lv > 0.75f -> 0xFFFFD60A.toInt(); else -> 0xFF32D74B.toInt() }
+        canvas.drawRoundRect(dst, h / 2, h / 2, fill)
+    }
+
+    private val pm = android.graphics.PathMeasure()
+    private val seg = android.graphics.Path()
+
+    /** Anillo que se va llenando mientras se mantiene una tecla que pide confirmación. */
+    private fun drawConfirm(canvas: Canvas, id: String, now: Long) {
+        val c = confirmAt.values.firstOrNull { it.first == id } ?: return
+        animating = true
+        val t = ((now - c.second).toFloat() / HOLD).coerceIn(0f, 1f)
+        clip.reset(); clip.addRoundRect(r, radius, radius, android.graphics.Path.Direction.CW)
+        pm.setPath(clip, true)
+        seg.reset(); pm.getSegment(0f, pm.length * t, seg, true)
+        ring.color = Color.WHITE
+        ring.strokeWidth = 5 * dp
+        canvas.drawPath(seg, ring)
     }
 
     /** Icono de carpeta estilo iOS: miniaturas de las teclas que contiene. */
@@ -381,6 +525,9 @@ class DeckView(ctx: Context) : View(ctx) {
 
     /** Suelta las teclas pulsadas; las que aún no se habían enviado se anulan sin enviar nada. */
     private fun releaseAll() {
+        confirmAt.clear()
+        val now = System.currentTimeMillis()
+        for ((pp, kk) in pressed.values) { val kid = "$pp:${kk.pos}"; downAt.remove(kid); upAt[kid] = now }
         for (r in waiting.values) removeCallbacks(r)
         val cancelled = waiting.keys.toSet()
         waiting.clear()
@@ -392,8 +539,16 @@ class DeckView(ctx: Context) : View(ctx) {
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (swallow && e.actionMasked != MotionEvent.ACTION_DOWN) {
+            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) swallow = false
+            return true
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                onActivity?.invoke()
+                // Salvapantallas: el primer toque solo despierta (no pulsa nada).
+                if (sleeping) { swallow = true; onWake?.invoke(); return true }
+                swallow = false
                 gesture = false
                 if (folder == null && e.y > height - bottom - 6 * dp && e.x < width * 0.18f) {
                     editTouch = true
@@ -440,10 +595,19 @@ class DeckView(ctx: Context) : View(ctx) {
                     return true
                 }
                 val id = e.getPointerId(e.actionIndex)
-                // Toque más corto que la espera: se envía ya la pulsación y luego la suelta.
-                waiting.remove(id)?.let { removeCallbacks(it); it.run() }
                 val pk = pressed.remove(id)
-                if (pk != null) { invalidate(); onUp?.invoke(pk.first, pk.second) }
+                pk?.let { val kid = "${it.first}:${it.second.pos}"; downAt.remove(kid); upAt[kid] = System.currentTimeMillis() }
+                val conf = confirmAt.remove(id)
+                if (conf != null && waiting.containsKey(id)) {
+                    // Soltada antes de confirmar: no se envía nada y se avisa de que hay que mantenerla.
+                    waiting.remove(id)?.let { removeCallbacks(it) }
+                    hintKey = conf.first; hintAt = System.currentTimeMillis()
+                    invalidate()
+                } else {
+                    // Toque más corto que la espera: se envía ya la pulsación y luego la suelta.
+                    waiting.remove(id)?.let { removeCallbacks(it); it.run() }
+                    if (pk != null) { invalidate(); onUp?.invoke(pk.first, pk.second) }
+                }
                 if (e.actionMasked == MotionEvent.ACTION_UP) gesture = false
             }
             MotionEvent.ACTION_CANCEL -> { gesture = false; editTouch = false; removeCallbacks(editLong); releaseAll() }
@@ -458,7 +622,21 @@ class DeckView(ctx: Context) : View(ctx) {
         if (fp != null) { openFolder(fp, k); return }
         val id = e.getPointerId(i)
         pressed[id] = p to k
+        val kid = "$p:${k.pos}"
+        downAt[kid] = System.currentTimeMillis(); upAt.remove(kid)
         invalidate()
+        if (needsConfirm?.invoke(p, k) == true) {
+            // Acción delicada: se envía solo si se mantiene pulsada (el anillo se va llenando).
+            confirmAt[id] = kid to System.currentTimeMillis()
+            val send = Runnable {
+                waiting.remove(id); confirmAt.remove(id)
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                onDown?.invoke(p, k)
+            }
+            waiting[id] = send
+            postDelayed(send, HOLD)
+            return
+        }
         val send = Runnable { waiting.remove(id); onDown?.invoke(p, k) }
         waiting[id] = send
         postDelayed(send, TAP_WAIT)

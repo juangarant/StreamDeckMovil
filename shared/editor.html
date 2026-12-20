@@ -805,6 +805,14 @@ function actionDetail(k) {
         h("input", { type: "checkbox", class: "toggle", checked: !!a.ptt, onchange: e => upd(() => { if (e.target.checked) k.action.ptt = true; else delete k.action.ptt; }) }))));
       if (op.r === "ToggleSourceVisibility") box.append(h("p", { class: "note" }, "Actúa sobre la fuente en la escena que se esté emitiendo en ese momento."));
     } else if (obsOn) box.append(h("p", { class: "note" }, "Necesita OBS abierto con el servidor WebSocket activado (Herramientas → Ajustes del servidor WebSocket)."));
+    const auto = op.r === "ToggleStream" || op.r === "StopStream" || op.r === "ToggleRecord" || op.r === "StopRecord";
+    box.append(h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" },
+      h("span", { class: "grow" }, auto ? "Mantener pulsado para confirmar (" + (op.r.includes("Record") ? "automático al parar la grabación" : "siempre, para no cortar el directo") + ")" : "Mantener pulsado para confirmar"),
+      h("input", { type: "checkbox", class: "toggle", checked: auto || !!a.confirm, disabled: auto,
+        onchange: e => upd(() => { if (e.target.checked) k.action.confirm = true; else delete k.action.confirm; }) }))),
+      h("p", { class: "note" }, "Evita tocarla sin querer: hay que mantenerla un momento mientras se llena el anillo."));
+    if (op.r === "SetCurrentProgramScene") box.append(h("p", { class: "note" }, "Por el cable, la tecla muestra una miniatura en vivo de la escena."));
+    if (op.r === "ToggleInputMute") box.append(h("p", { class: "note" }, "Por el cable, la tecla muestra el nivel del audio en vivo."));
     box.append(hk);
     return box;
   }
@@ -1124,6 +1132,14 @@ function drawSettings(keepScroll) {
       onchange: e => { const v = +e.target.value; change(() => { if (v === 0) delete cfg.brightness; else cfg.brightness = Math.max(.05, v / 100); }, "bright"); drawSettings(true); } }),
       h("span", { class: "val", style: "min-width:56px;text-align:right" }, br ? Math.round(br * 100) + " %" : "Auto"))),
     h("p", { class: "note" }, "Del todo a la izquierda = el brillo normal del móvil.")));
+  if (PHONE) {
+    const ss = cfg.salvapantallas ?? 10;
+    body.append(h("div", { class: "section" }, h("label", {}, "Salvapantallas"), h("div", { class: "card" },
+      h("div", { class: "row" }, h("span", { class: "grow" }, "Oscurecer y mostrar la hora tras"),
+        h("select", { onchange: e => change(() => { cfg.salvapantallas = +e.target.value; }) },
+          [[0, "Nunca"], [2, "2 min"], [5, "5 min"], [10, "10 min"], [30, "30 min"]].map(([v, n]) => h("option", { value: v, selected: ss === v }, n))))),
+      h("p", { class: "note" }, "Sin tocar la pantalla ese tiempo. Nunca salta mientras grabas o estás en directo. El primer toque solo despierta.")));
+  }
   const OSN = { windows: "Windows", mac: "Mac", linux: "Linux" };
   const pcs = (detected !== null ? [["auto", "Detectar solo" + (detected ? " (" + OSN[detected] + ")" : "")]] : []).concat([["windows", "Windows"], ["mac", "Mac"], ["linux", "Linux"]]);
   body.append(h("div", { class: "section" }, h("label", {}, "Ordenador"), h("div", { class: "card" },
