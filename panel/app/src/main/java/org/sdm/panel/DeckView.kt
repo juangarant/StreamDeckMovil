@@ -182,6 +182,9 @@ class DeckView(ctx: Context) : View(ctx) {
     // ---------------------------------------------------------------- geometría
 
     /** Barra de estado de OBS arriba (directo, grabación, fps, perdidos, bitrate, CPU y hora). */
+    /** Separación extra de los textos de las esquinas (barra y pie) por las esquinas redondeadas. */
+    var cornerInset = 0f
+        set(v) { field = v; invalidate() }
     var showBar = true
         set(v) { field = v; invalidate() }
     private val barH get() = if (showBar) 26 * dp else 0f
@@ -243,7 +246,7 @@ class DeckView(ctx: Context) : View(ctx) {
         val h = barH
         val y = h / 2 + 4.5f * dp
         barText.textSize = 12.5f * dp
-        var x = gap + 2 * dp
+        var x = gap + 2 * dp + cornerInset
         val b = Obs.bar
         val now = System.currentTimeMillis()
         // Píldora de color (EN DIRECTO / REC) y, después, datos en gris.
@@ -276,7 +279,7 @@ class DeckView(ctx: Context) : View(ctx) {
         // Hora a la derecha.
         barText.color = 0xFFD1D5DB.toInt()
         val clock = clockFmt.format(java.util.Date(now))
-        canvas.drawText(clock, width - gap - 2 * dp - barText.measureText(clock), y, barText)
+        canvas.drawText(clock, width - gap - 2 * dp - cornerInset - barText.measureText(clock), y, barText)
     }
 
     private fun drawAll(canvas: Canvas) {
@@ -552,16 +555,16 @@ class DeckView(ctx: Context) : View(ctx) {
         title.alpha = 150
         title.textSize = 13 * dp
         title.textAlign = Paint.Align.LEFT
-        canvas.drawText("⚙︎  Editar", gap + 4 * dp, y + 4.5f * dp, title)
+        canvas.drawText("⚙︎  Editar", gap + 4 * dp + cornerInset, y + 4.5f * dp, title)
         title.textAlign = Paint.Align.CENTER
         // Punto de estado: verde = teclado USB activo u ordenador conectado, gris = nada.
         fill.color = if (connected) 0xFF2ECC71.toInt() else 0xFF555B66.toInt()
-        canvas.drawCircle(width - gap - 4 * dp, y, 4 * dp, fill)
+        canvas.drawCircle(width - gap - 4 * dp - cornerInset, y, 4 * dp, fill)
         if (version.isNotEmpty()) {
             title.alpha = 90
             title.textSize = 11 * dp
             title.textAlign = Paint.Align.RIGHT
-            canvas.drawText(version, width - gap - 14 * dp, y + 4 * dp, title)
+            canvas.drawText(version, width - gap - 14 * dp - cornerInset, y + 4 * dp, title)
             title.textAlign = Paint.Align.CENTER
             title.alpha = 255
         }
@@ -627,7 +630,7 @@ class DeckView(ctx: Context) : View(ctx) {
                 if (sleeping) { swallow = true; onWake?.invoke(); return true }
                 swallow = false
                 gesture = false
-                if (folder == null && e.y > height - bottom - 6 * dp && e.x < width * 0.18f) {
+                if (folder == null && e.y > height - bottom - 6 * dp && e.x < width * 0.18f + cornerInset) {
                     editTouch = true
                     postDelayed(editLong, 10_000)
                     return true

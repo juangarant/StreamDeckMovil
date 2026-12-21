@@ -506,8 +506,12 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT >= 31) {
                 for (pos in 0..3) ins.getRoundedCorner(pos)?.let { corner = maxOf(corner, it.radius) }
             }
-            val cm = (corner * 0.3f).toInt() + (2 * dp).toInt()
+            // Si Android no dice cuánto miden las esquinas, se supone una curva típica de móvil (~32 dp).
+            if (corner == 0) corner = (32 * dp).toInt()
+            val cm = maxOf((corner * 0.3f).toInt(), (6 * dp).toInt())
             r.setPadding(maxOf(l, cm), maxOf(t, cm), maxOf(rt, cm), maxOf(b, cm))
+            // Los textos pegados a las esquinas (barra de arriba y pie) se separan más: ahí la curva recorta más.
+            view.cornerInset = corner * 0.55f
             Diag.log("Pantalla: muesca $l/$t/$rt/$b, esquinas $corner px → margen ${r.paddingLeft}/${r.paddingTop}/${r.paddingRight}/${r.paddingBottom}")
             ins
         }
