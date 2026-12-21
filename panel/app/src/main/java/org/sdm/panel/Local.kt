@@ -20,7 +20,22 @@ class Local(private val ctx: Context) {
     @Volatile var lastError: String? = null
 
     /** El contador y el reloj siempre los lleva el móvil (también con SDM Hub conectado). */
-    fun isPhoneOnly(a: JSONObject?) = a?.optString("type") in setOf("counter", "clock", "chat")
+    fun isPhoneOnly(a: JSONObject?) = a?.optString("type") in setOf("counter", "clock", "chat", "timer", "timer_reset")
+
+    // ---------------------------------------------------------------- temporizadores
+    /** Cuenta atrás o cronómetro de una tecla (en memoria): tocar = empezar/pausar, mantener = reiniciar. */
+    private class Tm { var running = false; var startedAt = 0L; var acc = 0L }
+    private val tms = java.util.concurrent.ConcurrentHashMap<String, Tm>()
+    private fun elapsed(t: Tm, now: Long) = t.acc + if (t.running) now - t.startedAt else 0L
+    private fun timerToggle(id: String) {
+        val t = tms.getOrPut(id) { Tm() }
+        val now = System.currentTimeMillis()
+        if (t.running) { t.acc += now - t.startedAt; t.running = false } else { t.startedAt = now; t.running = true }
+    }
+    private fun fmt(ms: Long): String {
+        val s = ms / 1000
+        return if (s >= 3600) String.format("%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60) else String.format("%02d:%02d", s / 60, s % 60)
+    }
 
     fun counter(id: String) = counters.optInt(id, 0)
 
@@ -86,6 +101,8 @@ class Local(private val ctx: Context) {
                 if (a.optBoolean("ptt")) HidOut.hold(combo, phase == "down") else HidOut.hotkey(combo)
             }
             "counter" -> setCounter(keyId, counter(keyId) + a.optInt("step", 1))
+            "timer" -> timerToggle(keyId)
+            "timer_reset" -> tms.remove(keyId)
             "multi" -> {
                 val steps = a.optJSONArray("actions") ?: return
                 for (i in 0 until steps.length()) {
@@ -126,6 +143,18 @@ class Local(private val ctx: Context) {
                 when (k.action?.optString("type")) {
                     "counter" -> out[id] = KeyState(false, null, counter(id).toString())
                     "clock" -> out[id] = KeyState(false, null, hhmm)
+                    "timer" -> {
+                        val a = k.action ?: continue
+                        val t = tms[id]
+                        val el = if (t == null) 0L else elapsed(t, now)
+                        if (a.optString("mode") == "stopwatch") out[id] = KeyState(t?.running == true, null, fmt(el))
+                        else {
+                            val total = a.optLong("seconds", 300) * 1000
+                            val rem = (total - el).coerceAtLeast(0)
+                            // Al llegar a cero la tecla se ilumina (y se queda en 00:00 hasta reiniciarla manteniéndola).
+                            out[id] = KeyState(t?.running == true || (t != null && rem == 0L), if (t != null && rem == 0L) "¡Tiempo!" else null, fmt(rem + 999))
+                        }
+                    }
                 }
             }
         }

@@ -88,6 +88,22 @@ class MainActivity : Activity() {
         view.thumbs = Obs.thumbs
         Obs.onThumb = { view.postInvalidateOnAnimation() }
         view.levels = Obs.levels
+        // Varias acciones por tecla: doble toque y mantener pulsado (el temporizador se reinicia manteniéndolo).
+        view.logicOf = { _, k ->
+            val a = k.action
+            if (a == null || a.optString("type") == "folder") 0
+            else (if (a.optJSONObject("doble") != null) 1 else 0) or
+                (if (a.optJSONObject("mantener") != null || a.optString("type") == "timer") 2 else 0)
+        }
+        view.onLogic = { p, k, which ->
+            val a = k.action
+            val act = when (which) {
+                "double" -> a?.optJSONObject("doble")
+                "hold" -> a?.optJSONObject("mantener") ?: if (a?.optString("type") == "timer") JSONObject().put("type", "timer_reset") else null
+                else -> a
+            }
+            if (act != null) runAction(k, p, act)
+        }
         // Acciones delicadas: hay que mantener la tecla pulsada un momento (el anillo se llena).
         view.needsConfirm = { p, k ->
             val a = k.action
@@ -197,10 +213,37 @@ class MainActivity : Activity() {
         if (merged != view.states) view.states = merged
     }
 
-    private fun cfg(): JSONObject = try { JSONObject(deck!!.raw) } catch (_: Exception) { JSONObject() }
+    /**
+     * Configuración ya leída. Se lee una sola vez cada vez que cambia: antes se volvía a leer entera
+     * (con todas las imágenes) cada segundo y en cada pulsación, y eso daba tirones.
+     */
+    @Volatile private var cfgCache: JSONObject? = null
+    @Volatile private var cfgRaw: String? = null
+    private fun cfg(): JSONObject {
+        val raw = deck?.raw ?: return JSONObject()
+        val c = cfgCache
+        if (c != null && cfgRaw === raw) return c
+        val n = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+        cfgCache = n; cfgRaw = raw
+        return n
+    }
 
-    private fun runLocal(k: Key, p: Int, phase: String) {
-        val a = k.action ?: return
+    /** Ejecuta una acción completa (pulsar y soltar): para las teclas con doble toque o mantener. */
+    private fun runAction(k: Key, p: Int, a: JSONObject) {
+        // Cambiar de página también vale como acción secundaria.
+        if (a.optString("type") == "page") {
+            main.post {
+                if (a.optString("to") == "back") view.back() else view.showPage(a.optInt("to", 1) - 1)
+                link.send(JSONObject().put("t", "page").put("page", view.page))
+            }
+            return
+        }
+        runLocal(k, p, "down", a)
+        runLocal(k, p, "up", a)
+    }
+
+    private fun runLocal(k: Key, p: Int, phase: String, action: JSONObject? = null) {
+        val a = action ?: k.action ?: return
         // Chat de Twitch: se abre en pantalla completa.
         if (a.optString("type") == "chat") {
             if (phase == "down") main.post { Chat.show(this, a.optString("channel").ifEmpty { cfg().optJSONObject("twitch")?.optString("channel").orEmpty() }) }
@@ -231,7 +274,7 @@ class MainActivity : Activity() {
     private fun applyDeck(d: Deck) {
         Store.save(this, d)
         deck = d
-        Obs.deckCfg = try { JSONObject(d.raw) } catch (_: Exception) { null }
+        Obs.deckCfg = cfg()
         main.post { view.deck = d; applyBrightness(d); applyBar(); refreshStates() }
     }
 
@@ -371,8 +414,10 @@ class MainActivity : Activity() {
                     val d = Deck.parse(raw.toString())
                     Store.save(this, d)
                     deck = d
+                    Obs.deckCfg = cfg()
                     view.deck = d
                     applyBrightness(d)
+                    applyBar()
                     link.send(JSONObject().put("t", "layout_ok"))
                 } catch (e: Exception) {
                     link.send(JSONObject().put("t", "error").put("msg", e.toString()))

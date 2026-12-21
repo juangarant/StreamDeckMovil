@@ -121,6 +121,22 @@ object Obs {
     /** Petición de una tecla. Devuelve responseData; lanza una excepción si OBS no está disponible. */
     fun request(cfg: JSONObject, type: String, data: JSONObject? = null, quick: Boolean = false): JSONObject {
         if (type == "ToggleSourceVisibility") return toggleSource(main, cfg, data?.optString("sourceName").orEmpty())
+        // Acciones que OBS hace con varias peticiones (como en el plugin de OBS de Elgato).
+        when (type) {
+            "ToggleSourceFilter" -> {
+                val d = JSONObject().put("sourceName", data?.optString("sourceName").orEmpty()).put("filterName", data?.optString("filterName").orEmpty())
+                val on = main.request(cfg, "GetSourceFilter", d, quick).optBoolean("filterEnabled")
+                return main.request(cfg, "SetSourceFilterEnabled", JSONObject(d.toString()).put("filterEnabled", !on), false)
+            }
+            "SaveScreenshot" -> return main.request(cfg, "TriggerHotkeyByName", JSONObject().put("hotkeyName", "OBSBasic.Screenshot"), quick)
+            "ToggleStudioMode" -> {
+                val on = main.request(cfg, "GetStudioModeEnabled", null, quick).optBoolean("studioModeEnabled")
+                return main.request(cfg, "SetStudioModeEnabled", JSONObject().put("studioModeEnabled", !on), false)
+            }
+            "StopSounds" -> return try {
+                main.request(cfg, "TriggerMediaInputAction", JSONObject().put("inputName", SOUND_INPUT).put("mediaAction", "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP"), quick)
+            } catch (_: ObsError) { JSONObject() } // aún no ha sonado nada
+        }
         return main.request(cfg, type, data, quick)
     }
 
@@ -368,7 +384,21 @@ object Obs {
         for (k in scenes.length() - 1 downTo 0) sn.put(scenes.getJSONObject(k).optString("sceneName"))
         val inn = JSONArray()
         for (k in 0 until inputs.length()) inn.put(inputs.getJSONObject(k).optString("inputName"))
-        return JSONObject().put("scenes", sn).put("inputs", inn)
+        // Filtros de cada fuente y escena (para la acción «Activar / desactivar un filtro»).
+        val filters = JSONObject()
+        val all = ArrayList<String>()
+        for (k in 0 until sn.length()) all.add(sn.getString(k))
+        for (k in 0 until inn.length()) all.add(inn.getString(k))
+        for (src in all.take(60)) {
+            try {
+                val fl = request(cfg, "GetSourceFilterList", JSONObject().put("sourceName", src)).optJSONArray("filters") ?: continue
+                if (fl.length() == 0) continue
+                val names = JSONArray()
+                for (k in 0 until fl.length()) names.put(fl.getJSONObject(k).optString("filterName"))
+                filters.put(src, names)
+            } catch (_: ObsError) {}
+        }
+        return JSONObject().put("scenes", sn).put("inputs", inn).put("filters", filters)
     }
 
     /** Estados en vivo (grabando, en directo, silenciado…) por tecla, como hace SDM Hub. */
@@ -557,6 +587,9 @@ object Obs {
                     "SetCurrentProgramScene" -> if (q("GetCurrentProgramScene")?.optString("currentProgramSceneName") == d.optString("sceneName")) out[id] = KeyState(true, null, null)
                     "ToggleInputMute" -> if (q("GetInputMute", JSONObject().put("inputName", d.optString("inputName")))?.optBoolean("inputMuted") == true)
                         out[id] = KeyState(true, "Silenciado", "🔇")
+                    "ToggleSourceFilter" -> if (q("GetSourceFilter", JSONObject().put("sourceName", d.optString("sourceName")).put("filterName", d.optString("filterName")))?.optBoolean("filterEnabled") == true)
+                        out[id] = KeyState(true, null, null)
+                    "ToggleStudioMode" -> if (q("GetStudioModeEnabled")?.optBoolean("studioModeEnabled") == true) out[id] = KeyState(true, null, null)
                     "ToggleSourceVisibility" -> {
                         val scene = q("GetCurrentProgramScene")?.optString("currentProgramSceneName") ?: continue
                         val item = q("GetSceneItemId", JSONObject().put("sceneName", scene).put("sourceName", d.optString("sourceName")))?.optInt("sceneItemId", -1) ?: -1

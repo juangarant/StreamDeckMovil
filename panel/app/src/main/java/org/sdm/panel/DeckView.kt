@@ -22,6 +22,8 @@ class DeckView(ctx: Context) : View(ctx) {
     var deck: Deck = Deck.parse("{}")
         set(v) {
             field = v
+            ids.clear(); used.clear(); lines.clear(); fit.clear()
+            for ((pi, pg) in v.pages.withIndex()) for (k in pg.keys) ids[k] = "$pi:${k.pos}"
             if (page !in v.pages.indices || v.pages[page].isFolder) page = mainPages().firstOrNull() ?: 0
             folder = folder?.takeIf { it in v.pages.indices && v.pages[it].isFolder }
             pressed.clear(); invalidate()
@@ -66,6 +68,20 @@ class DeckView(ctx: Context) : View(ctx) {
     private val HOLD = 650L
     private var swallow = false
 
+    /**
+     * Varias acciones en una tecla (como el «Key Logic» de Elgato): bit 1 = doble toque, bit 2 = mantener.
+     * Solo cambia el comportamiento de las teclas que las tengan; las demás funcionan como siempre.
+     */
+    var logicOf: ((Int, Key) -> Int)? = null
+    /** Ejecuta la acción elegida en una tecla con varias acciones: "tap", "double" o "hold". */
+    var onLogic: ((Int, Key, String) -> Unit)? = null
+    private val LONG = 450L
+    private val DOUBLE = 260L
+    private class Logic(val p: Int, val k: Key, val mask: Int) { var held = false; var holdRun: Runnable? = null }
+    private val logic = HashMap<Int, Logic>()                    // dedo -> pulsación en curso
+    private val holdRing = HashMap<Int, Pair<String, Long>>()    // dedo -> (tecla, inicio) para el anillo
+    private var pendingTap: Pair<String, Runnable>? = null       // toque esperando por si llega el segundo
+
     var onDown: ((Int, Key) -> Unit)? = null
     var onUp: ((Int, Key) -> Unit)? = null
     /** Página cambiada con el gesto de dos dedos. */
@@ -96,18 +112,18 @@ class DeckView(ctx: Context) : View(ctx) {
 
     private val dp = resources.displayMetrics.density
     private val gap = 8 * dp
-    private val bottom = 22 * dp
+    private val bottom = 26 * dp
     private val radius = 14 * dp
     private val pressed = HashMap<Int, Pair<Int, Key>>() // id de dedo -> (página, tecla)
     private val r = RectF()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; isFakeBoldText = true }
-    private val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
-    private val emptyStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeWidth = 1.5f * dp; color = 0xFF1E222A.toInt()
-    }
+    // Sombra suave en textos e iconos: se leen bien sobre cualquier color de tecla.
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; isFakeBoldText = true; setShadowLayer(2.5f * resources.displayMetrics.density, 0f, resources.displayMetrics.density, 0x66000000) }
+    private val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; setShadowLayer(3f * resources.displayMetrics.density, 0f, resources.displayMetrics.density, 0x55000000) }
+    private val emptyFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF12151B.toInt() }
     private val bg = 0xFF0B0D11.toInt()
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5 * dp }
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val dst = RectF()
     private val panel = RectF()
@@ -117,6 +133,32 @@ class DeckView(ctx: Context) : View(ctx) {
 
     // Zona donde se dibuja la cuadrícula actual (toda la pantalla, o el panel de la carpeta)
     private val area = RectF()
+
+    // Cachés de dibujo: se calculan una vez (al cambiar la configuración) y no en cada fotograma.
+    private val ids = HashMap<Key, String>()               // tecla -> "página:posición"
+    private val used = HashMap<Int, BooleanArray>()        // página -> huecos ocupados
+    private val lines = HashMap<String, List<String>>()    // texto -> líneas
+    private val fit = HashMap<String, Float>()             // texto+ancho -> tamaño de letra que cabe
+
+    private fun idOf(p: Int, k: Key) = ids[k] ?: "$p:${k.pos}"
+    private fun linesOf(label: String): List<String> {
+        lines[label]?.let { return it }
+        if (lines.size > 400) lines.clear()
+        return label.split("\n").take(2).filter { it.isNotEmpty() }.also { lines[label] = it }
+    }
+    /** Tamaño de letra para que [s] quepa en [maxW] (partiendo de [start]); se recuerda. */
+    private fun fitSize(paint: Paint, s: String, maxW: Float, start: Float, min: Float): Float {
+        val key = "$s|${maxW.toInt()}|${start.toInt()}"
+        fit[key]?.let { return it }
+        if (fit.size > 800) fit.clear()
+        var size = start
+        paint.textSize = size
+        while (paint.measureText(s) > maxW && size > min) { size -= dp; paint.textSize = size }
+        fit[key] = size
+        return size
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); fit.clear() }
 
     init { isHapticFeedbackEnabled = true }
 
@@ -323,16 +365,20 @@ class DeckView(ctx: Context) : View(ctx) {
 
     private fun drawPage(canvas: Canvas, p: Int, hidden: Key?) {
         val keys = deck.pages[p].keys
-        val used = HashSet<Int>()
-        for (k in keys) for (dy in 0 until k.h) for (dx in 0 until k.w) used.add(k.pos + dy * deck.cols + dx)
-        for (pos in 0 until deck.cols * deck.rows) if (pos !in used) {
-            rectOf(pos, 1, 1, r); canvas.drawRoundRect(r, radius, radius, emptyStroke)
+        val occ = used.getOrPut(p) {
+            BooleanArray(deck.cols * deck.rows).also { a ->
+                for (k in keys) for (dy in 0 until k.h) for (dx in 0 until k.w) { val i = k.pos + dy * deck.cols + dx; if (i in a.indices) a[i] = true }
+            }
+        }
+        // Huecos vacíos: como una tecla apagada (discretos, sin borde llamativo).
+        for (pos in occ.indices) if (!occ[pos]) {
+            rectOf(pos, 1, 1, r); canvas.drawRoundRect(r, radius, radius, emptyFill)
         }
         val now = System.currentTimeMillis()
         for (k in keys) {
             rectOf(k.pos, k.w, k.h, r)
             if (k === hidden && folderT > 0.02f) continue // la carpeta «sale» de su tecla
-            val id = "$p:${k.pos}"
+            val id = idOf(p, k)
             // Pulsar: la tecla se hunde un poco y se ilumina; al soltar vuelve con un pequeño rebote.
             val t = pressT(id, now)
             if (t > 0f) {
@@ -360,7 +406,13 @@ class DeckView(ctx: Context) : View(ctx) {
             if (st != null && st.on) {
                 // Tecla «activa» (grabando, en directo, escena en emisión…): aro bien visible
                 // (rojo en las escenas con miniatura, como el «programa» de OBS).
-                ring.color = if (thumb != null) 0xFFFF3B30.toInt() else Color.WHITE
+                val rc = if (thumb != null) 0xFFFF3B30.toInt() else Color.WHITE
+                // Halo suave por fuera y aro nítido por dentro.
+                glow.color = rc and 0x00FFFFFF or 0x55000000
+                r.inset(-2.5f * dp, -2.5f * dp)
+                canvas.drawRoundRect(r, radius + 2.5f * dp, radius + 2.5f * dp, glow)
+                r.inset(2.5f * dp, 2.5f * dp)
+                ring.color = rc
                 ring.strokeWidth = 3.5f * dp
                 r.inset(ring.strokeWidth / 2, ring.strokeWidth / 2)
                 canvas.drawRoundRect(r, radius, radius, ring)
@@ -434,8 +486,7 @@ class DeckView(ctx: Context) : View(ctx) {
         val label = (st?.label ?: k.label).replace("\n", " ")
         if (label.isEmpty()) return
         text.color = Color.WHITE
-        text.textSize = (minOf(r.height(), r.width()) * 0.14f).coerceIn(10 * dp, 20 * dp)
-        while (text.measureText(label) > r.width() - 12 * dp && text.textSize > 8 * dp) text.textSize -= dp
+        text.textSize = fitSize(text, label, r.width() - 12 * dp, (minOf(r.height(), r.width()) * 0.14f).coerceIn(10 * dp, 20 * dp), 8 * dp)
         canvas.drawText(label, r.centerX(), r.bottom - 9 * dp, text)
     }
 
@@ -459,9 +510,13 @@ class DeckView(ctx: Context) : View(ctx) {
 
     /** Anillo que se va llenando mientras se mantiene una tecla que pide confirmación. */
     private fun drawConfirm(canvas: Canvas, id: String, now: Long) {
-        val c = confirmAt.values.firstOrNull { it.first == id } ?: return
+        val c = confirmAt.values.firstOrNull { it.first == id }
+        val hcur = if (c == null) holdRing.values.firstOrNull { it.first == id } else null
+        if (c == null && hcur == null) return
         animating = true
-        val t = ((now - c.second).toFloat() / HOLD).coerceIn(0f, 1f)
+        val t = if (c != null) ((now - c.second).toFloat() / HOLD).coerceIn(0f, 1f)
+                else ((now - hcur!!.second - 120).toFloat() / (LONG - 120)).coerceIn(0f, 1f)
+        if (t <= 0f) return
         clip.reset(); clip.addRoundRect(r, radius, radius, android.graphics.Path.Direction.CW)
         pm.setPath(clip, true)
         seg.reset(); pm.getSegment(0f, pm.length * t, seg, true)
@@ -508,14 +563,16 @@ class DeckView(ctx: Context) : View(ctx) {
         val label = st?.label ?: k.label
         val img = if (st?.icon == null) k.image else null
         val hasIcon = iconText.isNotEmpty() || img != null
-        val lines = label.split("\n").take(2).filter { it.isNotEmpty() }
+        val ls = linesOf(label)
         val cx = r.centerX()
         val maxW = r.width() - 12 * dp
         text.color = k.textColor
-        text.textSize = (minOf(r.height(), r.width()) * 0.15f).coerceIn(10 * dp, 22 * dp)
-        for (l in lines) while (text.measureText(l) > maxW && text.textSize > 8 * dp) text.textSize -= dp
+        val base = (minOf(r.height(), r.width()) * 0.15f).coerceIn(10 * dp, 22 * dp)
+        var size = base
+        for (l in ls) size = minOf(size, fitSize(text, l, maxW, base, 8 * dp))
+        text.textSize = size
         val lineH = text.textSize * 1.15f
-        val labelH = lines.size * lineH
+        val labelH = ls.size * lineH
         if (hasIcon) {
             val ar = (minOf(r.height() - labelH, r.width()) * 0.5f).coerceAtLeast(12 * dp)
             val iconCy = r.top + (r.height() - labelH) / 2
@@ -527,28 +584,61 @@ class DeckView(ctx: Context) : View(ctx) {
                 canvas.drawBitmap(img, null, dst, bmpPaint)
             } else {
                 icon.color = k.textColor
-                icon.textSize = ar
                 // Textos como un contador o un reloj se encogen hasta caber.
-                while (icon.measureText(iconText) > maxW && icon.textSize > 10 * dp) icon.textSize -= dp
+                icon.textSize = fitSize(icon, iconText, maxW, ar, 10 * dp)
                 canvas.drawText(iconText, cx, iconCy + icon.textSize * 0.35f, icon)
             }
-            var y = r.bottom - 8 * dp - (lines.size - 1) * lineH
-            for (l in lines) { canvas.drawText(l, cx, y, text); y += lineH }
+            var y = r.bottom - 8 * dp - (ls.size - 1) * lineH
+            for (l in ls) { canvas.drawText(l, cx, y, text); y += lineH }
         } else {
             var y = r.centerY() - labelH / 2 + text.textSize * 0.9f
-            for (l in lines) { canvas.drawText(l, cx, y, text); y += lineH }
+            for (l in ls) { canvas.drawText(l, cx, y, text); y += lineH }
         }
+    }
+
+    private val tabText = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+    /** Pestañas dibujadas (zona y página), para saber cuál se toca. */
+    private val tabs = ArrayList<Pair<RectF, Int>>()
+
+    private fun ellipsize(s: String, maxW: Float): String {
+        if (tabText.measureText(s) <= maxW) return s
+        var t = s
+        while (t.length > 1 && tabText.measureText("$t…") > maxW) t = t.dropLast(1)
+        return "$t…"
     }
 
     private fun drawFooter(canvas: Canvas) {
         val y = height - bottom / 2 - 2 * dp
         val main = mainPages()
+        tabs.clear()
         if (main.size > 1) {
-            val step = 12 * dp
-            var x = width / 2f - (main.size - 1) * step / 2
-            for (i in main) {
-                fill.color = if (i == page) Color.WHITE else 0xFF3A404C.toInt()
-                canvas.drawCircle(x, y, 3 * dp, fill); x += step
+            // Pestañas con el nombre de cada página (se tocan para cambiar); si no caben, puntitos.
+            tabText.textSize = 11.5f * dp
+            val padX = 10 * dp; val gapX = 6 * dp; val maxW = 120 * dp
+            val names = main.map { i -> ellipsize(deck.pages[i].name.ifBlank { "Página ${i + 1}" }, maxW - 2 * padX) }
+            val widths = names.map { tabText.measureText(it) + 2 * padX }
+            val total = widths.sum() + gapX * (main.size - 1)
+            val avail = width - 2 * (90 * dp + cornerInset)
+            if (total <= avail) {
+                var x = width / 2f - total / 2
+                val h = 18 * dp
+                for ((n, i) in main.withIndex()) {
+                    val rr = RectF(x, y - h / 2, x + widths[n], y + h / 2)
+                    val sel = i == page
+                    fill.color = if (sel) 0xFFE9EAEE.toInt() else 0xFF1C2028.toInt()
+                    canvas.drawRoundRect(rr, h / 2, h / 2, fill)
+                    tabText.color = if (sel) 0xFF0B0D11.toInt() else 0xFF9AA1AD.toInt()
+                    canvas.drawText(names[n], rr.centerX(), y + tabText.textSize * 0.35f, tabText)
+                    tabs.add(rr to i)
+                    x += widths[n] + gapX
+                }
+            } else {
+                val step = 12 * dp
+                var x = width / 2f - (main.size - 1) * step / 2
+                for (i in main) {
+                    fill.color = if (i == page) Color.WHITE else 0xFF3A404C.toInt()
+                    canvas.drawCircle(x, y, 3 * dp, fill); x += step
+                }
             }
         }
         // Botón para editar (abajo a la izquierda).
@@ -606,6 +696,8 @@ class DeckView(ctx: Context) : View(ctx) {
     /** Suelta las teclas pulsadas; las que aún no se habían enviado se anulan sin enviar nada. */
     private fun releaseAll() {
         confirmAt.clear()
+        for (l in logic.values) l.holdRun?.let { removeCallbacks(it) }
+        logic.clear(); holdRing.clear()
         val now = System.currentTimeMillis()
         for ((pp, kk) in pressed.values) { val kid = "$pp:${kk.pos}"; downAt.remove(kid); upAt[kid] = now }
         for (r in waiting.values) removeCallbacks(r)
@@ -630,6 +722,14 @@ class DeckView(ctx: Context) : View(ctx) {
                 if (sleeping) { swallow = true; onWake?.invoke(); return true }
                 swallow = false
                 gesture = false
+                // Pestaña de página (abajo): cambia de página.
+                if (folder == null && e.y > height - bottom - 4 * dp) {
+                    tabs.firstOrNull { it.first.contains(e.x, e.y) || (e.x >= it.first.left - 3 * dp && e.x <= it.first.right + 3 * dp) }?.let { (_, i) ->
+                        if (i != page) { showPage(i); performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); onSwipePage?.invoke(page) }
+                        swallow = true
+                        return true
+                    }
+                }
                 if (folder == null && e.y > height - bottom - 6 * dp && e.x < width * 0.18f + cornerInset) {
                     editTouch = true
                     postDelayed(editLong, 10_000)
@@ -677,6 +777,31 @@ class DeckView(ctx: Context) : View(ctx) {
                 val id = e.getPointerId(e.actionIndex)
                 val pk = pressed.remove(id)
                 pk?.let { val kid = "${it.first}:${it.second.pos}"; downAt.remove(kid); upAt[kid] = System.currentTimeMillis() }
+                val l = logic.remove(id)
+                if (l != null) {
+                    holdRing.remove(id)
+                    l.holdRun?.let { removeCallbacks(it) }
+                    if (!l.held) {
+                        val kid = idOf(l.p, l.k)
+                        val pend = pendingTap
+                        if (l.mask and 1 != 0) {
+                            if (pend != null && pend.first == kid) {
+                                removeCallbacks(pend.second); pendingTap = null
+                                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                onLogic?.invoke(l.p, l.k, "double")
+                            } else {
+                                // Otra tecla esperaba su segundo toque: se envía ya la suya.
+                                pend?.let { removeCallbacks(it.second); it.second.run() }
+                                val tap = Runnable { pendingTap = null; onLogic?.invoke(l.p, l.k, "tap") }
+                                pendingTap = kid to tap
+                                postDelayed(tap, DOUBLE)
+                            }
+                        } else onLogic?.invoke(l.p, l.k, "tap")
+                    }
+                    invalidate()
+                    if (e.actionMasked == MotionEvent.ACTION_UP) gesture = false
+                    return true
+                }
                 val conf = confirmAt.remove(id)
                 if (conf != null && waiting.containsKey(id)) {
                     // Soltada antes de confirmar: no se envía nada y se avisa de que hay que mantenerla.
@@ -715,6 +840,23 @@ class DeckView(ctx: Context) : View(ctx) {
             }
             waiting[id] = send
             postDelayed(send, HOLD)
+            return
+        }
+        val mask = logicOf?.invoke(p, k) ?: 0
+        if (mask != 0) {
+            val l = Logic(p, k, mask)
+            if (mask and 2 != 0) {
+                holdRing[id] = kid to System.currentTimeMillis()
+                val hr = Runnable {
+                    l.held = true; holdRing.remove(id)
+                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    onLogic?.invoke(p, k, "hold")
+                    invalidate()
+                }
+                l.holdRun = hr
+                postDelayed(hr, LONG)
+            }
+            logic[id] = l
             return
         }
         val send = Runnable { waiting.remove(id); onDown?.invoke(p, k) }
