@@ -26,3 +26,11 @@ escenas y fuentes de una lista. Si OBS no contesta, cada tecla usa su atajo de t
 
 - En el editor: **Ajustes → OBS → Comprobar conexión con OBS**.
 - Registro del móvil: `adb shell run-as org.sdm.panel cat files/sdm.log` (busca «Red USB» y «OBS conectado»).
+
+## Sonidos
+
+Las teclas de sonido suenan en el ordenador a través de OBS (se oyen en tus auriculares y en el directo).
+La primera vez, el móvil crea en OBS la fuente **«🔊 Sonidos del móvil (SDM Panel)»**: solo audio (no se ve),
+en todas las escenas, bloqueada y con «Monitorizar y emitir». Lee cada sonido del móvil por el cable.
+Si la borras, se vuelve a crear sola al pulsar un sonido. Los sonidos se suben desde el editor
+(mejor desde el ordenador: `http://192.168.77.1`).

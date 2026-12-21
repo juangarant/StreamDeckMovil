@@ -941,7 +941,7 @@ function actionDetail(k) {
     return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" },
       h("span", { class: "grow" }, a.file ? "🔔 " + a.file.split(/[\\/]/).pop() : "Ningún sonido elegido"),
       h("button", { class: "mini", onclick: () => file.click() }, a.file ? "Cambiar" : "Elegir sonido…"), file)),
-      h("p", { class: "note" }, PHONE ? "MP3, WAV u OGG. Suena en el ordenador a través de OBS (fuente «SDM Sonidos», que se crea sola): se oye en el directo y en tus auriculares." +
+      h("p", { class: "note" }, PHONE ? "MP3, WAV u OGG. Suena en el ordenador a través de OBS: se oye en tus auriculares y en el directo. La primera vez el móvil crea en OBS la fuente «🔊 Sonidos del móvil (SDM Panel)» en todas tus escenas (solo audio, no se ve). No la borres." +
           (REMOTE ? "" : " Para elegir un archivo del ordenador, abre http://192.168.77.1 en su navegador.") : "MP3, WAV u OGG. Se guarda una copia junto a tu configuración."));
   }
   if (a.type === "counter") return h("div", {}, h("div", { class: "card" },
