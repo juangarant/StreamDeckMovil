@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icono de SDM: un panel con seis teclas de colores (capa de delante del icono adaptable). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFF4D4D" android:pathData="M31.20,36.58h7.27a4.2,4.2 0,0 1,4.2,4.2v7.27a4.2,4.2 0,0 1,-4.2,4.2h-7.27a4.2,4.2 0,0 1,-4.2,-4.2v-7.27a4.2,4.2 0,0 1,4.2,-4.2z"/>
+    <path android:fillColor="#33FFFFFF" android:pathData="M31.20,36.58h7.27a4.2,4.2 0,0 1,4.2,4.2v-0.88a4.2,4.2 0,0 1,-4.2,4.2h-7.27a4.2,4.2 0,0 1,-4.2,-4.2v--0.88a4.2,4.2 0,0 1,4.2,-4.2z"/>
+    <path android:fillColor="#FF8B5CF6" android:pathData="M50.37,36.58h7.27a4.2,4.2 0,0 1,4.2,4.2v7.27a4.2,4.2 0,0 1,-4.2,4.2h-7.27a4.2,4.2 0,0 1,-4.2,-4.2v-7.27a4.2,4.2 0,0 1,4.2,-4.2z"/>
+    <path android:fillColor="#33FFFFFF" android:pathData="M50.37,36.58h7.27a4.2,4.2 0,0 1,4.2,4.2v-0.88a4.2,4.2 0,0 1,-4.2,4.2h-7.27a4.2,4.2 0,0 1,-4.2,-4.2v--0.88a4.2,4.2 0,0 1,4.2,-4.2z"/>
+    <path android:fillColor="#FF3B82F6" android:pathData="M69.53,36.58h7.27a4.2,4.2 0,0 1,4.2,4.2v7.27a4.2,4.2 0,0 1,-4.2,4.2h-7.27a4.2,4.2 0,0 1,-4.2,-4.2v-7.27a4.2,4.2 0,0 1,4.2,-4.2z"/>
+    <path android:fillColor="#33FFFFFF" android:pathData="M69.53,36.58h7.27a4.2,4.2 0,0 1,4.2,4.2v-0.88a4.2,4.2 0,0 1,-4.2,4.2h-7.27a4.2,4.2 0,0 1,-4.2,-4.2v--0.88a4.2,4.2 0,0 1,4.2,-4.2z"/>
+    <path android:fillColor="#FF14B8A6" android:pathData="M31.20,55.75h7.27a4.2,4.2 0,0 1,4.2,4.2v7.27a4.2,4.2 0,0 1,-4.2,4.2h-7.27a4.2,4.2 0,0 1,-4.2,-4.2v-7.27a4.2,4.2 0,0 1,4.2,-4.2z"/>
+    <path android:fillColor="#33FFFFFF" android:pathData="M31.20,55.75h7.27a4.2,4.2 0,0 1,4.2,4.2v-0.88a4.2,4.2 0,0 1,-4.2,4.2h-7.27a4.2,4.2 0,0 1,-4.2,-4.2v--0.88a4.2,4.2 0,0 1,4.2,-4.2z"/>
+    <path android:fillColor="#FFF59E0B" android:pathData="M50.37,55.75h7.27a4.2,4.2 0,0 1,4.2,4.2v7.27a4.2,4.2 0,0 1,-4.2,4.2h-7.27a4.2,4.2 0,0 1,-4.2,-4.2v-7.27a4.2,4.2 0,0 1,4.2,-4.2z"/>
+    <path android:fillColor="#33FFFFFF" android:pathData="M50.37,55.75h7.27a4.2,4.2 0,0 1,4.2,4.2v-0.88a4.2,4.2 0,0 1,-4.2,4.2h-7.27a4.2,4.2 0,0 1,-4.2,-4.2v--0.88a4.2,4.2 0,0 1,4.2,-4.2z"/>
+    <path android:fillColor="#FF22C55E" android:pathData="M69.53,55.75h7.27a4.2,4.2 0,0 1,4.2,4.2v7.27a4.2,4.2 0,0 1,-4.2,4.2h-7.27a4.2,4.2 0,0 1,-4.2,-4.2v-7.27a4.2,4.2 0,0 1,4.2,-4.2z"/>
+    <path android:fillColor="#33FFFFFF" android:pathData="M69.53,55.75h7.27a4.2,4.2 0,0 1,4.2,4.2v-0.88a4.2,4.2 0,0 1,-4.2,4.2h-7.27a4.2,4.2 0,0 1,-4.2,-4.2v--0.88a4.2,4.2 0,0 1,4.2,-4.2z"/>
+</vector>

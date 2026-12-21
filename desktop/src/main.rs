@@ -21,6 +21,7 @@ mod install;
 mod link;
 mod log;
 mod system;
+mod tray;
 mod update;
 
 use std::io::{BufRead, BufReader, Write};
@@ -92,7 +93,9 @@ fn run(lock: TcpListener, welcome: bool) {
         install::welcome();
     }
     update::start();
-    link::run_forever();
+    // La conexión con el móvil va en su hilo; el hilo principal atiende el icono (en Mac tiene que ser este).
+    let _ = std::thread::Builder::new().name("sdm-movil".into()).spawn(|| link::run_forever());
+    tray::run();
 }
 
 fn acquire_lock() -> Option<TcpListener> {

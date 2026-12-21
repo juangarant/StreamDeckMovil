@@ -2,7 +2,7 @@ name: SDM Escritorio (Windows, Mac, Linux)
 
 on:
   push:
-    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", "assets/icono/**", ".github/workflows/desktop.yml"]
   workflow_dispatch:
 
 permissions:
@@ -48,7 +48,8 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           cargo build --release --target aarch64-apple-darwin
           cargo build --release --target x86_64-apple-darwin
-          mkdir -p SDM.app/Contents/MacOS
+          mkdir -p SDM.app/Contents/MacOS SDM.app/Contents/Resources
+          cp ../assets/icono/sdm.icns SDM.app/Contents/Resources/sdm.icns
           lipo -create -output SDM.app/Contents/MacOS/sdm-escritorio \
             target/aarch64-apple-darwin/release/sdm-escritorio target/x86_64-apple-darwin/release/sdm-escritorio
           cat > SDM.app/Contents/Info.plist <<'PLIST'
@@ -59,6 +60,7 @@ jobs:
           <key>CFBundleDisplayName</key><string>SDM Escritorio</string>
           <key>CFBundleIdentifier</key><string>org.sdm.escritorio</string>
           <key>CFBundleExecutable</key><string>sdm-escritorio</string>
+          <key>CFBundleIconFile</key><string>sdm</string>
           <key>CFBundlePackageType</key><string>APPL</string>
           <key>CFBundleShortVersionString</key><string>0.1.0</string>
           <key>CFBundleVersion</key><string>1</string>

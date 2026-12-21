@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs>
+<linearGradient id="fondo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2A2E38"/><stop offset="1" stop-color="#15171C"/></linearGradient>
+<linearGradient id="brillo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".30"/><stop offset=".5" stop-color="#fff" stop-opacity=".04"/><stop offset="1" stop-color="#000" stop-opacity=".18"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" rx="228" fill="url(#fondo)"/>
+<rect x="6" y="6" width="1012" height="1012" rx="222" fill="none" stroke="#fff" stroke-opacity=".07" stroke-width="12"/>
+<rect x="118.0" y="256.0" width="236.0" height="236.0" rx="58" fill="#6B7280"/><rect x="118.0" y="256.0" width="236.0" height="236.0" rx="58" fill="url(#brillo)"/><rect x="394.0" y="256.0" width="236.0" height="236.0" rx="58" fill="#5B6170"/><rect x="394.0" y="256.0" width="236.0" height="236.0" rx="58" fill="url(#brillo)"/><rect x="670.0" y="256.0" width="236.0" height="236.0" rx="58" fill="#6B7280"/><rect x="670.0" y="256.0" width="236.0" height="236.0" rx="58" fill="url(#brillo)"/><rect x="118.0" y="532.0" width="236.0" height="236.0" rx="58" fill="#5B6170"/><rect x="118.0" y="532.0" width="236.0" height="236.0" rx="58" fill="url(#brillo)"/><rect x="394.0" y="532.0" width="236.0" height="236.0" rx="58" fill="#6B7280"/><rect x="394.0" y="532.0" width="236.0" height="236.0" rx="58" fill="url(#brillo)"/><rect x="670.0" y="532.0" width="236.0" height="236.0" rx="58" fill="#5B6170"/><rect x="670.0" y="532.0" width="236.0" height="236.0" rx="58" fill="url(#brillo)"/>
+</svg>

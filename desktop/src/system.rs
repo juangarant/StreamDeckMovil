@@ -42,6 +42,11 @@ pub fn open_folder(path: &str) -> Result<(), String> {
     open_with_system(&p.display().to_string())
 }
 
+/// Abre un archivo o carpeta con su programa (p. ej. el registro).
+pub fn open_path(path: &str) -> Result<(), String> {
+    open_with_system(path)
+}
+
 fn open_with_system(target: &str) -> Result<(), String> {
     #[cfg(windows)]
     {

@@ -15,6 +15,13 @@ pub fn phone_ip() -> std::net::IpAddr {
     std::env::var("SDM_MOVIL").ok().and_then(|s| s.parse().ok()).unwrap_or(std::net::IpAddr::from([192, 168, 77, 1]))
 }
 
+static CONNECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// ¿Está el móvil conectado? (para el icono)
+pub fn is_connected() -> bool {
+    CONNECTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Conexión actual para enviar (la usan también otros hilos: app activa, respuestas).
 static OUT: Mutex<Option<TcpStream>> = Mutex::new(None);
 
@@ -58,6 +65,7 @@ fn session(s: TcpStream) {
         *g = Some(s);
     }
     send(&json!({ "t": "hello", "app": "sdm-escritorio", "version": crate::VERSION, "build": crate::update::build(), "os": crate::system::OS }));
+    CONNECTED.store(true, std::sync::atomic::Ordering::Relaxed);
     crate::log::line("Conectado con el móvil");
     let mut r = BufReader::new(reader);
     let mut line = String::new();
@@ -74,6 +82,7 @@ fn session(s: TcpStream) {
     if let Ok(mut g) = OUT.lock() {
         *g = None;
     }
+    CONNECTED.store(false, std::sync::atomic::Ordering::Relaxed);
     crate::active::set_watch(false);
     crate::log::line("Desconectado del móvil");
 }

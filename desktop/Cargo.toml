@@ -15,6 +15,10 @@ audio = ["dep:rodio"]
 serde_json = "1"
 rodio = { version = "0.23", default-features = false, features = ["playback", "mp3", "wav", "vorbis", "flac"], optional = true }
 
+[build-dependencies]
+# Icono y datos del .exe de Windows (solo se usa al compilar en Windows).
+winresource = "0.1"
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
     "Win32_Foundation",
@@ -26,14 +30,21 @@ windows = { version = "0.61", features = [
     "Win32_System_Variant",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
+    "Win32_System_LibraryLoader",
+    "Win32_Graphics_Gdi",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
 core-graphics = "0.25"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSTimer", "NSDate", "NSObject"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSMenu", "NSMenuItem", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSRunningApplication", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = "0.13"
+# Icono de la bandeja por D-Bus (StatusNotifierItem), sin GTK.
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 
 # Binario pequeño y rápido: optimizado, sin símbolos y con optimización entre crates.
 [profile.release]

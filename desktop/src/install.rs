@@ -106,6 +106,18 @@ fn autostart(exe: &std::path::Path) {
             .arg(format!("\"{}\"", exe.display()))
             .creation_flags(0x0800_0000)
             .output();
+        // Acceso directo en el menú Inicio (con su icono), para abrirla de nuevo si se cierra con «Salir».
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            let lnk = PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\SDM Escritorio.lnk");
+            if !lnk.exists() {
+                let ps = format!(
+                    "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}'); $s.TargetPath='{}'; $s.Description='SDM Escritorio'; $s.Save()",
+                    lnk.display().to_string().replace('\'', "''"),
+                    exe.display().to_string().replace('\'', "''")
+                );
+                let _ = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &ps]).creation_flags(0x0800_0000).output();
+            }
+        }
     }
     #[cfg(target_os = "macos")]
     {
@@ -124,11 +136,19 @@ fn autostart(exe: &std::path::Path) {
     {
         let dir = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config")).join("autostart");
         let _ = fs::create_dir_all(&dir);
+        // Icono en el tema del usuario y la app en el menú de aplicaciones (para abrirla si se cierra).
+        let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share"));
+        let icons = data.join("icons/hicolor/256x256/apps");
+        let _ = fs::create_dir_all(&icons);
+        let _ = fs::write(icons.join("sdm-escritorio.png"), include_bytes!("../../assets/icono/sdm-256.png"));
         let entry = format!(
-            "[Desktop Entry]\nType=Application\nName=SDM Escritorio\nComment=Complemento del panel SDM del móvil\nExec=\"{}\"\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n",
+            "[Desktop Entry]\nType=Application\nName=SDM Escritorio\nComment=Complemento del panel SDM del móvil\nExec=\"{}\"\nIcon=sdm-escritorio\nTerminal=false\nCategories=Utility;\n",
             exe.display()
         );
-        let _ = fs::write(dir.join("sdm-escritorio.desktop"), entry);
+        let _ = fs::write(dir.join("sdm-escritorio.desktop"), format!("{entry}NoDisplay=true\nX-GNOME-Autostart-enabled=true\n"));
+        let apps = data.join("applications");
+        let _ = fs::create_dir_all(&apps);
+        let _ = fs::write(apps.join("sdm-escritorio.desktop"), entry);
     }
 }
 
@@ -145,6 +165,9 @@ pub fn uninstall() {
             .args(["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "SDM", "/f"])
             .creation_flags(0x0800_0000)
             .output();
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            let _ = fs::remove_file(PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\SDM Escritorio.lnk"));
+        }
         // El propio .exe no se puede borrar mientras se ejecuta: se borra al reiniciar con un truco
         // sencillo (cmd espera un poco y lo borra).
         if let Some(t) = installed_exe() {
@@ -165,6 +188,9 @@ pub fn uninstall() {
     {
         let dir = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config"));
         let _ = fs::remove_file(dir.join("autostart/sdm-escritorio.desktop"));
+        let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share"));
+        let _ = fs::remove_file(data.join("applications/sdm-escritorio.desktop"));
+        let _ = fs::remove_file(data.join("icons/hicolor/256x256/apps/sdm-escritorio.png"));
         if let Some(t) = installed_exe() {
             let _ = fs::remove_file(t);
         }
