@@ -38,7 +38,7 @@ class MainActivity : Activity() {
         val d = Store.load(this)
         deck = d
         view.deck = d
-        setContentView(view)
+        setContentView(safeArea(view))
         applyBrightness(d)
         hideSystemBars()
         Kiosk.setup(this)
@@ -481,6 +481,37 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Cancelar", null)
             .show()
+    }
+
+    /**
+     * El panel se ajusta a la forma real de la pantalla: deja margen para la muesca de la cámara y para
+     * las esquinas redondeadas (Android dice cuánto miden), así no se corta nada en los bordes.
+     */
+    private fun safeArea(v: View): View {
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        val root = android.widget.FrameLayout(this)
+        root.setBackgroundColor(0xFF0B0D11.toInt())
+        root.addView(v, android.widget.FrameLayout.LayoutParams(-1, -1))
+        val dp = resources.displayMetrics.density
+        root.setOnApplyWindowInsetsListener { r, ins ->
+            var l = 0; var t = 0; var rt = 0; var b = 0
+            if (Build.VERSION.SDK_INT >= 28) ins.displayCutout?.let { c -> l = c.safeInsetLeft; t = c.safeInsetTop; rt = c.safeInsetRight; b = c.safeInsetBottom }
+            // Esquinas redondeadas: con ~0,3 × radio de margen, las esquinas de lo dibujado no tocan la curva.
+            var corner = 0
+            if (Build.VERSION.SDK_INT >= 31) {
+                for (pos in 0..3) ins.getRoundedCorner(pos)?.let { corner = maxOf(corner, it.radius) }
+            }
+            val cm = (corner * 0.3f).toInt() + (2 * dp).toInt()
+            r.setPadding(maxOf(l, cm), maxOf(t, cm), maxOf(rt, cm), maxOf(b, cm))
+            Diag.log("Pantalla: muesca $l/$t/$rt/$b, esquinas $corner px → margen ${r.paddingLeft}/${r.paddingTop}/${r.paddingRight}/${r.paddingBottom}")
+            ins
+        }
+        return root
     }
 
     private fun applyBar() { view.showBar = cfg().optBoolean("barra", true) }
