@@ -41,6 +41,10 @@ net() {
     ip route replace 192.168.77.0/24 dev "$IF" table $t 2>/dev/null &&
       ip route replace 255.255.255.255/32 dev "$IF" table $t 2>/dev/null && break
   done
+  # El editor del móvil, desde el navegador del ordenador: http://192.168.77.1 (puerto 80 → 7880).
+  iptables -C INPUT -i "$IF" -j ACCEPT 2>/dev/null || iptables -I INPUT -i "$IF" -j ACCEPT 2>/dev/null
+  iptables -t nat -C PREROUTING -i "$IF" -p tcp --dport 80 -j REDIRECT --to-ports 7880 2>/dev/null ||
+    iptables -t nat -A PREROUTING -i "$IF" -p tcp --dport 80 -j REDIRECT --to-ports 7880 2>/dev/null
   echo "net -> $IF"
 }
 

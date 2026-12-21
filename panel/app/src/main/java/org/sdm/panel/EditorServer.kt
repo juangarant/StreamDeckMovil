@@ -31,34 +31,42 @@ class EditorServer(private val ctx: Context, private val api: Api) {
     }
 
     companion object { const val PORT = 7880 }
-    @Volatile private var server: ServerSocket? = null
+    private val servers = java.util.concurrent.CopyOnWriteArrayList<ServerSocket>()
     @Volatile private var running = true
 
     /**
-     * Si el puerto está ocupado (al reabrirse la pantalla, la nueva arranca antes de que la vieja suelte
-     * el puerto), se reintenta cada medio segundo hasta conseguirlo.
+     * Escucha en el propio móvil (127.0.0.1, para el editor del móvil) y en la red del cable
+     * (192.168.77.1, para abrir el editor desde el navegador del ordenador). Nunca en el wifi.
+     * Si la dirección aún no existe o el puerto está ocupado, se reintenta cada medio segundo.
      */
     fun start() {
-        thread(name = "sdm-editor", isDaemon = true) {
+        listen("127.0.0.1")
+        listen("192.168.77.1")
+    }
+
+    private fun listen(addr: String) {
+        thread(name = "sdm-editor-$addr", isDaemon = true) {
             while (running) {
                 try {
                     ServerSocket().use { s ->
                         s.reuseAddress = true
-                        s.bind(java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 16)
-                        server = s
-                        while (running) {
-                            val c = s.accept()
-                            thread(isDaemon = true) { try { handle(c) } catch (_: Exception) {} finally { try { c.close() } catch (_: Exception) {} } }
-                        }
+                        s.bind(java.net.InetSocketAddress(InetAddress.getByName(addr), PORT), 16)
+                        servers.add(s)
+                        try {
+                            while (running) {
+                                val c = s.accept()
+                                thread(isDaemon = true) { try { handle(c) } catch (_: Exception) {} finally { try { c.close() } catch (_: Exception) {} } }
+                            }
+                        } finally { servers.remove(s) }
                     }
                 } catch (_: Exception) {
-                    if (running) Thread.sleep(500)
+                    if (running) Thread.sleep(if (addr == "127.0.0.1") 500 else 2000)
                 }
             }
         }
     }
 
-    fun stop() { running = false; try { server?.close() } catch (_: Exception) {} }
+    fun stop() { running = false; for (s in servers) try { s.close() } catch (_: Exception) {} }
 
     private fun readLine(i: InputStream): String {
         val b = ByteArrayOutputStream()
@@ -92,12 +100,19 @@ class EditorServer(private val ctx: Context, private val api: Api) {
 
         // Solo la propia página del editor (protege de webs que intenten cambiar tus teclas).
         val host = headers["host"] ?: ""
-        if (host != "127.0.0.1:$PORT" && host != "localhost:$PORT") return reply(sock, 403, json("error", "host"))
+        if (host !in setOf("127.0.0.1:$PORT", "localhost:$PORT", "192.168.77.1:$PORT", "192.168.77.1")) return reply(sock, 403, json("error", "host"))
         if (method != "GET" && headers["x-sdm"] != "1") return reply(sock, 403, json("error", "origen"))
 
         when {
             method == "GET" && (path == "/" || path == "/index.html") ->
                 reply(sock, 200, ctx.assets.open("editor.html").use { it.readBytes() }, "text/html; charset=utf-8")
+            method == "GET" && path.startsWith("/sonidos/") -> {
+                // OBS descarga de aquí los sonidos para reproducirlos (fuente «SDM Sonidos»).
+                val name = java.net.URLDecoder.decode(path.removePrefix("/sonidos/"), "UTF-8").substringAfterLast('/')
+                val f = java.io.File(ctx.filesDir, "sonidos/$name")
+                if (!f.isFile) reply(sock, 404, json("error", "no existe"))
+                else reply(sock, 200, f.readBytes(), when (f.extension.lowercase()) { "mp3" -> "audio/mpeg"; "wav" -> "audio/wav"; "ogg" -> "audio/ogg"; "m4a" -> "audio/mp4"; else -> "application/octet-stream" })
+            }
             method == "GET" && path == "/jsqr.js" ->
                 reply(sock, 200, ctx.assets.open("jsQR.min.js").use { it.readBytes() }, "application/javascript")
             method == "GET" && path == "/api/config" -> reply(sock, 200, api.config().toByteArray())

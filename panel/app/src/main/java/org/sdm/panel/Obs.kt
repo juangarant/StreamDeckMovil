@@ -55,6 +55,37 @@ object Obs {
         thread(isDaemon = true) { main.reset(); bg.reset(); th.reset(); poke() }
     }
 
+    /**
+     * Sonido por el ordenador (y en el directo): OBS lo reproduce con una fuente de audio «SDM Sonidos»
+     * que lee el archivo del móvil por el cable (http://192.168.77.1:7880/sonidos/…). La fuente se crea
+     * sola la primera vez, con «Monitorizar y emitir» para que también lo oigas en tus auriculares, y se
+     * añade a la escena que esté en emisión si no está en ella.
+     */
+    fun playSound(cfg: JSONObject, file: String, volume: Double) {
+        val input = "SDM Sonidos"
+        val url = "http://192.168.77.1:${EditorServer.PORT}/sonidos/" + java.net.URLEncoder.encode(file, "UTF-8").replace("+", "%20")
+        val scene = main.request(cfg, "GetCurrentProgramScene", null, false).optString("currentProgramSceneName")
+        val settings = JSONObject().put("is_local_file", false).put("input", url).put("restart_on_activate", true)
+            .put("close_when_inactive", false).put("clear_on_media_end", true)
+        val exists = try { main.request(cfg, "GetInputSettings", JSONObject().put("inputName", input), false); true } catch (e: ObsError) { false }
+        if (!exists) {
+            main.request(cfg, "CreateInput", JSONObject().put("sceneName", scene).put("inputName", input)
+                .put("inputKind", "ffmpeg_source").put("inputSettings", settings).put("sceneItemEnabled", true), false)
+            try {
+                main.request(cfg, "SetInputAudioMonitorType", JSONObject().put("inputName", input)
+                    .put("monitorType", "OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT"), false)
+            } catch (_: ObsError) {}
+        } else {
+            // Que esté en la escena que se emite (si no, no se oiría en el directo).
+            try { main.request(cfg, "GetSceneItemId", JSONObject().put("sceneName", scene).put("sourceName", input), false) }
+            catch (e: ObsError) { main.request(cfg, "CreateSceneItem", JSONObject().put("sceneName", scene).put("sourceName", input), false) }
+            main.request(cfg, "SetInputSettings", JSONObject().put("inputName", input).put("inputSettings", settings).put("overlay", true), false)
+        }
+        try { main.request(cfg, "SetInputVolume", JSONObject().put("inputName", input).put("inputVolumeMul", volume.coerceIn(0.0, 1.0)), false) } catch (_: ObsError) {}
+        main.request(cfg, "TriggerMediaInputAction", JSONObject().put("inputName", input)
+            .put("mediaAction", "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART"), false)
+    }
+
     /** Petición de una tecla. Devuelve responseData; lanza una excepción si OBS no está disponible. */
     fun request(cfg: JSONObject, type: String, data: JSONObject? = null, quick: Boolean = false): JSONObject {
         if (type == "ToggleSourceVisibility") return toggleSource(main, cfg, data?.optString("sourceName").orEmpty())

@@ -97,37 +97,21 @@ class Local(private val ctx: Context) {
             }
             "clock", "folder", "page", "chat", "" -> {}
             "url", "command" -> throw IllegalStateException("abrir webs y programas solo funciona con SDM Hub en el ordenador")
-            "sound" -> playSound(a)
+            "sound" -> playSound(cfg, a)
             else -> throw IllegalStateException("tipo de acción desconocido: $t")
         }
     }
 
-    // Sonidos: por el altavoz del móvil. Al volver a pulsar la misma tecla, el sonido empieza de nuevo.
-    private val players = HashMap<String, android.media.MediaPlayer>()
-
-    private fun playSound(a: JSONObject) {
+    /** Sonidos: suenan en el ordenador a través de OBS (así se oyen en el directo), no en el móvil. */
+    private fun playSound(cfg: JSONObject, a: JSONObject) {
         val f = a.optString("file")
         if (f.isEmpty()) throw IllegalStateException("esta tecla no tiene sonido")
         // Rutas antiguas (de SDM Hub en el ordenador): se busca el archivo con el mismo nombre en el móvil.
-        val file = File(ctx.filesDir, "sonidos/" + f.substringAfterLast('/').substringAfterLast('\\'))
-        if (!file.exists()) throw IllegalStateException("no encuentro el sonido «${file.name}» en el móvil: vuelve a elegirlo en el editor")
-        val main = android.os.Handler(android.os.Looper.getMainLooper())
-        main.post {
-            synchronized(players) {
-                players.remove(f)?.let { try { it.stop(); it.release() } catch (_: Exception) {} }
-                val mp = android.media.MediaPlayer()
-                try {
-                    mp.setAudioAttributes(android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                    mp.setDataSource(file.absolutePath)
-                    val vol = a.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f)
-                    mp.setVolume(vol, vol)
-                    mp.setOnCompletionListener { synchronized(players) { if (players[f] === it) players.remove(f) }; it.release() }
-                    mp.prepare(); mp.start()
-                    players[f] = mp
-                } catch (e: Exception) { Diag.log("Sonido: ${e.message}"); mp.release() }
-            }
-        }
+        val name = f.substringAfterLast('/').substringAfterLast('\\')
+        if (!File(ctx.filesDir, "sonidos/$name").exists()) throw IllegalStateException("no encuentro el sonido «$name» en el móvil: vuelve a elegirlo en el editor")
+        if (!HidOut.netUp) throw IllegalStateException("los sonidos suenan por OBS y la red del cable no está activa")
+        try { Obs.playSound(cfg, name, a.optDouble("volume", 1.0)) }
+        catch (e: Exception) { throw IllegalStateException("los sonidos suenan por OBS: ${e.message}") }
     }
 
     /** Estados que calcula el móvil: el número del contador y la hora del reloj. */

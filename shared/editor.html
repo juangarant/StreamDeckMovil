@@ -386,7 +386,9 @@ const MEDIA = [
   { k: "volume_down", n: "Bajar volumen", i: "🔉" }, { k: "mute", n: "Silenciar", i: "🔇" },
 ];
 
-const PHONE = /SDMPanel/.test(navigator.userAgent) || location.search.includes("movil");
+// REMOTE: el editor del móvil abierto desde el navegador del ordenador (http://192.168.77.1, por el cable).
+const REMOTE = location.hostname === "192.168.77.1";
+const PHONE = /SDMPanel/.test(navigator.userAgent) || location.search.includes("movil") || REMOTE;
 if (PHONE) document.body.classList.add("phone");
 let build = "", pendingReload = false;
 let cfg = null, page = 0, editing = null, sheetMode = null, system = "", detected = null, appVer = "", appCode = 0, updInfo = null, hubOn = !PHONE, obsOn = !PHONE, obsLive = false;
@@ -939,7 +941,8 @@ function actionDetail(k) {
     return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" },
       h("span", { class: "grow" }, a.file ? "🔔 " + a.file.split(/[\\/]/).pop() : "Ningún sonido elegido"),
       h("button", { class: "mini", onclick: () => file.click() }, a.file ? "Cambiar" : "Elegir sonido…"), file)),
-      h("p", { class: "note" }, PHONE ? "MP3, WAV u OGG. Suena por el altavoz del móvil." : "MP3, WAV u OGG. Se guarda una copia junto a tu configuración."));
+      h("p", { class: "note" }, PHONE ? "MP3, WAV u OGG. Suena en el ordenador a través de OBS (fuente «SDM Sonidos», que se crea sola): se oye en el directo y en tus auriculares." +
+          (REMOTE ? "" : " Para elegir un archivo del ordenador, abre http://192.168.77.1 en su navegador.") : "MP3, WAV u OGG. Se guarda una copia junto a tu configuración."));
   }
   if (a.type === "counter") return h("div", {}, h("div", { class: "card" },
       h("div", { class: "row" }, h("span", { class: "grow" }, "Sumar en cada pulsación"), h("span", { class: "val" }, String(a.step || 1)),
@@ -1234,6 +1237,9 @@ function drawSettings(keepScroll) {
       onchange: e => { const v = +e.target.value; change(() => { if (v === 0) delete cfg.brightness; else cfg.brightness = Math.max(.05, v / 100); }, "bright"); drawSettings(true); } }),
       h("span", { class: "val", style: "min-width:56px;text-align:right" }, br ? Math.round(br * 100) + " %" : "Auto"))),
     h("p", { class: "note" }, "Del todo a la izquierda = el brillo normal del móvil.")));
+  if (PHONE && !REMOTE) body.append(h("div", { class: "section" }, h("label", {}, "Editar desde el ordenador"), h("div", { class: "card" },
+    h("div", { class: "row" }, h("span", { class: "grow" }, "Con el móvil enchufado, abre en el navegador del ordenador:"), h("b", {}, "http://192.168.77.1"))),
+    h("p", { class: "note" }, "Es este mismo editor en grande. Desde ahí eliges iconos y sonidos que tengas en el ordenador y se guardan en el móvil. No hay que instalar nada.")));
   if (PHONE) body.append(h("div", { class: "section" }, h("label", {}, "Barra de estado"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", { class: "grow" }, "Mostrar arriba lo de OBS: directo, grabación, fps, fotogramas perdidos, bitrate y CPU"),
       h("input", { type: "checkbox", class: "toggle", checked: cfg.barra !== false, onchange: e => change(() => { if (e.target.checked) delete cfg.barra; else cfg.barra = false; }) })))));
@@ -1259,7 +1265,7 @@ function drawSettings(keepScroll) {
     h("div", { class: "row" }, h("span", {}, "Contraseña"), h("input", { id: "s-pass", type: showPass ? "text" : "password", placeholder: PHONE && !hubOn ? "La de OBS" : "Automática", value: o.password || "",
       oninput: e => change(() => { o.password = e.target.value; }, "ow") }),
       h("button", { class: "mini", title: showPass ? "Ocultar" : "Mostrar", onclick: () => { showPass = !showPass; drawSettings(true); } }, showPass ? "🙈" : "👁"))),
-    PHONE ? h("button", { class: "btn", style: "margin-top:10px", onclick: () => scanObsQr(o) }, "📷 Escanear el QR de conexión de OBS") : "",
+    PHONE && !REMOTE ? h("button", { class: "btn", style: "margin-top:10px", onclick: () => scanObsQr(o) }, "📷 Escanear el QR de conexión de OBS") : "",
     h("p", { class: "note" }, PHONE && !hubOn
       ? (obsLive ? "✓ Conectado a OBS por el cable. " : "") + "Con el cable, el móvil busca OBS en el ordenador conectado (da igual lo que ponga en «Equipo»; lo normal es «localhost»). Contraseña: en OBS → Herramientas → Ajustes del servidor WebSocket → «Mostrar información de conexión» (o desactiva «Activar autenticación»)."
       : "Déjala en blanco: SDM la lee de tu OBS. Solo hace falta si OBS está en otro equipo."),
