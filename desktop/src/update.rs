@@ -1,0 +1,106 @@
+//! Se actualiza sola: al minuto de arrancar y luego cada 6 horas mira si hay una compilación nueva
+//! en GitHub; si la hay, la descarga, se sustituye y se vuelve a abrir. Sin preguntar nada.
+//! Para no meter una biblioteca de internet dentro de la app, usa `curl` (viene con Windows 10/11,
+//! macOS y Ubuntu; en Linux, si no está, `wget`). En Mac solo avisa en el registro: cambiar el
+//! programa dentro de la .app rompería su firma.
+
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+const BASE: &str = "https://github.com/juangarant/StreamDeckMovil/releases/download/desktop-dev/";
+
+/// Número de compilación (lo pone GitHub al compilar; 0 = compilada a mano: no se actualiza).
+pub fn build() -> u32 {
+    option_env!("SDM_BUILD").and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+}
+
+pub fn start() {
+    // Restos de una actualización anterior.
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::fs::remove_file(exe.with_extension("old"));
+    }
+    if build() == 0 {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("sdm-actualizar".into()).spawn(|| {
+        std::thread::sleep(Duration::from_secs(60));
+        loop {
+            if let Err(e) = check() {
+                crate::log::line(&format!("Actualización: {e}"));
+            }
+            std::thread::sleep(Duration::from_secs(6 * 3600));
+        }
+    });
+}
+
+fn fetch_text(url: &str) -> Result<String, String> {
+    let mut c = command("curl", &["-fsSL", "--max-time", "20", url]);
+    let out = c.output().or_else(|_| command("wget", &["-qO-", "--timeout=20", url]).output()).map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("no se pudo consultar GitHub".into());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn fetch_file(url: &str, dest: &Path) -> Result<(), String> {
+    let d = dest.display().to_string();
+    let ok = command("curl", &["-fsSL", "--max-time", "300", "-o", &d, url]).status().map(|s| s.success()).unwrap_or(false)
+        || command("wget", &["-q", "--timeout=60", "-O", &d, url]).status().map(|s| s.success()).unwrap_or(false);
+    if ok { Ok(()) } else { Err("no se pudo descargar la versión nueva".into()) }
+}
+
+fn command(prog: &str, args: &[&str]) -> Command {
+    let mut c = Command::new(prog);
+    c.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // sin ventana
+    }
+    c
+}
+
+fn check() -> Result<(), String> {
+    let latest: u32 = fetch_text(&format!("{BASE}build-escritorio.txt"))?.trim().parse().map_err(|_| "versión publicada no válida")?;
+    if latest <= build() {
+        return Ok(());
+    }
+    crate::log::line(&format!("Actualización: hay una versión nueva ({} → {latest})", build()));
+    if cfg!(target_os = "macos") {
+        return Ok(()); // en Mac se actualiza descargando la app de nuevo
+    }
+    let asset = if cfg!(windows) { "sdm-escritorio-windows.exe" } else { "sdm-escritorio-linux" };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let new = exe.with_extension("new");
+    let _ = std::fs::remove_file(&new);
+    fetch_file(&format!("{BASE}{asset}"), &new)?;
+    // Una descarga cortada o una página de error no puede sustituir a la app.
+    let size = std::fs::metadata(&new).map(|m| m.len()).unwrap_or(0);
+    if size < 500_000 {
+        let _ = std::fs::remove_file(&new);
+        return Err(format!("descarga incompleta ({size} bytes)"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755));
+    }
+    // Windows no deja sobrescribir un programa en marcha, pero sí renombrarlo: el viejo pasa a .old.
+    let old = exe.with_extension("old");
+    let _ = std::fs::remove_file(&old);
+    if cfg!(windows) {
+        std::fs::rename(&exe, &old).map_err(|e| e.to_string())?;
+    }
+    if let Err(e) = std::fs::rename(&new, &exe) {
+        if cfg!(windows) {
+            let _ = std::fs::rename(&old, &exe); // deja todo como estaba
+        }
+        return Err(e.to_string());
+    }
+    crate::log::line(&format!("Actualización: instalada la versión {latest}; reiniciando"));
+    // La nueva copia pide a esta que se cierre (por el puerto de control) y sigue ella.
+    Command::new(&exe).spawn().map_err(|e| e.to_string())?;
+    std::thread::sleep(Duration::from_secs(5));
+    std::process::exit(0);
+}

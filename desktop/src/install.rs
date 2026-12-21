@@ -1,0 +1,209 @@
+//! Instalación sin instalador: al abrirla por primera vez, la app se copia a su carpeta, se pone a
+//! arrancar con el ordenador y se abre desde ahí. Con `--desinstalar` se quita todo.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+pub enum Next {
+    /// Ya está en su sitio: seguir.
+    Continue,
+    /// Se ha copiado a su sitio: abrir esa copia y cerrar esta.
+    Relaunch(PathBuf),
+    /// No se puede seguir (p. ej. en Mac, abierta desde una carpeta temporal).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Stop,
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Carpeta de datos: registro y caché de sonidos.
+pub fn data_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(home).join("SDM")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        home().join("Library/Application Support/SDM")
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share")).join("sdm")
+    }
+}
+
+/// Dónde queda la app instalada (en Mac se usa donde esté: dentro de su .app).
+fn installed_exe() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        Some(data_dir().join("sdm-escritorio.exe"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        None
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Some(home().join(".local/bin/sdm-escritorio"))
+    }
+}
+
+pub fn ensure() -> Next {
+    let cur = match std::env::current_exe().and_then(|p| p.canonicalize()) {
+        Ok(p) => p,
+        Err(_) => return Next::Continue,
+    };
+    #[cfg(target_os = "macos")]
+    {
+        // Abierta directamente desde Descargas, macOS la ejecuta desde una carpeta temporal
+        // («AppTranslocation») y no se puede poner a arrancar con el ordenador desde ahí.
+        if cur.to_string_lossy().contains("/AppTranslocation/") {
+            dialog("Mueve «SDM» a la carpeta Aplicaciones y ábrelo desde ahí.\n\n(Así se puede abrir solo al encender el Mac.)");
+            return Next::Stop;
+        }
+        autostart(&cur);
+        return Next::Continue;
+    }
+    #[allow(unreachable_code)]
+    {
+        let target = match installed_exe() {
+            Some(t) => t,
+            None => return Next::Continue,
+        };
+        let same = target.canonicalize().map(|t| t == cur).unwrap_or(false);
+        if same {
+            autostart(&target); // por si se borró el arranque automático
+            return Next::Continue;
+        }
+        if let Some(dir) = target.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        if let Err(e) = fs::copy(&cur, &target) {
+            crate::log::line(&format!("No se pudo instalar en {}: {e}", target.display()));
+            return Next::Continue;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&target, fs::Permissions::from_mode(0o755));
+        }
+        autostart(&target);
+        crate::log::line(&format!("Instalada en {}", target.display()));
+        Next::Relaunch(target)
+    }
+}
+
+/// Que se abra sola al encender el ordenador.
+fn autostart(exe: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("reg")
+            .args(["add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "SDM", "/t", "REG_SZ", "/f", "/d"])
+            .arg(format!("\"{}\"", exe.display()))
+            .creation_flags(0x0800_0000)
+            .output();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let dir = home().join("Library/LaunchAgents");
+        let _ = fs::create_dir_all(&dir);
+        let plist = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\"><dict>\n<key>Label</key><string>org.sdm.escritorio</string>\n\
+<key>ProgramArguments</key><array><string>{}</string></array>\n<key>RunAtLoad</key><true/>\n\
+<key>ProcessType</key><string>Background</string>\n</dict></plist>\n",
+            xml(&exe.display().to_string())
+        );
+        let _ = fs::write(dir.join("org.sdm.escritorio.plist"), plist);
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let dir = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config")).join("autostart");
+        let _ = fs::create_dir_all(&dir);
+        let entry = format!(
+            "[Desktop Entry]\nType=Application\nName=SDM Escritorio\nComment=Complemento del panel SDM del móvil\nExec=\"{}\"\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n",
+            exe.display()
+        );
+        let _ = fs::write(dir.join("sdm-escritorio.desktop"), entry);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn xml(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+pub fn uninstall() {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("reg")
+            .args(["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "SDM", "/f"])
+            .creation_flags(0x0800_0000)
+            .output();
+        // El propio .exe no se puede borrar mientras se ejecuta: se borra al reiniciar con un truco
+        // sencillo (cmd espera un poco y lo borra).
+        if let Some(t) = installed_exe() {
+            let _ = Command::new("cmd")
+                .args(["/C", "ping", "127.0.0.1", "-n", "3", ">", "nul", "&", "del", "/f", "/q"])
+                .arg(&t)
+                .creation_flags(0x0800_0000)
+                .spawn();
+        }
+        message("SDM se ha desinstalado.");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = fs::remove_file(home().join("Library/LaunchAgents/org.sdm.escritorio.plist"));
+        dialog("SDM ya no se abrirá al encender el Mac. Puedes borrar la app de Aplicaciones.");
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let dir = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config"));
+        let _ = fs::remove_file(dir.join("autostart/sdm-escritorio.desktop"));
+        if let Some(t) = installed_exe() {
+            let _ = fs::remove_file(t);
+        }
+        let _ = Command::new("notify-send").args(["SDM", "SDM se ha desinstalado."]).spawn();
+    }
+}
+
+/// Aviso de bienvenida la primera vez (sin bloquear: la app sigue arrancando).
+pub fn welcome() {
+    let text = "SDM está funcionando en segundo plano y se abrirá solo al encender el ordenador.\n\n\
+Enchufa el móvil por el cable: en el editor del móvil verás «Ordenador: SDM conectado».";
+    #[cfg(windows)]
+    {
+        std::thread::spawn(move || message(text));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        dialog(text);
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = Command::new("notify-send").args(["SDM", text]).spawn();
+    }
+}
+
+#[cfg(windows)]
+fn message(text: &str) {
+    use windows::core::HSTRING;
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK};
+    unsafe {
+        MessageBoxW(None, &HSTRING::from(text), &HSTRING::from("SDM"), MB_OK | MB_ICONINFORMATION);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn dialog(text: &str) {
+    let script = format!(
+        "display dialog \"{}\" with title \"SDM\" buttons {{\"OK\"}} default button \"OK\"",
+        text.replace('\\', "\\\\").replace('"', "\\\"")
+    );
+    let _ = Command::new("osascript").args(["-e", &script]).spawn();
+}

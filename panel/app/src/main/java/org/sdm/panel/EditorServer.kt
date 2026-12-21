@@ -26,6 +26,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         fun setCounter(id: String, value: Int)
         /** {"action":"check"} busca versión nueva; {"action":"install"} la instala. */
         fun update(json: JSONObject)
+        /** Pregunta a SDM Escritorio (la app del ordenador): «apps» o «recent». */
+        fun pc(what: String): JSONObject
         /** Redes wifi cercanas y guardadas (tarda unos segundos). */
         fun wifi(): JSONObject
     }
@@ -134,6 +136,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
                 api.setCounter(o.optString("id"), o.optInt("value", 0))
                 reply(sock, 200, json("ok", true))
             }
+            method == "GET" && path == "/api/pc/apps" -> reply(sock, 200, api.pc("apps").toString().toByteArray())
+            method == "GET" && path == "/api/pc/recent" -> reply(sock, 200, api.pc("recent").toString().toByteArray())
             method == "GET" && path == "/api/wifi" -> reply(sock, 200, api.wifi().toString().toByteArray())
             method == "POST" && path == "/api/update" -> {
                 api.update(JSONObject(String(body, Charsets.UTF_8).ifBlank { "{}" }))

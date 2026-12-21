@@ -1,0 +1,118 @@
+// Sin ventana de consola en Windows: la app trabaja en segundo plano.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+//! SDM Escritorio: complemento opcional del ordenador para el panel SDM del móvil.
+//!
+//! El móvil funciona solo, sin nada instalado. Con esta app, además puede abrir programas sin que se
+//! vea nada, reproducir sonidos por la salida de audio del ordenador, cambiar de página según la app
+//! que tengas delante y controlar el micrófono del sistema.
+//!
+//! Diseño para gastar lo mínimo:
+//! - Es ella la que se conecta al móvil por la red del cable (192.168.77.1): no abre puertos hacia
+//!   fuera, así que el firewall no pregunta nada.
+//! - Sin motor web ni interfaz: hilos que esperan bloqueados (0 % de CPU en reposo).
+//! - La salida de audio solo se abre mientras suena algo; la app activa solo se vigila si el móvil
+//!   tiene perfiles automáticos.
+
+mod active;
+mod apps;
+#[cfg(feature = "audio")]
+mod audio;
+mod install;
+mod link;
+mod log;
+mod system;
+mod update;
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Puerto local que marca que SDM ya está funcionando (una sola copia a la vez).
+const LOCK_PORT: u16 = 47881;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let has = |a: &str| args.iter().any(|x| x == a);
+
+    if has("--desinstalar") {
+        quit_running();
+        install::uninstall();
+        return;
+    }
+
+    // Una sola copia: si ya hay otra (p. ej. una versión anterior), se le pide que se cierre.
+    let lock = match acquire_lock() {
+        Some(l) => l,
+        None => {
+            log::line("Ya hay otra copia de SDM funcionando y no se ha cerrado");
+            return;
+        }
+    };
+
+    // Primera vez (o versión nueva): se copia a su sitio, se pone a arrancar con el ordenador y se
+    // abre desde ahí. Esta copia (la descargada) se cierra.
+    match install::ensure() {
+        install::Next::Continue => {}
+        install::Next::Relaunch(exe) => {
+            drop(lock);
+            match std::process::Command::new(&exe).arg("--bienvenida").spawn() {
+                Ok(_) => return,
+                Err(e) => {
+                    log::line(&format!("No se pudo abrir la copia instalada ({e}); sigo desde aquí"));
+                    match acquire_lock() {
+                        Some(l) => return run(l, true),
+                        None => return,
+                    }
+                }
+            }
+        }
+        install::Next::Stop => return,
+    }
+    run(lock, has("--bienvenida"));
+}
+
+fn run(lock: TcpListener, welcome: bool) {
+    log::line(&format!("SDM Escritorio {VERSION} arranca ({})", system::OS));
+    // Otra copia (una versión nueva o el desinstalador) puede pedir que esta se cierre.
+    std::thread::Builder::new()
+        .name("sdm-control".into())
+        .spawn(move || {
+            for s in lock.incoming().flatten() {
+                let mut line = String::new();
+                let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+                if BufReader::new(&s).read_line(&mut line).is_ok() && line.trim() == "salir" {
+                    log::line("Cerrando: lo pide otra copia de SDM");
+                    std::process::exit(0);
+                }
+            }
+        })
+        .ok();
+    if welcome {
+        install::welcome();
+    }
+    update::start();
+    link::run_forever();
+}
+
+fn acquire_lock() -> Option<TcpListener> {
+    if let Ok(l) = TcpListener::bind(("127.0.0.1", LOCK_PORT)) {
+        return Some(l);
+    }
+    quit_running();
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(100));
+        if let Ok(l) = TcpListener::bind(("127.0.0.1", LOCK_PORT)) {
+            return Some(l);
+        }
+    }
+    None
+}
+
+/// Pide a la copia que esté funcionando que se cierre.
+fn quit_running() {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], LOCK_PORT));
+    if let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
+        let _ = s.write_all(b"salir\n");
+    }
+}

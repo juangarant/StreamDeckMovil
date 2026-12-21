@@ -1,0 +1,94 @@
+name: SDM Escritorio (Windows, Mac, Linux)
+
+on:
+  push:
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-dev
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            out: sdm-escritorio-windows.exe
+          - os: macos-latest
+            out: SDM-mac.zip
+          - os: ubuntu-22.04 # glibc antigua: el binario funciona en cualquier Linux actual
+            out: sdm-escritorio-linux
+    runs-on: ${{ matrix.os }}
+    env:
+      SDM_BUILD: ${{ github.run_number }} # para que la app sepa si hay una versión más nueva
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust al día
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Dependencias de audio (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Compilar (Windows y Linux)
+        if: runner.os != 'macOS'
+        working-directory: desktop
+        shell: bash
+        run: |
+          cargo build --release --locked || cargo build --release
+          if [ "$RUNNER_OS" = "Windows" ]; then cp target/release/sdm-escritorio.exe ../${{ matrix.out }}; else cp target/release/sdm-escritorio ../${{ matrix.out }}; fi
+      - name: "Compilar app universal para Mac (Apple Silicon e Intel)"
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          mkdir -p SDM.app/Contents/MacOS
+          lipo -create -output SDM.app/Contents/MacOS/sdm-escritorio \
+            target/aarch64-apple-darwin/release/sdm-escritorio target/x86_64-apple-darwin/release/sdm-escritorio
+          cat > SDM.app/Contents/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleName</key><string>SDM</string>
+          <key>CFBundleDisplayName</key><string>SDM Escritorio</string>
+          <key>CFBundleIdentifier</key><string>org.sdm.escritorio</string>
+          <key>CFBundleExecutable</key><string>sdm-escritorio</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleShortVersionString</key><string>0.1.0</string>
+          <key>CFBundleVersion</key><string>1</string>
+          <key>LSUIElement</key><true/>
+          <key>LSMinimumSystemVersion</key><string>11.0</string>
+          <key>NSLocalNetworkUsageDescription</key><string>SDM habla con el móvil por el cable USB.</string>
+          </dict></plist>
+          PLIST
+          sed -i '' 's/^          //' SDM.app/Contents/Info.plist
+          codesign --force --deep -s - SDM.app
+          ditto -c -k --keepParent SDM.app ../${{ matrix.out }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.out }}
+          path: ${{ matrix.out }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publicar como versión de desarrollo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GITHUB_RUN_NUMBER" > dist/build-escritorio.txt
+          gh release delete desktop-dev --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create desktop-dev dist/* -R "$GITHUB_REPOSITORY" --prerelease \
+            --target "$GITHUB_SHA" --title "SDM Escritorio (desarrollo)" \
+            --notes "App opcional del ordenador para SDM Panel. Windows: sdm-escritorio-windows.exe · Mac: SDM-mac.zip · Linux: sdm-escritorio-linux. Compilación automática de ${GITHUB_SHA::7}."

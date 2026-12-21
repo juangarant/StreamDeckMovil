@@ -48,6 +48,10 @@ class MainActivity : Activity() {
         HidOut.start(this)
         Obs.deckCfg = cfg()
         Obs.startPolling()
+        // SDM Escritorio (opcional): perfiles automáticos según la app que el ordenador tiene delante.
+        AgentLink.onActive = { app, _ -> main.post { autoProfile(app) } }
+        AgentLink.start()
+        updateWatch()
         editor = EditorServer(this, editorApi())
         editor.start()
 
@@ -275,6 +279,7 @@ class MainActivity : Activity() {
         Store.save(this, d)
         deck = d
         Obs.deckCfg = cfg()
+        updateWatch()
         main.post { view.deck = d; applyBrightness(d); applyBar(); refreshStates() }
     }
 
@@ -293,6 +298,7 @@ class MainActivity : Activity() {
                 .put("system", when (os) { "mac" -> "Darwin"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "" })
                 .put("detected", HostDetect.host)
                 .put("obs", Obs.connected).put("net", HidOut.netUp)
+                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version))
                 .put("update", JSONObject().put("latest", SelfUpdate.latest).put("state", SelfUpdate.state))
                 .put("app_version", appVersion()).put("app_name", packageManager.getPackageInfo(packageName, 0).versionName ?: "")
                 .put("build", appVersion().toString())
@@ -329,6 +335,11 @@ class MainActivity : Activity() {
                 "poweroff" -> powerNow(true)
                 "wifi" -> SelfUpdate.addWifi(this@MainActivity, json.optString("ssid"), json.optString("password"), json.optString("security"))
             }
+        }
+        override fun pc(what: String): JSONObject {
+            if (!AgentLink.connected) return JSONObject().put("error", "SDM Escritorio no está conectado")
+            // La lista de apps puede tardar (Windows la pide a PowerShell la primera vez).
+            return AgentLink.request(JSONObject().put("t", what), 12_000) ?: JSONObject().put("error", "SDM Escritorio no responde")
         }
         override fun wifi(): JSONObject = try { SelfUpdate.scan(this@MainActivity) } catch (e: Exception) { JSONObject().put("error", e.message ?: "error") }
     }
@@ -561,6 +572,44 @@ class MainActivity : Activity() {
             ins
         }
         return root
+    }
+
+    // ---------------------------------------------------------------- perfiles automáticos
+    /** Página a la que volver cuando se deja de usar la app de un perfil. */
+    private var profileReturn = -1
+
+    /** Páginas con perfil: "perfil": ["obs64", "photoshop", …] (apps del ordenador). */
+    private fun profilePage(app: String): Int {
+        val pages = cfg().optJSONArray("pages") ?: return -1
+        for (i in 0 until pages.length()) {
+            val p = pages.optJSONObject(i) ?: continue
+            if (p.optBoolean("folder")) continue
+            val list = p.optJSONArray("perfil") ?: continue
+            for (j in 0 until list.length()) if (list.optString(j).equals(app, ignoreCase = true)) return i
+        }
+        return -1
+    }
+
+    private fun updateWatch() {
+        val pages = cfg().optJSONArray("pages")
+        var any = false
+        if (pages != null) for (i in 0 until pages.length()) if ((pages.optJSONObject(i)?.optJSONArray("perfil")?.length() ?: 0) > 0) any = true
+        AgentLink.setWatch(any)
+    }
+
+    private fun autoProfile(app: String) {
+        val target = profilePage(app)
+        if (target >= 0) {
+            if (target != view.page) {
+                if (profileReturn < 0) profileReturn = view.page
+                view.showPage(target)
+            }
+        } else if (profileReturn >= 0) {
+            // Ya no estás en la app del perfil: vuelve a la página en la que estabas.
+            val back = profileReturn
+            profileReturn = -1
+            view.showPage(back)
+        }
     }
 
     private fun applyBar() { view.showBar = cfg().optBoolean("barra", true) }

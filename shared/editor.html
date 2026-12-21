@@ -260,6 +260,8 @@ body.phone .done-btn { display: inline-block; }
 .icons .add { font-size: 22px; color: var(--muted); border: 1.5px dashed var(--muted); background: transparent; }
 .card .sub { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; padding: 10px 14px 0; }
 #f-isearch { text-align: left !important; width: 100%; padding: 9px 12px !important; border-radius: 10px; background: var(--card2) !important; border: 0; font-size: 15px; }
+.applist { max-height: 320px; overflow-y: auto; margin-top: 10px; }
+.isearch { text-align: left !important; width: 100%; padding: 9px 12px !important; border-radius: 10px; background: var(--card2) !important; border: 0; font-size: 15px; }
 </style>
 </head>
 <body>
@@ -317,7 +319,7 @@ const EMOJI2ICON = {
   "🎵": "music", "📋": "clipboard", "📥": "download", "↩️": "rotate-ccw", "✂️": "scissors", "💾": "save", "📁": "folder", "🔒": "lock",
   "🌙": "moon", "💡": "lightbulb", "😂": "laugh", "👏": "hand", "🎉": "party-popper", "⚡": "zap", "✅": "check", "❌": "x", "🏠": "house",
   "📞": "phone", "📧": "mail", "🗓️": "calendar", "🧮": "calculator", "🎨": "palette", "🕒": "clock", "📄": "file", "⏹️": "square",
-  "⏱️": "timer", "⏳": "hourglass", "✨": "sparkles", "📸": "camera", "🔖": "bookmark", "🎚️": "sliders-horizontal",
+  "💻": "monitor", "⏱️": "timer", "⏳": "hourglass", "✨": "sparkles", "📸": "camera", "🔖": "bookmark", "🎚️": "sliders-horizontal",
   "▶️": "play", "📺": "tv", "🎧": "headphones", "👀": "eye", "🎁": "gift", "🏆": "trophy", "👑": "crown", "💀": "skull", "🤘": "hand-metal",
 };
 function autoIcon(k) { const n = !k.image && EMOJI2ICON[k.icon]; if (n && ICONS[n]) setIcon(k, n); }
@@ -346,6 +348,7 @@ const CATS = [
   { id: "multi", name: "Varias", icon: "🧩" }, { id: "counter", name: "Contador", icon: "🔢" },
   { id: "clock", name: "Reloj", icon: "🕒" }, { id: "folder", name: "Carpeta", icon: "📁" },
   { id: "chat", name: "Chat Twitch", icon: "💬" }, { id: "timer", name: "Temporizador", icon: "⏱️" },
+  { id: "app", name: "Aplicación", icon: "🚀" }, { id: "system", name: "Ordenador", icon: "💻" },
   { id: "none", name: "Nada", icon: "⭕" },
 ];
 const OBS_OPS = [
@@ -399,7 +402,7 @@ const REMOTE = location.hostname === "192.168.77.1";
 const PHONE = /SDMPanel/.test(navigator.userAgent) || location.search.includes("movil") || REMOTE;
 if (PHONE) document.body.classList.add("phone");
 let build = "", pendingReload = false;
-let cfg = null, page = 0, editing = null, sheetMode = null, system = "", detected = null, appVer = "", appCode = 0, updInfo = null, hubOn = !PHONE, obsOn = !PHONE, obsLive = false;
+let cfg = null, page = 0, editing = null, sheetMode = null, system = "", detected = null, appVer = "", appCode = 0, updInfo = null, hubOn = !PHONE, obsOn = !PHONE, obsLive = false, agentOn = false, agentInfo = {}, pcApps = null, pcRecent = null;
 let history = [], histChars = 0, future = [], lastTag = null, lastTime = 0, saveTimer = null, obsCache = null;
 const $ = (s, el = document) => el.querySelector(s);
 const h = (tag, props = {}, ...kids) => {
@@ -475,6 +478,12 @@ async function status() {
     if (s.phone) {
       hubOn = !!s.hub;
       obsOn = !!(s.hub || s.net); obsLive = !!s.obs;
+      // SDM Escritorio (app opcional del ordenador): al conectarse o desconectarse se redibuja lo abierto.
+      const ag = s.agent || {}, was = agentOn;
+      agentInfo = ag; agentOn = !!ag.connected;
+      if (was !== agentOn && $("#sheet").classList.contains("open") && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || "")) {
+        if (sheetMode === "settings") drawSettings(true); else if (sheetMode === "key" && editing) drawKeySheet(true);
+      }
       el.classList.toggle("on", !!s.hid);
       $(".txt", el).textContent = s.hid ? "Teclado USB activo" : "Teclado USB no activo";
     } else {
@@ -804,7 +813,7 @@ function drawKeySheet(keepScroll) {
   const a = k.action || { type: "none" };
   const cats = h("div", { class: "cats" });
   // En el móvil sin SDM Hub no hay «Web» ni «Programa» (solo se podrían abrir escribiendo en el ordenador).
-  const noPc = PHONE && !hubOn ? ["url", "command"] : [];
+  const noPc = hiddenCats();
   for (const c of CATS.filter(c => !noPc.includes(c.id) || a.type === c.id)) cats.append(h("button", { class: "cat" + (a.type === c.id ? " sel" : ""), onclick: () => setCat(k, c.id) }, h("span", {}, c.icon), c.name));
   body.append(h("div", { class: "section" }, h("label", {}, "Qué hace al pulsarla"), cats, h("div", { class: "detail" }, actionDetail(k))));
   body.append(logicSection(k) || "");
@@ -835,6 +844,8 @@ function setCat(k, type) {
     else if (type === "multi") k.action = { type: "multi", actions: [], delay_ms: 50 };
     else if (type === "counter") k.action = { type: "counter", step: 1 };
     else if (type === "clock") k.action = { type: "clock" };
+    else if (type === "app") k.action = { type: "app", app: "", name: "" };
+    else if (type === "system") k.action = { type: "system", op: "mic" };
     else if (type === "timer") k.action = { type: "timer", mode: "countdown", seconds: 300 };
     else if (type === "chat") k.action = { type: "chat", channel: (cfg.twitch || {}).channel || "" };
     else if (type === "folder") {
@@ -847,7 +858,7 @@ function setCat(k, type) {
     // Si la tecla está vacía, le damos nombre e icono de partida.
     const preset = { obs: ["Directo", "🔴"], media: ["Play / Pausa", "⏯️"], hotkey: ["Atajo", "⌨️"], text: ["Texto", "✍️"],
       url: ["Web", "🌐"], command: ["Programa", "🚀"], page: ["Página", "➡️"], sound: ["Sonido", "🔔"],
-      multi: ["Varias", "🧩"], counter: ["Contador", ""], clock: ["Reloj", ""], timer: ["Temporizador", "⏱️"] }[type];
+      multi: ["Varias", "🧩"], counter: ["Contador", ""], clock: ["Reloj", ""], timer: ["Temporizador", "⏱️"], app: ["Aplicación", "🚀"], system: ["Micro", "🎙️"] }[type];
     if (preset && !k.label && !k.icon && !k.image) { k.label = preset[0]; k.icon = preset[1]; }
   });
   autoIcon(k);
@@ -856,6 +867,86 @@ function setCat(k, type) {
 function pickList(items, isSel, onPick) {
   return h("div", { class: "card" }, items.map(it => h("div", { class: "row pick" + (isSel(it) ? " sel" : ""), onclick: () => onPick(it) },
     h("span", {}, it.i), h("span", { class: "grow" }, it.n), h("span", { class: "check" }, "✓"))));
+}
+
+// Qué tipos de tecla se ofrecen: «Aplicación», «Ordenador» y «Web» necesitan SDM Escritorio (o SDM Hub para «Web»).
+function hiddenCats() {
+  if (!PHONE || hubOn) return ["app", "system"];          // SDM Hub (Python) no los tiene
+  return agentOn ? ["command"] : ["url", "command", "app", "system"];
+}
+async function loadPc(what) {
+  const r = await api("GET", "/api/pc/" + what).catch(() => ({ error: "el móvil no responde" }));
+  return r.error ? { ok: false, error: r.error } : { ok: true, apps: r.apps || [] };
+}
+const OS_NAME = { windows: "Windows", mac: "Mac", linux: "Linux" };
+function pcNeeded() {
+  return h("p", { class: "note" }, "⚠️ Esto necesita SDM Escritorio, la app opcional del ordenador (Ajustes → App del ordenador).");
+}
+// Aplicación del ordenador: lista con buscador (la da SDM Escritorio).
+function appDetail(k, a) {
+  const list = h("div", { class: "card applist" });
+  const q = h("input", { id: "f-appq", type: "search", placeholder: "Buscar aplicación…", class: "isearch" });
+  const note = h("p", { class: "note" });
+  const fill = () => {
+    list.replaceChildren();
+    if (!pcApps) { note.textContent = "Leyendo las aplicaciones del ordenador…"; return; }
+    if (!pcApps.ok) { note.textContent = "⚠️ " + pcApps.error; return; }
+    const f = q.value.trim().toLowerCase();
+    const items = pcApps.apps.filter(x => !f || x.name.toLowerCase().includes(f)).slice(0, 80);
+    for (const x of items) list.append(h("div", { class: "row pick" + (a.app === x.id ? " sel" : ""), onclick: () => upd(() => {
+      k.action.app = x.id; k.action.name = x.name;
+      if (!k.label || k.label === "Aplicación" || k.label === a.name) k.label = x.name;
+    }) }, h("span", { class: "grow" }, x.name), h("span", { class: "check" }, "✓")));
+    note.textContent = items.length ? `${pcApps.apps.length} aplicaciones en tu ${OS_NAME[agentInfo.os] || "ordenador"}.` : "Ninguna con ese nombre.";
+  };
+  q.addEventListener("input", fill);
+  fill();
+  if (!pcApps || !pcApps.ok) loadPc("apps").then(r => { pcApps = r; if (list.isConnected) fill(); });
+  return h("div", {}, agentOn ? null : pcNeeded(),
+    a.name ? h("div", { class: "card" }, h("div", { class: "row" }, h("span", { class: "grow" }, "🚀 " + a.name))) : null,
+    h("div", { class: "card", style: "margin-top:10px" }, h("div", { class: "row" }, q)), list, note,
+    h("p", { class: "note" }, "Se abre al instante en el ordenador, sin que se vea nada más."));
+}
+// Acciones del ordenador.
+const SYS_OPS = [
+  { op: "mic", n: "Silenciar / activar el micrófono del ordenador", i: "🎙️", s: "Micro" },
+  { op: "lock", n: "Bloquear el ordenador", i: "🔒", s: "Bloquear" },
+  { op: "folder", n: "Abrir una carpeta…", i: "📁", s: "Carpeta" },
+];
+function systemDetail(k, a) {
+  const box = h("div", {}, a.op === "lock" || agentOn ? null : pcNeeded(),
+    pickList(SYS_OPS, o => (a.op || "mic") === o.op, o => upd(() => {
+      k.action = { type: "system", op: o.op };
+      if (!k.label || SYS_OPS.some(x => x.s === k.label) || k.label === "Ordenador") k.label = o.s;
+      k.icon = o.i; delete k.image; delete k.svg; setTimeout(() => autoIcon(k), 0);
+    })));
+  if (a.op === "folder") box.append(h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" }, h("span", {}, "Carpeta"),
+    h("input", { id: "f-folder", type: "text", placeholder: agentInfo.os === "windows" ? "C:\\Users\\tu\\Vídeos" : "/home/tu/Vídeos", value: a.path || "",
+      oninput: e => upd(() => { k.action.path = e.target.value; }, "folder") }))));
+  if (a.op === "lock") box.append(h("p", { class: "note" }, "Usa el atajo del sistema (Win+L, Ctrl+⌘+Q o Super+L): funciona sin la app del ordenador."));
+  return box;
+}
+
+// Perfil automático: la página se muestra sola al usar ciertas apps del ordenador (como los perfiles de Elgato).
+function profileSection(p) {
+  const list = p.perfil || [];
+  const card = h("div", { class: "card" });
+  for (const id of list) card.append(h("div", { class: "row" }, h("span", { class: "grow" }, "🖥️ " + id),
+    h("button", { class: "mini", style: "color:var(--red)", onclick: () => { change(() => { p.perfil = list.filter(x => x !== id); if (!p.perfil.length) delete p.perfil; }); drawSettings(true); } }, "Quitar")));
+  const pick = h("div", {});
+  const add = h("button", { class: "btn", onclick: async () => {
+    pick.replaceChildren(h("p", { class: "note" }, "Leyendo las apps que has usado…"));
+    const r = await loadPc("recent");
+    pick.replaceChildren();
+    if (!r.ok) { pick.append(h("p", { class: "note" }, "⚠️ " + r.error)); return; }
+    const free = r.apps.filter(x => !list.includes(x.id));
+    if (!free.length) { pick.append(h("p", { class: "note" }, "Abre en el ordenador la app que quieras (un juego, Photoshop…), ponla delante y vuelve a tocar «Añadir»."));  return; }
+    pick.append(h("div", { class: "card" }, free.map(x => h("div", { class: "row pick", onclick: () => { change(() => { p.perfil = [...list, x.id]; }); drawSettings(true); } },
+      h("span", { class: "grow" }, x.name), h("span", { class: "check" }, "+")))));
+  } }, "+ Añadir app");
+  if (!list.length) card.append(h("div", { class: "row" }, h("span", { class: "grow", style: "color:var(--muted)" }, "Ninguna: esta página no cambia sola.")));
+  return h("div", { class: "section" }, h("label", {}, "Mostrar esta página al usar…"), card, agentOn ? add : pcNeeded(), pick,
+    h("p", { class: "note" }, "Cuando tengas delante una de estas apps, el móvil cambia solo a esta página; al dejarla, vuelve a la de antes."));
 }
 
 // Una tecla, hasta tres acciones (como el «Key Logic» de Elgato): tocar, doble toque y mantener pulsado.
@@ -1009,7 +1100,8 @@ function actionDetail(k) {
   if (a.type === "url") return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, "Dirección"),
     h("input", { id: "f-url", type: "url", placeholder: "twitch.tv/tu_canal", value: a.url || "",
       oninput: e => upd(() => { const v = e.target.value.trim(); k.action.url = v && !/^[a-z]+:/i.test(v) ? "https://" + v : v; }, "url") }))),
-    h("p", { class: "note" }, PHONE && !hubOn ? "Se abre en el navegador del ordenador: el móvil la escribe en " + (system === "Darwin" ? "Spotlight (⌘ Espacio)." : system === "Linux" ? "el cuadro Alt+F2." : "Ejecutar (Win+R).") : "Se abre en tu navegador."));
+    PHONE && !hubOn && !agentOn ? pcNeeded() : null,
+    h("p", { class: "note" }, PHONE && !hubOn ? "Se abre al instante en el navegador del ordenador." : "Se abre en tu navegador."));
   if (a.type === "command") return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, "Orden"),
     h("input", { id: "f-cmd", type: "text", placeholder: PHONE && !hubOn ? (system === "Darwin" ? "Spotify" : system === "Windows" ? "spotify:" : "spotify") : system === "Darwin" ? "open -a Spotify" : system === "Windows" ? "start spotify:" : "spotify", value: a.command || "",
       oninput: e => upd(() => { k.action.command = e.target.value; }, "cmd") }))),
@@ -1030,7 +1122,7 @@ function actionDetail(k) {
     return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" },
       h("span", { class: "grow" }, a.file ? "🔔 " + a.file.split(/[\\/]/).pop() : "Ningún sonido elegido"),
       h("button", { class: "mini", onclick: () => file.click() }, a.file ? "Cambiar" : "Elegir sonido…"), file)),
-      h("p", { class: "note" }, PHONE ? "MP3, WAV u OGG. Suena en el ordenador a través de OBS: se oye en tus auriculares y en el directo. La primera vez el móvil crea en OBS la fuente «🔊 Sonidos del móvil (SDM Panel)» en todas tus escenas (solo audio, no se ve). No la borres." +
+      h("p", { class: "note" }, PHONE ? (agentOn ? "MP3, WAV u OGG. Suena por la salida de audio del ordenador (tus auriculares), como la Soundboard de Elgato. Si la app del ordenador no está, suena a través de OBS. " : "") + "MP3, WAV u OGG. Suena en el ordenador a través de OBS: se oye en tus auriculares y en el directo. La primera vez el móvil crea en OBS la fuente «🔊 Sonidos del móvil (SDM Panel)» en todas tus escenas (solo audio, no se ve). No la borres." +
           (REMOTE ? "" : " Para elegir un archivo del ordenador, abre http://192.168.77.1 en su navegador.") : "MP3, WAV u OGG. Se guarda una copia junto a tu configuración."));
   }
   if (a.type === "counter") return h("div", {}, h("div", { class: "card" },
@@ -1041,6 +1133,8 @@ function actionDetail(k) {
         h("button", { class: "mini", onclick: async () => { await api("POST", "/api/counter", { id: `${page}:${k.pos}`, value: 0 }); toast("Contador a 0"); } }, "Reiniciar"))),
     h("p", { class: "note" }, "La tecla muestra el número en grande. Útil para contar muertes, victorias, subs…"));
   if (a.type === "clock") return h("p", { class: "note" }, "La tecla muestra la hora del ordenador (HH:MM).");
+  if (a.type === "app") return appDetail(k, a);
+  if (a.type === "system") return systemDetail(k, a);
   if (a.type === "timer") {
     const mins = Math.max(1, Math.round((a.seconds || 300) / 60));
     return h("div", {}, pickList([{ m: "countdown", n: "Cuenta atrás", i: "⏳" }, { m: "stopwatch", n: "Cronómetro", i: "⏱️" }],
@@ -1102,7 +1196,7 @@ function drawStepSheet() {
   const { proxy, sync } = editingStep;
   const body = $("#sheetBody"); body.replaceChildren();
   const cats = h("div", { class: "cats" });
-  for (const c of CATS.filter(c => !["multi", "counter", "clock", "folder", "chat", "timer", "none", ...(editingStep && editingStep.logic ? [] : ["page"]), ...(PHONE && !hubOn ? ["url", "command"] : [])].includes(c.id)))
+  for (const c of CATS.filter(c => !["multi", "counter", "clock", "folder", "chat", "timer", "none", ...(editingStep && editingStep.logic ? [] : ["page"]), ...hiddenCats()].includes(c.id)))
     cats.append(h("button", { class: "cat" + (proxy.action.type === c.id ? " sel" : ""), onclick: () => { setCat(proxy, c.id); sync(); drawStepSheet(); } }, h("span", {}, c.icon), c.name));
   body.append(h("div", { class: "section" }, h("label", {}, editingStep.logic ? "Qué hace" : "Qué hace este paso"), cats, h("div", { class: "detail" }, actionDetail(proxy))));
   body.append(h("button", { class: "btn", onclick: () => testAction(proxy.action) }, "▶︎  Probar este paso"));
@@ -1326,6 +1420,7 @@ function drawSettings(keepScroll) {
   body.append(h("div", { class: "section" }, h("label", {}, "Página actual"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", {}, "Nombre"), h("input", { id: "s-name", type: "text", value: p.name || "", maxlength: 24,
       oninput: e => { change(() => { p.name = e.target.value; }, "pname"); } })))));
+  if (PHONE && !hubOn && !p.folder && (agentOn || (p.perfil || []).length)) body.append(profileSection(p));
   body.append(h("div", { class: "section" }, h("label", {}, "Cuadrícula (todas las páginas)"), h("div", { class: "card" },
     size("Columnas", cols(), 2, 10, n => resizeGrid(n, rows())),
     size("Filas", rows(), 1, 6, n => resizeGrid(cols(), n))),
@@ -1372,6 +1467,12 @@ function drawSettings(keepScroll) {
       toast(r.ok ? `OBS conectado ✓ · ${r.scenes.length} escenas` : "⚠️ " + r.error); } }, "Comprobar conexión con OBS"),
     obsOn ? h("button", { class: "btn primary", style: "margin-top:8px", onclick: obsPage }, "✨ Crear una página con mi OBS") : null,
     obsOn ? h("p", { class: "note" }, "Lee tus escenas y audios y monta una página lista para emitir: directo, grabar, micro, una tecla por escena, captura y parar sonidos.") : null));
+  if (PHONE && !hubOn) body.append(h("div", { class: "section" }, h("label", {}, "App del ordenador (opcional)"), h("div", { class: "card" },
+    h("div", { class: "row" }, h("span", { class: "grow" }, agentOn ? `✓ SDM Escritorio conectado (${OS_NAME[agentInfo.os] || "ordenador"}, v${agentInfo.version || "?"})` : "SDM Escritorio no está conectado"))),
+    h("p", { class: "note" }, "Añade lo que el móvil no puede hacer solo: abrir aplicaciones al instante, sonidos por los auriculares sin OBS, páginas que cambian solas según la app que uses y el micrófono del ordenador. " +
+      "Consume muy poco (unos MB) y no hace falta para lo demás."),
+    REMOTE ? h("a", { class: "btn", href: "https://github.com/juangarant/StreamDeckMovil/releases/tag/desktop-dev", target: "_blank", rel: "noopener", style: "display:block;text-align:center;text-decoration:none" }, "⬇︎ Descargar SDM Escritorio")
+      : h("p", { class: "note" }, "Descárgala en el ordenador desde github.com/juangarant/StreamDeckMovil/releases (o abre http://192.168.77.1 en su navegador).")));
   if (!PHONE || REMOTE) {
     const restore = h("input", { type: "file", accept: "application/json,.json", style: "display:none", onchange: async e => {
       const f = e.target.files[0]; if (!f) return;

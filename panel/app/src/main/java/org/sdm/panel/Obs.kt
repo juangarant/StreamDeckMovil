@@ -133,6 +133,11 @@ object Obs {
                 val on = main.request(cfg, "GetStudioModeEnabled", null, quick).optBoolean("studioModeEnabled")
                 return main.request(cfg, "SetStudioModeEnabled", JSONObject().put("studioModeEnabled", !on), false)
             }
+            "StopSounds" -> {
+                AgentLink.send(JSONObject().put("t", "stop_sounds")) // también los que suenan por el ordenador
+            }
+        }
+        when (type) {
             "StopSounds" -> return try {
                 main.request(cfg, "TriggerMediaInputAction", JSONObject().put("inputName", SOUND_INPUT).put("mediaAction", "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP"), quick)
             } catch (_: ObsError) { JSONObject() } // aún no ha sonado nada

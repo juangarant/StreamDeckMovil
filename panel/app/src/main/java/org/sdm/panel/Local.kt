@@ -20,7 +20,7 @@ class Local(private val ctx: Context) {
     @Volatile var lastError: String? = null
 
     /** El contador y el reloj siempre los lleva el móvil (también con SDM Hub conectado). */
-    fun isPhoneOnly(a: JSONObject?) = a?.optString("type") in setOf("counter", "clock", "chat", "timer", "timer_reset")
+    fun isPhoneOnly(a: JSONObject?) = a?.optString("type") in setOf("counter", "clock", "chat", "timer", "timer_reset", "app", "system")
 
     // ---------------------------------------------------------------- temporizadores
     /** Cuenta atrás o cronómetro de una tecla (en memoria): tocar = empezar/pausar, mantener = reiniciar. */
@@ -66,7 +66,7 @@ class Local(private val ctx: Context) {
         val t = a.optString("type")
         val hold = a.optBoolean("hold") || a.optBoolean("ptt")
         if (phase == "up" && !hold) return
-        val needsHid = t in setOf("hotkey", "text", "media", "obs")
+        val needsHid = t in setOf("hotkey", "text", "media", "obs") || (t == "system" && a.optString("op") == "lock")
         if (needsHid && !HidOut.ready) {
             HidOut.start(ctx)
             throw IllegalStateException("teclado USB no activo (${HidOut.problem})")
@@ -113,7 +113,17 @@ class Local(private val ctx: Context) {
                 }
             }
             "clock", "folder", "page", "chat", "" -> {}
-            "url", "command" -> throw IllegalStateException("abrir webs y programas solo funciona con SDM Hub en el ordenador")
+            // Con SDM Escritorio (la app opcional del ordenador): al instante y sin que se vea nada.
+            "app" -> AgentLink.must(JSONObject().put("t", "open").put("app", a.optString("app")))
+            "url" -> AgentLink.must(JSONObject().put("t", "url").put("url", a.optString("url")))
+            "command" -> throw IllegalStateException("esta tecla es antigua: cámbiala por «Aplicación» en el editor")
+            "system" -> when (a.optString("op")) {
+                "mic" -> AgentLink.must(JSONObject().put("t", "mic"))
+                "folder" -> AgentLink.must(JSONObject().put("t", "folder").put("path", a.optString("path")))
+                // Bloquear: con el teclado USB, el atajo de cada sistema (no necesita la app).
+                "lock" -> HidOut.hotkey(when (system(cfg)) { "mac" -> "ctrl+cmd+q"; "linux" -> "super+l"; else -> "win+l" })
+                else -> throw IllegalStateException("acción del ordenador desconocida")
+            }
             "sound" -> playSound(cfg, a)
             else -> throw IllegalStateException("tipo de acción desconocido: $t")
         }
@@ -125,7 +135,15 @@ class Local(private val ctx: Context) {
         if (f.isEmpty()) throw IllegalStateException("esta tecla no tiene sonido")
         // Rutas antiguas (de SDM Hub en el ordenador): se busca el archivo con el mismo nombre en el móvil.
         val name = f.substringAfterLast('/').substringAfterLast('\\')
-        if (!File(ctx.filesDir, "sonidos/$name").exists()) throw IllegalStateException("no encuentro el sonido «$name» en el móvil: vuelve a elegirlo en el editor")
+        val file = File(ctx.filesDir, "sonidos/$name")
+        if (!file.exists()) throw IllegalStateException("no encuentro el sonido «$name» en el móvil: vuelve a elegirlo en el editor")
+        // Con SDM Escritorio: por la salida de audio del ordenador (tus auriculares). Si no, por OBS.
+        if (AgentLink.connected) {
+            val r = AgentLink.request(JSONObject().put("t", "sound").put("file", name).put("size", file.length())
+                .put("volume", a.optDouble("volume", 1.0)), 8000)
+            if (r != null && !r.has("error")) return
+            Diag.log("Sonido por SDM Escritorio: ${r?.optString("error") ?: "no responde"}; pruebo por OBS")
+        }
         if (!HidOut.netUp) throw IllegalStateException("los sonidos suenan por OBS y la red del cable no está activa")
         try { Obs.playSound(cfg, name, a.optDouble("volume", 1.0)) }
         catch (e: Exception) { throw IllegalStateException("los sonidos suenan por OBS: ${e.message}") }
