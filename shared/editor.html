@@ -565,10 +565,14 @@ async function status() {
     if (!loaded) await load();
     if (dirty && !saving && !saveTimer) flush();
     // ¿Ha cambiado en otro sitio (el móvil, otro navegador)? «Distinta», no «posterior»: cada aparato tiene su reloj.
-    const quiet = () => !dirty && !saving && !$("#sheet").classList.contains("open");
-    if (s.saved && s.saved !== cfg.saved && quiet()) {
+    // Se pone al día aunque haya algo abierto (y se cierra): si no, al seguir editando aquí se perdería lo del otro sitio.
+    const calm = () => !dirty && !saving && !$(".key.lifted"), open = () => $("#sheet").classList.contains("open");
+    if (s.saved && s.saved !== cfg.saved && calm()) {
       const was = cfg.saved, c = await api("GET", "/api/config").catch(() => null);
-      if (c && !c.error && c.saved !== cfg.saved && cfg.saved === was && quiet()) { adopt(c); if (!cfg.pages[page]) page = firstMain(); render(); }
+      if (c && !c.error && c.saved !== cfg.saved && cfg.saved === was && calm()) {
+        remember(); lastTag = null; adopt(c); if (!cfg.pages[page]) page = firstMain();
+        if (open()) { closeSheet(true); toast("Ha cambiado en otro sitio: ya está al día"); } else render();
+      }
     }
     if ("detected" in s) detected = s.detected;
     if (s.update) { const was = JSON.stringify(updInfo); updInfo = s.update; if (was !== JSON.stringify(updInfo) && sheetMode === "settings") stale = true; }
@@ -576,7 +580,7 @@ async function status() {
     if (s.app_version) appVer = String(s.app_version) + (s.app_name ? " (" + s.app_name + ")" : "");
     // La app del móvil se ha actualizado: se recarga el editor (si no estás a mitad de editar una tecla).
     if (s.build) { if (build && s.build !== build) pendingReload = true; build = s.build; }
-    if (pendingReload && quiet()) { location.reload(); return; }
+    if (pendingReload && calm() && !open()) { location.reload(); return; }
     const el = $("#status");
     if (s.phone) {
       obsOn = !!s.net; obsLive = !!s.obs;
@@ -822,6 +826,7 @@ function openSheetUI(title, left, onLeft) {
   $("#backdrop").classList.add("open"); $("#sheet").classList.add("open");
 }
 function closeSheet(silent) {
+  const f = document.activeElement; if (f && $("#sheet").contains(f)) f.blur(); // si no, lo que se teclee después seguiría cambiando la tecla
   if (sheetMode === "key" && editing && !editing.label && !editing.icon && !editing.image && (!editing.action || editing.action.type === "none")) {
     const k = editing; cfg.pages[page].keys = keys().filter(x => x !== k); if (!silent) save();
   }

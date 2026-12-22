@@ -194,6 +194,19 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     await p.locator('#sheet input[type=file]').setInputFiles({ name: 'otro.mp3', mimeType: 'audio/mpeg', buffer: Buffer.alloc(2000, 7) }); await p.waitForTimeout(200); await p.unroute('**/api/upload*');
     ck(/No se ha podido subir/.test(await p.locator('#toast, .toast').first().innerText()), 'y si no se puede subir, lo dice');
   });
+  await caso('cerrar con Escape', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0, media())] }]); await abrir(0); await p.locator('#f-label').click(); await p.keyboard.press('End'); await p.keyboard.type('X'); await p.waitForTimeout(100);
+    await p.keyboard.press('Escape'); await p.keyboard.type('hola'); const a = (await leer()).pages[0].keys[0].label; await p.keyboard.press('Control+z'); const b = (await leer()).pages[0].keys[0].label;
+    ck(a === 'T0X' && b === 'T0', 'cerrada la tecla con Escape, lo que se teclea ya no cambia su nombre, y Ctrl+Z deshace', a + ' → ' + b);
+  });
+  await caso('cambios en otro sitio', async () => {  // con una tecla abierta en el ordenador, se añade otra desde el móvil
+    await poner([{ name: 'Inicio', keys: [tecla(0, media())] }]); await abrir(0);
+    const o = await leer(); o.saved = 5; o.pages[0].keys.push(tecla(3, media(), { label: 'Del móvil' })); await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1' }, data: o }); await p.waitForTimeout(3500);
+    await abrir(0); await p.locator('#f-label').fill('Del ordenador'); const g = await leer(), n = g.pages[0].keys.map(k => k.label).join(', ');
+    ck(n === 'Del ordenador, Del móvil', 'editar en dos sitios con una tecla abierta: no se pierde nada', n);
+    await p.evaluate(() => closeSheet(true)); await p.keyboard.press('Control+z'); await leer(); await p.keyboard.press('Control+z'); const h = (await leer()).pages[0].keys.map(k => k.label).join(', ');
+    ck(h === 'T0', 'y deshacer va paso a paso', h);
+  });
   if (N === 'chromium') await caso('gesto cortado', async () => {
     const c2 = await b.newContext({ viewport: { width: 1200, height: 950 }, hasTouch: true }), q = await c2.newPage(); await poner([{ name: 'Inicio', keys: [tecla(0, media())] }]);
     await q.goto(U + '?movil=1'); await q.waitForSelector('.key'); const r = await q.locator('#grid .key').first().boundingBox(), s = await c2.newCDPSession(q), pt = [{ x: r.x + 30, y: r.y + 30 }];
