@@ -11,6 +11,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
@@ -161,7 +162,7 @@ object Obs {
                     val fresh = conn == null // recién abierta: si falla, reintentar sería esperar dos veces
                     var sent = false
                     try {
-                        if (conn == null) { conn = open(cfg, 0); connected = true; problem = "" }
+                        if (conn == null) { conn = open(cfg, 0); connected = true; problem = ""; downUntil = 0 }
                         val c = conn!!
                         val id = UUID.randomUUID().toString()
                         c.send(JSONObject().put("op", 6).put("d", JSONObject().put("requestType", type).put("requestId", id)
@@ -456,7 +457,7 @@ object Obs {
         fun label(now: Long): String {
             val ms = baseMs + if (paused) 0 else now - at
             val t = ms / 1000
-            return prefix + String.format("%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
+            return prefix + String.format(Locale.ROOT, "%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
         }
     }
     val timers = ConcurrentHashMap<String, Timer>()
@@ -646,7 +647,8 @@ object Obs {
     private fun warm(cfg: JSONObject) {
         if (!warming.compareAndSet(false, true)) return
         thread(name = "sdm-obs-abrir", isDaemon = true) {
-            try { main.request(cfg, "GetVersion", null, true) } catch (_: Exception) {} finally { warming.set(false) }
+            // OBS acaba de volver: sin esperar a que pasen los 2 s desde el último fallo, para que la próxima tecla vaya ya por la red.
+            try { main.request(cfg, "GetVersion", null, false) } catch (_: Exception) {} finally { warming.set(false) }
         }
     }
 

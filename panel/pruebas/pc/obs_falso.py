@@ -1,7 +1,7 @@
 # OBS WebSocket v5 simulado (puerto 4455) y un mando para las pruebas (4456):  obs_falso.py <dirección>
 import asyncio,base64,hashlib,json,struct,sys
 ADDR=sys.argv[1]
-S={"mute":False,"rec":False,"scene":"Otra"}; N=0; K=0; slow=False; subs=set(); PW="secreta"; SALT="sal"; CH="reto"; conns=set(); srv=None
+S={"mute":False,"rec":False,"scene":"Otra"}; N=0; K=0; slow=False; off=False; subs=set(); PW="secreta"; SALT="sal"; CH="reto"; conns=set(); srv=None
 def b64(x): return base64.b64encode(hashlib.sha256(x.encode()).digest()).decode()
 AUTH=b64(b64(PW+SALT)+CH)
 async def send(w,o):
@@ -20,6 +20,7 @@ async def event(t,cat,data):
             except Exception: subs.discard((w,mask))
 async def client(r,w):
     global N,K,slow
+    if off: w.close(); return # entró justo al cerrarse
     conns.add(w); me=None; K+=1
     try:
         h=await r.readuntil(b"\r\n\r\n"); k=[l.split(b": ")[1] for l in h.split(b"\r\n") if l.lower().startswith(b"sec-websocket-key")][0]
@@ -53,7 +54,7 @@ async def client(r,w):
         try: w.close()
         except Exception: pass
 async def ctl(r,w):
-    global srv,slow
+    global srv,slow,off
     while True:
         l=(await r.readline()).decode().strip()
         if not l: return
@@ -64,9 +65,9 @@ async def ctl(r,w):
         elif l=="silenciado": w.write(f"{S['mute']}\n".encode())
         elif l=="lento": slow=True; w.write(b"ok\n") # lo siguiente que cambie algo se hace, pero tarda en contestar
         elif l=="cortar":
-            srv.close()
+            off=True; srv.close()
             for c in list(conns): c.close()
-        elif l=="abrir": srv=await asyncio.start_server(client,ADDR,4455)
+        elif l=="abrir": off=False; srv=await asyncio.start_server(client,ADDR,4455)
 async def main():
     global srv
     srv=await asyncio.start_server(client,ADDR,4455); await asyncio.start_server(ctl,ADDR,4456); await asyncio.Event().wait()

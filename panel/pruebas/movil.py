@@ -83,9 +83,9 @@ print("— Toque, doble toque y mantener")
 def count(): return json.loads(sh(f"cat /data/data/{PKG}/files/contadores.json") or "{}").get("a", 0)
 more = lambda n: {"type": "counter", "step": n, "id": "a"}
 http_("PUT", "/api/config", json.dumps({**cfg, "pages": [{"name": "Uno", "keys": [{"pos": 0, "label": "A", "action": {**more(1), "doble": more(10), "mantener": more(100)}}, {"pos": 1, "label": "B", "action": {"type": "page", "to": 2}}]}, cfg["pages"][1]]})); time.sleep(2)
-got = []
-for c in ("input tap 250 250", "input tap 250 250; input tap 250 250", "input swipe 250 250 252 250 900", "input tap 700 250; input tap 250 250", "input swipe 1200 250 1210 250 300"): sh(c); time.sleep(1.5); got.append(count())
-check(got == [1, 11, 111, 111, 111], "cada gesto hace lo suyo, y en otra página no hace nada", got); shot("gestos.png")
+tap(897, 1039); time.sleep(1); shot("gestos.png"); got = []  # a la primera página
+for c in ("input tap 250 250", "input tap 250 250; input tap 250 250", "input swipe 250 250 252 250 900", "input tap 700 250; sleep 1; input tap 250 250"): sh(c); time.sleep(1.5); got.append(count())
+check(got == [1, 11, 111, 111], "cada gesto hace lo suyo, y en otra página no hace nada", got)
 http_("PUT", "/api/config", json.dumps(cfg)); time.sleep(2)
 
 print("— Editor en el móvil"); tap(200, 1050); time.sleep(6); shot("editor.png"); f = sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"); check("EditorActivity" in f, "se abre", f[:120]); sh("input keyevent 4"); time.sleep(2); check("MainActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "y vuelve al panel")

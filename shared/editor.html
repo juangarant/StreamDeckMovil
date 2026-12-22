@@ -493,6 +493,15 @@ async function flush() {
   else if (dirty) { if (!saveTimer) flush(); }
   else if (Date.now() > importantUntil) toast("Guardado ✓");
 }
+// Lo abierto (ajustes o tecla) se vuelve a dibujar cuando llega algo nuevo. Mientras se escribe, no: el cursor saltaría.
+// Queda pendiente («stale») y se hace al terminar de escribir (status).
+let stale = false;
+function redrawSheet() {
+  const e = document.activeElement;
+  stale = !!e && e.matches("select, textarea, input:not([type=checkbox]):not([type=range]):not([type=color]):not([type=file])");
+  if (stale || !$("#sheet").classList.contains("open")) return;
+  if (sheetMode === "settings") drawSettings(true); else if (sheetMode === "key" && editing) drawKeySheet(true);
+}
 async function status() {
   try {
     const s = await api("GET", "/api/status", undefined, 5000); system = s.system;
@@ -501,15 +510,11 @@ async function status() {
     // ¿Ha cambiado en otro sitio (el móvil, otro navegador)? «Distinta», no «posterior»: cada aparato tiene su reloj.
     const quiet = () => !dirty && !saving && !$("#sheet").classList.contains("open");
     if (s.saved && s.saved !== cfg.saved && quiet()) {
-      const c = await api("GET", "/api/config").catch(() => null);
-      if (c && !c.error && c.saved !== cfg.saved && quiet()) { cfg = normalize(c); if (!cfg.pages[page]) page = firstMain(); render(); }
+      const was = cfg.saved, c = await api("GET", "/api/config").catch(() => null);
+      if (c && !c.error && c.saved !== cfg.saved && cfg.saved === was && quiet()) { cfg = normalize(c); if (!cfg.pages[page]) page = firstMain(); render(); }
     }
     if ("detected" in s) detected = s.detected;
-    if (s.update) {
-      const was = JSON.stringify(updInfo); updInfo = s.update;
-      const typing = /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || "");
-      if (was !== JSON.stringify(updInfo) && sheetMode === "settings" && $("#sheet").classList.contains("open") && !typing) drawSettings(true);
-    }
+    if (s.update) { const was = JSON.stringify(updInfo); updInfo = s.update; if (was !== JSON.stringify(updInfo) && sheetMode === "settings") stale = true; }
     if (s.app_version) appCode = +s.app_version;
     if (s.app_version) appVer = String(s.app_version) + (s.app_name ? " (" + s.app_name + ")" : "");
     // La app del móvil se ha actualizado: se recarga el editor (si no estás a mitad de editar una tecla).
@@ -522,15 +527,14 @@ async function status() {
       const ag = s.agent || {}, moved = agentOn !== !!ag.connected || (agentOn && ag.os !== agentInfo.os);
       if (moved) pcApps = null; // quizá es otro ordenador: tiene otras aplicaciones
       agentInfo = ag; agentOn = !!ag.connected;
-      if (moved && $("#sheet").classList.contains("open") && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || "")) {
-        if (sheetMode === "settings") drawSettings(true); else if (sheetMode === "key" && editing) drawKeySheet(true);
-      }
+      if (moved) stale = true;
       el.classList.toggle("on", !!s.hid);
       $(".txt", el).textContent = s.hid ? "Teclado USB activo" : "Teclado USB no activo";
     } else {
       el.classList.toggle("on", s.connected);
       $(".txt", el).textContent = s.connected ? "Móvil conectado" : "Móvil sin conectar";
     }
+    if (stale) redrawSheet();
   } catch { $(".txt", $("#status")).textContent = "Móvil desconectado"; $("#status").classList.remove("on"); }
 }
 
@@ -1406,11 +1410,12 @@ function remapGrid(nc, nr) {
   const fits = (r, c, w, h) => c + w <= nc && r + h <= nr;
   // 1) Recoge todas las teclas de cada página «de verdad», incluidas las que se fueron a páginas extra.
   // (Si la página de origen ya no está, la extra pasa a ser una página como las demás.)
-  for (const p of cfg.pages) if (p.overflow_of && !cfg.pages.some(x => !x.overflow_of && x.name === p.overflow_of)) delete p.overflow_of;
-  const homes = cfg.pages.filter(p => !p.overflow_of);
+  const isHome = p => p.overflow_of === undefined, homeOf = p => cfg.pages.find(x => isHome(x) && (x.name || "") === p.overflow_of);
+  for (const p of cfg.pages) if (!isHome(p) && !homeOf(p)) delete p.overflow_of;
+  const homes = cfg.pages.filter(isHome);
   const pool = new Map(homes.map(p => [p, []]));
   for (const p of cfg.pages) for (const k of p.keys) {
-    const home = p.overflow_of ? homes.find(x => x.name === p.overflow_of) : p;
+    const home = isHome(p) ? p : homeOf(p);
     const [r, c] = rc(k);
     pool.get(home).push({ k, r, c, w: k.orig_w || k.w || 1, h: k.orig_h || k.h || 1 });
   }
@@ -1438,12 +1443,12 @@ function remapGrid(nc, nr) {
     p.keys = kept;
     for (let i = 0, n = 2; i < extra.length; i += nc * nr, n++) {
       const chunk = extra.slice(i, i + nc * nr); chunk.forEach((k, j) => { k.pos = j; });
-      extraPages.push({ name: `${p.name || "Página"} ${n}`, overflow_of: p.name, keys: chunk });
+      extraPages.push({ name: `${p.name || "Página"} ${n}`, overflow_of: p.name || "", keys: chunk });
       report.push(`${chunk.length} de «${p.name}»`);
     }
   }
   // 3) Las páginas extra que ya había se aprovechan (puede haber teclas que lleven a ellas); las que sobran se quitan.
-  const old = cfg.pages.filter(p => p.overflow_of);
+  const old = cfg.pages.filter(p => !isHome(p));
   for (const x of extraPages) {
     const i = old.findIndex(p => p.overflow_of === x.overflow_of);
     if (i < 0) cfg.pages.push(x); else old.splice(i, 1)[0].keys = x.keys;
@@ -1464,12 +1469,11 @@ function openSettings() {
 }
 // ------------------------------------------------------------------ Wifi (solo en el móvil)
 let wifiList = null, wifiBusy = false, wifiPick = null;
-function redrawSettings() { if (sheetMode === "settings" && $("#sheet").classList.contains("open")) drawSettings(true); }
 async function scanWifi() {
   if (wifiBusy) return;
-  wifiBusy = true; redrawSettings();
+  wifiBusy = true; if (sheetMode === "settings") redrawSheet();
   try { wifiList = await api("GET", "/api/wifi"); } catch (e) { wifiList = { error: "No se pudieron buscar las redes" }; }
-  wifiBusy = false; redrawSettings();
+  wifiBusy = false; if (sheetMode === "settings") redrawSheet();
 }
 function wifiSection() {
   const card = h("div", { class: "card" });
@@ -1555,7 +1559,7 @@ function drawSettings(keepScroll) {
     h("div", { class: "stepper" }, h("button", { disabled: v <= min, onclick: () => { set(v - 1); drawSettings(true); } }, "−"),
       h("button", { disabled: v >= max, onclick: () => { set(v + 1); drawSettings(true); } }, "+")));
   const total = cfg.pages.reduce((n, q) => n + q.keys.length, 0);
-  const extras = cfg.pages.filter(q => q.overflow_of && q.overflow_of === p.name); // sus páginas extra (lo que no cabía) van con su nombre
+  const extras = cfg.pages.filter(q => q.overflow_of !== undefined && q.overflow_of === (p.name || "")); // sus páginas extra (lo que no cabía) van con su nombre
   body.append(h("div", { class: "section" }, h("label", {}, "Página actual"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", {}, "Nombre"), h("input", { id: "s-name", type: "text", value: p.name || "", maxlength: 24,
       oninput: e => change(() => { for (const q of [p, ...extras]) q[q === p ? "name" : "overflow_of"] = e.target.value; }, "pname") })))));

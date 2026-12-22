@@ -95,6 +95,17 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     await p.evaluate(() => { closeSheet(true); addPage(); }); g = await leer(); ck(g.pages[3].name === 'Página 4', 'una página nueva no repite nombre', g.pages[3].name);
   });
 
+  await caso('escribir mientras busca el wifi', async () => {  // al acabar de buscar, los ajustes se vuelven a dibujar
+    await poner([{ name: 'Inicio', keys: [...Array(8).keys()].map(i => tecla(i, media())) }]); await p.evaluate(() => resizeGrid(3, 2)); await p.waitForTimeout(300);
+    let ya; const espera = new Promise(ok => { ya = ok; }); await p.route('**/api/wifi', async r => { await espera; await r.continue(); });
+    await p.click('#settingsBtn'); await p.locator('#s-name').fill(''); await p.keyboard.type('Ca'); await p.locator('#s-name').press('Home'); await p.keyboard.type('Mi '); ya(); await p.waitForTimeout(400); await p.keyboard.type('gran ');
+    const n = await p.locator('#s-name').inputValue(); ck(n === 'Mi gran Ca', 'escribir un nombre mientras acaba de buscar el wifi', n);
+    await p.locator('#s-name').fill(''); await p.locator('#s-name').blur(); await p.waitForTimeout(2600); ck(await p.locator('#sheet').getByText('Buscando redes').count() === 0, 'y al terminar de escribir, sale la lista');
+    await p.evaluate(() => drawSettings(true)); // como al tocar cualquier otro ajuste
+    await p.locator('#s-name').fill('Casa'); await p.evaluate(() => resizeGrid(4, 2)); const g = await leer(); await p.unroute('**/api/wifi');
+    ck(g.pages.length === 1 && g.pages[0].name === 'Casa' && g.pages[0].keys.length === 8, 'aunque el nombre se quede vacío un rato, la página extra sigue siendo suya', g.pages.map(x => x.name + ':' + x.keys.length).join());
+  });
+
   console.log('— Guardar');
   await caso('sin leer la configuración', async () => {
     await poner([{ name: 'Mía', keys: [tecla(0, media())] }]); await p.goto('about:blank');

@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "org.sdm.panel"
-        minSdk = 26
+        minSdk = 27
         targetSdk = 34
         // En GitHub cada compilación sube el número de versión; así el móvil sabe si hay una nueva.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.plus(100) ?: 2

@@ -116,6 +116,9 @@ fun obs() {
     val cfg = JSONObject("""{"obs":{"host":"127.0.0.3","port":4455,"password":"secreta"},"barra":true,"pages":[{"keys":[{"pos":0,"action":{"type":"obs","request":"ToggleInputMute","data":{"inputName":"Mic"}}},{"pos":1,"action":{"type":"obs","request":"ToggleRecord"}},{"pos":2,"action":{"type":"obs","request":"SetCurrentProgramScene","data":{"sceneName":"Juego"}}}]}]}""")
     Obs.deckCfg = cfg; val ch = java.util.concurrent.LinkedBlockingQueue<Long>(); Obs.onStates = { ch.add(System.nanoTime()) }
     fun wait(ms: Long, ok: () -> Boolean) { val t = System.nanoTime(); while (!ok() && System.nanoTime() - t < ms * 1_000_000) Thread.sleep(50) }
+    // Conectado del todo: también la conexión que usan las teclas, que se abre un poco después.
+    val keysC = Obs::class.java.getDeclaredField("main").apply { isAccessible = true }.get(Obs); val keysUp = keysC.javaClass.getMethod("getConnected").apply { isAccessible = true }
+    fun up() = Obs.connected && Obs.bar != null && keysUp.invoke(keysC) == true
     Obs.startPolling(); wait(15_000) { Obs.connected && Obs.bar != null }; Thread.sleep(2500)
     check(Obs.connected, "conecta con contraseña", Obs.problem); check(Obs.bar != null, "barra de estado", Obs.bar?.fps); println("  estados: ${Obs.states}")
     ch.clear(); val lat = ArrayList<Long>()
@@ -137,10 +140,11 @@ fun obs() {
     val local = Local(Ctx(File.createTempFile("sdm-obs", "").apply { delete(); mkdirs() })); fun talk(phase: String): String? { val q = java.util.concurrent.ArrayBlockingQueue<String>(1); local.run(JSONObject("""{"type":"obs","request":"ToggleInputMute","ptt":true,"hotkey":"f13","data":{"inputName":"Mic"}}"""), JSONObject(cfg.toString()).put("ordenador", "windows"), phase, "0:0") { q.offer(it ?: "") }; return q.poll(12, java.util.concurrent.TimeUnit.SECONDS) }
     fun keys(): String { Thread.sleep(40); val b = ByteArray(inp.available()); inp.read(b); return String(b).trim() }
     fun cut(on: Boolean) { s.getOutputStream().write(if (on) "cortar\n".toByteArray() else "abrir\n".toByteArray()); if (on) Thread.sleep(300) }
-    cut(true); wait(5000) { !Obs.connected }; talk("down"); val k1 = keys(); cut(false); wait(9000) { Obs.connected && Obs.bar != null }; talk("up"); val k2 = keys()
+    wait(9000) { up() }; cut(true); wait(5000) { !Obs.connected }; talk("down"); val k1 = keys(); val t3 = System.nanoTime(); cut(false); wait(9000) { up() }; val back = (System.nanoTime() - t3) / 1_000_000; talk("up"); val k2 = keys()
+    println("  · al volver a abrir OBS, las teclas van por el cable en $back ms")
     check(k1 == "kbd 0000680000000000" && k2 == "kbd 0000000000000000", "hablar con el atajo: si OBS se abre a mitad, no se queda pulsado", "$k1 / $k2")
     talk("down"); val m0 = ask("silenciado"); talk("up"); check(m0 == "False" && ask("silenciado") == "True" && keys() == "", "hablar por el cable: abre y cierra el micrófono", m0)
-    talk("down"); cut(true); kotlin.concurrent.thread { Thread.sleep(1200); cut(false) }; val r1 = talk("up"); check(r1 == "" && ask("silenciado") == "True", "si OBS no contesta justo al soltar, se insiste y el micrófono se cierra", r1)
+    talk("down"); cut(true); kotlin.concurrent.thread { Thread.sleep(1200); cut(false) }; val r1 = talk("up"); check(r1 == "" && ask("silenciado") == "True", "si OBS no contesta justo al soltar, se insiste y el micrófono se cierra", r1); wait(9000) { up() }
     // Contraseña mal, o sin poner: se dice y no se acribilla a OBS con intentos
     fun with(pw: String): String? { val c = JSONObject(cfg.toString()).apply { getJSONObject("obs").put("password", pw) }; Obs.deckCfg = c; var r: String? = null
         for (i in 1..10) { Obs.kick(); Thread.sleep(300); r = try { Obs.request(c, "GetVersion", null, false); null } catch (e: Exception) { e.message }; if ((r == null) == (pw == "secreta")) break }; return r }
