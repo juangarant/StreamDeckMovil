@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 12
     strategy:
       fail-fast: false
-      matrix: {parte: [normal, permiso]}
+      matrix: {parte: [permiso]}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

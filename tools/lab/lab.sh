@@ -81,14 +81,16 @@ X
 }
 if [ "${1:-}" = permiso ]; then
   echo "— Se pulsa «No permitir»"; open $A; sleep 7; pkill -x osascript; osascript -e 'tell application "System Events" to tell process "UserNotificationCenter" to click (first button of window 1 whose name is "Don’t Allow" or name is "Don'"'"'t Allow" or name is "No permitir")'
-  for i in $(seq 1 30); do grep -q "falta el permiso" "$D/sdm.log" && break; sleep 1; done; echo "  avisa tras $i s"; sleep 1; menu ""; sleep 1; foto menu; osascript -e 'tell application "System Events" to key code 53'; sleep 1; menu "Darle permiso"; sleep 8; foto ajustes
+  for i in $(seq 1 30); do grep -q "falta el permiso" "$D/sdm.log" && break; sleep 1; done; echo "  avisa tras $i s"; sleep 1; menu ""; sleep 1; foto menu; osascript -e 'tell application "System Events" to key code 53'; sleep 1; menu "Darle permiso"; sleep 6; foto ajustes
+  echo "— Sitios de Ajustes"; perl -e 'alarm 40; exec @ARGV' osascript -e 'tell application "System Settings" to get name of every anchor of pane id "com.apple.settings.PrivacySecurity.extension"'
+  for u in "com.apple.settings.PrivacySecurity.extension?Privacy_LocalNetwork" "com.apple.settings.PrivacySecurity.extension?LocalNetwork"; do open "x-apple.systempreferences:$u"; echo "  $u: $?"; sleep 5; foto "sitio-${u##*[?]}"; done
   echo "— Se activa en Ajustes"; perl -e 'alarm 60; exec @ARGV' osascript <<'X'
 tell application "System Events" to tell process "System Settings"
   set r to ""
   repeat with e in (entire contents of window 1)
     try
       if class of e is checkbox then
-        set r to r & (name of e) & "=" & (value of e) & linefeed
+        set r to r & (description of e) & "/" & (name of e) & "=" & (value of e) & linefeed
         click e
       end if
     end try
