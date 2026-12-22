@@ -298,7 +298,7 @@ class MainActivity : Activity() {
                 .put("system", when (os) { "mac" -> "Darwin"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "" })
                 .put("detected", HostDetect.host)
                 .put("obs", Obs.connected).put("net", HidOut.netUp)
-                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version))
+                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("build", AgentLink.build))
                 .put("update", JSONObject().put("latest", SelfUpdate.latest).put("state", SelfUpdate.state))
                 .put("app_version", appVersion()).put("app_name", packageManager.getPackageInfo(packageName, 0).versionName ?: "")
                 .put("build", appVersion().toString())

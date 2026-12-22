@@ -28,6 +28,8 @@ object AgentLink {
         private set
     @Volatile var version = ""
         private set
+    @Volatile var build = 0
+        private set
     /** App que el ordenador tiene delante (para los perfiles automáticos): id y nombre. */
     var onActive: ((String, String) -> Unit)? = null
 
@@ -81,7 +83,7 @@ object AgentLink {
                 val m = try { JSONObject(line) } catch (_: Exception) { return@forEachLine }
                 when (m.optString("t")) {
                     "hello" -> {
-                        os = m.optString("os"); version = m.optString("version")
+                        os = m.optString("os"); version = m.optString("version"); build = m.optInt("build")
                         connected = true
                         Diag.log("SDM Escritorio conectado ($os, v$version)")
                         send(JSONObject().put("t", "watch").put("on", watch))

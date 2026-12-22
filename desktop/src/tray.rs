@@ -43,6 +43,12 @@ pub fn notify(title: &str, text: &str) {
     }
 }
 
+/// «SDM Escritorio 0.1.0 · compilación 4», para el menú.
+fn version_text() -> String {
+    let b = crate::update::build();
+    if b > 0 { format!("SDM Escritorio {} · compilación {b}", crate::VERSION) } else { format!("SDM Escritorio {}", crate::VERSION) }
+}
+
 /// Bloquea para siempre: o atiende el icono, o simplemente espera (la conexión va en su propio hilo).
 pub fn run() -> ! {
     imp::run();
@@ -145,6 +151,7 @@ mod imp {
         unsafe {
             let Ok(m) = CreatePopupMenu() else { return };
             let status = HSTRING::from(if on { "✓ Móvil conectado" } else { "Esperando al móvil…" });
+            let _ = AppendMenuW(m, MF_STRING | MF_GRAYED, 0, &HSTRING::from(super::version_text()));
             let _ = AppendMenuW(m, MF_STRING | MF_GRAYED, 0, &status);
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(m, if on { MF_STRING } else { MF_STRING | MF_GRAYED }, ID_EDITOR, w!("Abrir el editor"));
@@ -325,6 +332,7 @@ mod imp {
         app.setActivationPolicy(NSApplicationActivationPolicy::Accessory); // sin icono en el Dock
         let target: Retained<Bandeja> = unsafe { msg_send![Bandeja::alloc(mtm), init] };
         let menu = NSMenu::new(mtm);
+        add(&menu, &super::version_text(), None, &target, mtm);
         let status = add(&menu, "Esperando al móvil…", None, &target, mtm);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         add(&menu, "Abrir el editor", Some(sel!(abrirEditor:)), &target, mtm);
@@ -388,6 +396,7 @@ mod imp {
         }
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
             vec![
+                StandardItem { label: super::version_text(), enabled: false, ..Default::default() }.into(),
                 StandardItem { label: if self.on { "✓ Móvil conectado".into() } else { "Esperando al móvil…".into() }, enabled: false, ..Default::default() }.into(),
                 ksni::MenuItem::Separator,
                 StandardItem { label: "Abrir el editor".into(), enabled: self.on, activate: Box::new(|_| super::open_editor()), ..Default::default() }.into(),

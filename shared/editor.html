@@ -1469,7 +1469,7 @@ function drawSettings(keepScroll) {
     obsOn ? h("button", { class: "btn primary", style: "margin-top:8px", onclick: obsPage }, "✨ Crear una página con mi OBS") : null,
     obsOn ? h("p", { class: "note" }, "Lee tus escenas y audios y monta una página lista para emitir: directo, grabar, micro, una tecla por escena, captura y parar sonidos.") : null));
   if (PHONE && !hubOn) body.append(h("div", { class: "section" }, h("label", {}, "App del ordenador (opcional)"), h("div", { class: "card" },
-    h("div", { class: "row" }, h("span", { class: "grow" }, agentOn ? `✓ SDM Escritorio conectado (${OS_NAME[agentInfo.os] || "ordenador"}, v${agentInfo.version || "?"})` : "SDM Escritorio no está conectado"))),
+    h("div", { class: "row" }, h("span", { class: "grow" }, agentOn ? `✓ SDM Escritorio conectado (${OS_NAME[agentInfo.os] || "ordenador"}, v${agentInfo.version || "?"}${agentInfo.build ? " · compilación " + agentInfo.build : ""})` : "SDM Escritorio no está conectado"))),
     h("p", { class: "note" }, "Añade lo que el móvil no puede hacer solo: abrir aplicaciones al instante, sonidos por los auriculares sin OBS, páginas que cambian solas según la app que uses y el micrófono del ordenador. " +
       "Consume muy poco (unos MB) y no hace falta para lo demás."),
     REMOTE ? h("a", { class: "btn", href: "https://github.com/juangarant/StreamDeckMovil/releases/tag/desktop-dev", target: "_blank", rel: "noopener", style: "display:block;text-align:center;text-decoration:none" }, "⬇︎ Descargar SDM Escritorio")
