@@ -23,6 +23,7 @@ class MainActivity : Activity() {
     private var lastToast = 0L
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Diag.guard()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         view = DeckView(this)
         val d = Store.load(this)
@@ -104,7 +105,10 @@ class MainActivity : Activity() {
         HostDetect.onConnected = { SelfUpdate.check(this) }
         // Sin wifi guardado no hay actualizaciones: se pide una vez al arrancar.
         main.postDelayed({
-            thread { if (SelfUpdate.savedWifi().isEmpty()) main.post { askWifi() } else SelfUpdate.check(this) }
+            thread {
+                try { if (SelfUpdate.savedWifi().isEmpty()) main.post { askWifi() } else SelfUpdate.check(this) }
+                catch (e: Exception) { Diag.log("Wifi: ${e.message}") } // sin root no se puede preguntar
+            }
         }, 20_000)
         SelfUpdate.onNoWifi = { main.post { askWifi() } }
         view.version = "v${appVersion()}"

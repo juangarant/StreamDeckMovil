@@ -27,6 +27,7 @@ def shot(n): open(n, "wb").write(adb("exec-out", "screencap", "-p", raw=True))
 def pid(): return sh(f"pidof {PKG}")
 def start(): return sh(f"am start -W -n {PKG}/.MainActivity")
 
+adb("logcat", "-c")
 print("—", sh("getprop ro.build.fingerprint"))
 sh("wm size 1080x2340; wm density 420; settings put system accelerometer_rotation 0; settings put system user_rotation 1; svc power stayon true; settings put global window_animation_scale 1")
 adb("forward", "tcp:17880", "tcp:7880")
@@ -54,6 +55,8 @@ for x in (300, 700, 1100, 1500): tap(x, 250); time.sleep(0.25)
 time.sleep(1); shot("panel-pulsado.png"); check(pid() == P0, "pulsar teclas no la cierra")
 sh(f"dumpsys gfxinfo {PKG} reset"); time.sleep(12); g = sh(f"dumpsys gfxinfo {PKG}"); n = int((re.search(r"Total frames rendered: (\d+)", g) or [0, 999])[1]); check(n <= 6, "en reposo no redibuja sin parar", f"{n} fotogramas en 12 s")
 print("  ", adb("root"))  # para leer lo que gasta
+time.sleep(12)  # y de paso se pasa de los 20 s desde el arranque, cuando busca el wifi
+check(pid() == P0, "sigue abierta aunque no haya root (sin Magisk)", (P0, pid()))
 for _ in range(30):
     time.sleep(1)
     if "uid=0" in sh("id"): break
@@ -71,9 +74,13 @@ g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez al cambiar de página:", "
 print("— Editor en el móvil"); tap(200, 1050); time.sleep(6); shot("editor.png"); f = sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"); check("EditorActivity" in f, "se abre", f[:120]); sh("input keyevent 4"); time.sleep(2); check("MainActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "y vuelve al panel")
 
 print("— Programas con root"); apk = sh(f"pm path {PKG}").replace("package:", "")
+sh("mount -t tmpfs t /sys/class/udc && mkdir /sys/class/udc/x && echo configured > /sys/class/udc/x/state")  # como con el cable puesto
 sh("rm -f /data/local/tmp/k /data/local/tmp/m; touch /data/local/tmp/k /data/local/tmp/m")
 r = subprocess.run(["adb", "shell", f"CLASSPATH={apk} app_process /system/bin {PKG}.RootHid /data/local/tmp/k /data/local/tmp/m"], input=b"kbd 0800060000000000\ns 30\nkbd 0000000000000000\nmedia e900\nbasura\nkbd zz\n", capture_output=True, timeout=30)
 out = r.stdout.decode(); k = sh("xxd -p /data/local/tmp/k || od -An -tx1 /data/local/tmp/k").replace(" ", ""); check("READY" in out, "el escritor del teclado arranca", out.split("\n")[0]); check(out.count("__OK__") >= 2, "escribe las pulsaciones", (out.replace("\n", " ")[:120], k))
+sh("echo 'not attached' > /sys/class/udc/x/state; rm /data/local/tmp/k; touch /data/local/tmp/k")
+r = subprocess.run(["adb", "shell", f"CLASSPATH={apk} app_process /system/bin {PKG}.RootHid /data/local/tmp/k /data/local/tmp/m"], input=b"kbd 0800060000000000\ns 300\n", capture_output=True, timeout=30)
+check(b"sin ordenador" in r.stdout and sh("wc -c < /data/local/tmp/k") == "0", "sin cable no toca el teclado USB", r.stdout.decode().replace("\n", " ")[:90])
 p = subprocess.Popen(["adb", "shell", f"CLASSPATH={apk} timeout 8 app_process /system/bin {PKG}.RootDhcp lo /data/local/tmp/so"], stdout=subprocess.PIPE); time.sleep(6); p.terminate(); check(b"DHCP escuchando" in p.stdout.read(), "el servidor de direcciones arranca")
 lg = sh("cat /data/data/org.sdm.panel/files/sdm.log"); print("  registro:\n" + "\n".join("    " + l for l in lg.splitlines()[-14:]))
 crash = sh("logcat -d -b crash | grep -A12 org.sdm.panel"); check("FATAL" not in crash and "Fatal signal" not in crash, "ningún cierre inesperado", crash[:900])

@@ -24,6 +24,25 @@ object Diag {
         log("---- SDM arranca ----")
     }
 
+    /**
+     * El panel no se puede cerrar porque falle algo de fondo (el wifi, OBS…): se apunta y sigue. Solo si falla
+     * la propia pantalla se deja que Android reinicie la app.
+     */
+    fun guard() {
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        if (before is Guard) return
+        Thread.setDefaultUncaughtExceptionHandler(Guard(before))
+    }
+
+    private class Guard(val before: Thread.UncaughtExceptionHandler?) : Thread.UncaughtExceptionHandler {
+        override fun uncaughtException(t: Thread, e: Throwable) {
+            val text = "FALLO en «${t.name}»: " + e.stackTraceToString().take(3000)
+            if (t !== android.os.Looper.getMainLooper().thread) { log(text); return }
+            try { file?.appendText("$text\n") } catch (_: Throwable) {} // la app se cierra ya: no da tiempo a la cola
+            before?.uncaughtException(t, e)
+        }
+    }
+
     fun log(msg: String) { queue.offer(System.currentTimeMillis() to msg) }
 
     private fun writer() {

@@ -89,7 +89,13 @@ jobs:
       - name: Capturas en el registro (reducidas)
         if: ${{ !cancelled() }}
         run: |
-          for f in *.png; do echo "CAPTURA $f $(convert "$f" -resize 1170x -quality 72 jpg:- | base64 -w0)"; done
+          python3 -m pip install -q --break-system-packages pillow
+          python3 -c "
+          import base64, glob, io
+          from PIL import Image
+          for f in sorted(glob.glob('*.png')):
+              i = Image.open(f).convert('RGB'); i.thumbnail((1170, 1170)); b = io.BytesIO(); i.save(b, 'JPEG', quality=72)
+              print('CAPTURA', f, base64.b64encode(b.getvalue()).decode())"
       - name: Capturas
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
