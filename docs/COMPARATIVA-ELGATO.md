@@ -1,4 +1,4 @@
-# SDM Panel frente al Stream Deck de Elgato (sin programa en el ordenador)
+# SDM Panel frente al Stream Deck de Elgato
 
 Qué hace el Stream Deck de Elgato (software 7.x y su plugin de OBS) y cómo lo hace SDM Panel solo con el cable.
 
@@ -20,8 +20,8 @@ Qué hace el Stream Deck de Elgato (software 7.x y su plugin de OBS) y cómo lo 
 | Brillo, salvapantallas | ✅ | En el propio móvil |
 | Exportar/importar perfiles | ✅ | Editor desde el ordenador (`http://192.168.77.1`) → Copia de seguridad |
 | Chat de Twitch | ✅ (solo lectura) | Por el wifi del móvil |
-| Abrir programas y webs | ⚠️ | Sin nada instalado solo se puede tecleando en el buscador del sistema (pendiente de decidir) |
-| Perfiles inteligentes (cambian según la app activa) | ❌ | El ordenador no le dice al móvil qué app está delante |
+| Abrir programas y webs | ✅ | Con SDM Escritorio (la app opcional del ordenador) |
+| Perfiles inteligentes (cambian según la app activa) | ✅ | Con SDM Escritorio |
 | Acciones de Twitch con cuenta (clip, anuncio, marcador) | ❌ por ahora | Requiere iniciar sesión en Twitch (posible con código en twitch.tv/activate) |
 | Plugins de terceros (Spotify, Discord, Hue…) | ❌ | Necesitan programa en el ordenador; algunos se cubren con atajos/multimedia |
 | Diales del Stream Deck + | ❌ por ahora | Posible: teclas «deslizador» para el volumen de OBS |

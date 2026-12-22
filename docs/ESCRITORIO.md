@@ -8,8 +8,10 @@ El móvil funciona solo, sin instalar nada. **SDM Escritorio** añade lo que el 
 - **Perfiles automáticos**: una página se muestra sola cuando tienes delante una app (un juego, Photoshop…).
 - **Micrófono del ordenador**: silenciar/activar con una tecla.
 
-Consume muy poco: un solo ejecutable de ~2 MB, unos 5 MB de memoria y 0 % de CPU en reposo (sin ventana ni motor web;
-la salida de audio solo se abre mientras suena algo y la app activa solo se vigila si hay perfiles).
+- **OBS aunque el firewall no deje**: si el móvil no llega a OBS, la app le lleva la conexión por dentro del ordenador.
+
+Consume muy poco: un solo ejecutable de 2-4 MB y 0 % de CPU en reposo (sin ventana ni motor web; Windows y macOS avisan
+de los cambios de ventana, así que no se vigila nada, y la salida de audio solo está abierta mientras suena algo).
 
 ## Instalar (una vez)
 
@@ -33,7 +35,25 @@ No hay que configurar nada. Se actualiza sola (Windows y Linux; en Mac, descarga
 ## Si algo falla
 
 Registro: Windows `%LOCALAPPDATA%\SDM\sdm.log` · Mac `~/Library/Application Support/SDM/sdm.log` · Linux `~/.local/share/sdm/sdm.log`.
-Perfiles automáticos en Linux: solo con apps X11 (en Wayland, GNOME no dice qué app está delante).
+Perfiles automáticos en Ubuntu (Wayland): la app instala sola una pequeña extensión de GNOME; la primera vez hay que
+cerrar sesión y volver a entrar.
+
+## Mac: la primera vez
+
+1. **Accesorio nuevo**: si el Mac pregunta si permites conectar el accesorio, pulsa *Permitir*.
+2. **Asistente de teclado**: si se abre una ventana para «identificar el teclado», pulsa *Continuar* y, cuando pida cada
+   tecla, toca su botón en el editor (*Ajustes → Asistente de teclado del Mac*). Al final elige **ISO**. Así salen
+   bien `< > º ª \`.
+3. **Red local**: al abrir SDM, pulsa *Permitir*.
+
+El teclado del Mac tiene que estar en **Español - ISO** (*Ajustes del Sistema → Teclado → Fuentes de entrada*) para que
+las teclas de texto escriban bien los símbolos.
+
+## Pruebas
+
+Cada versión se prueba sola, antes de publicarse, en un Mac con Apple Silicon, un Windows y un Linux de verdad
+(`desktop/pruebas/`): instalar, conectar, abrir apps, sonido, micrófono, editor en Safari, ataques, consumo y
+desinstalar. Si algo falla en uno de los tres, no se publica.
 
 ## Editor en localhost
 

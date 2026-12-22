@@ -77,9 +77,12 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           curl -fsSL -o anterior.apk "https://github.com/$GITHUB_REPOSITORY/releases/download/panel-dev/sdm-panel.apk" || true
       - name: Probar
+        timeout-minutes: 15
         run: |
-          $ANDROID_HOME/emulator/emulator -avd movil -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 3 > emulador.log 2>&1 &
-          adb wait-for-device; for i in $(seq 1 90); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done; sleep 8
+          $ANDROID_HOME/emulator/emulator -accel-check || true; $ANDROID_HOME/emulator/emulator -list-avds
+          nohup $ANDROID_HOME/emulator/emulator -avd movil -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 3072 -cores 3 > emulador.log 2>&1 < /dev/null &
+          timeout 150 adb wait-for-device || { cat emulador.log; exit 1; }
+          for i in $(seq 1 90); do [ "$(timeout 10 adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done; tail -5 emulador.log; sleep 8
           python3 panel/pruebas/movil.py sdm-panel.apk anterior.apk
       - name: Capturas
         if: ${{ !cancelled() }}
