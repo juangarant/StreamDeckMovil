@@ -10,9 +10,9 @@ jobs:
     timeout-minutes: 12
     strategy:
       fail-fast: false
-      matrix: {parte: [permiso]}
+      matrix: {parte: [sitios]}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: bash tools/lab/lab.sh ${{ matrix.parte }}
+      - run: bash tools/lab/${{ matrix.parte }}.sh
