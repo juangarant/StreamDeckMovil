@@ -36,21 +36,29 @@ pub fn start() {
     let _ = std::thread::Builder::new().name("sdm-actualizar".into()).spawn(|| {
         std::thread::sleep(Duration::from_secs(60));
         loop {
-            if let Err(e) = check() {
-                crate::log::line(&format!("Actualización: {e}"));
-            }
-            std::thread::sleep(Duration::from_secs(6 * 3600));
+            // Si falla (sin internet, GitHub publicando…), se reintenta a los 10 minutos.
+            let wait = match check() {
+                Ok(()) => 3 * 3600,
+                Err(e) => {
+                    crate::log::line(&format!("Actualización: {e} (reintento en 10 min)"));
+                    600
+                }
+            };
+            std::thread::sleep(Duration::from_secs(wait));
         }
     });
 }
 
 fn fetch_text(url: &str) -> Result<String, String> {
-    let mut c = command("curl", &["-fsSL", "--max-time", "20", url]);
-    let out = c.output().or_else(|_| command("wget", &["-qO-", "--timeout=20", url]).output()).map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err("no se pudo consultar GitHub".into());
+    for c in [command("curl", &["-fsSL", "--max-time", "20", url]), command("wget", &["-qO-", "--timeout=20", url])] {
+        let mut c = c;
+        if let Ok(out) = c.output() {
+            if out.status.success() {
+                return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+            }
+        }
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Err("no se pudo consultar GitHub".into())
 }
 
 fn fetch_file(url: &str, dest: &Path) -> Result<(), String> {

@@ -131,6 +131,12 @@ class Local(private val ctx: Context) {
 
     /** Sonidos: suenan en el ordenador a través de OBS (así se oyen en el directo), no en el móvil. */
     private fun playSound(cfg: JSONObject, a: JSONObject) {
+        if (a.optBoolean("stop")) { // «Parar todos los sonidos»
+            if (!HidOut.netUp) { AgentLink.send(JSONObject().put("t", "stop_sounds")); return }
+            try { Obs.request(cfg, "StopSounds", null, true) } // también avisa a SDM Escritorio
+            catch (_: Exception) { AgentLink.send(JSONObject().put("t", "stop_sounds")) }
+            return
+        }
         val f = a.optString("file")
         if (f.isEmpty()) throw IllegalStateException("esta tecla no tiene sonido")
         // Rutas antiguas (de SDM Hub en el ordenador): se busca el archivo con el mismo nombre en el móvil.

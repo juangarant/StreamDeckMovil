@@ -302,6 +302,7 @@ class MainActivity : Activity() {
                 .put("update", JSONObject().put("latest", SelfUpdate.latest).put("state", SelfUpdate.state))
                 .put("app_version", appVersion()).put("app_name", packageManager.getPackageInfo(packageName, 0).versionName ?: "")
                 .put("build", appVersion().toString())
+                .put("saved", cfg().optLong("saved"))
         }
         override fun test(a: JSONObject): String? {
             if (hub && !local.isPhoneOnly(a)) {

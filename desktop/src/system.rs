@@ -17,6 +17,13 @@ pub fn spawn_detached(mut cmd: Command) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // sin ventana de consola
     }
+    // Sin la terminal de SDM: si no, el programa escribe en ella (y falla si se cierra).
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0); // sigue abierto aunque se cierre SDM o la terminal
+    }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     std::thread::spawn(move || {
         let _ = child.wait();

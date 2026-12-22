@@ -17,10 +17,16 @@ static RECENT: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 pub fn set_watch(on: bool) {
     WATCH.store(on, Ordering::Relaxed);
     if on {
-        START.call_once(|| {
-            let _ = std::thread::Builder::new().name("sdm-app-activa".into()).spawn(watch_loop);
-        });
+        start();
     }
+}
+
+/// Con el móvil conectado se apuntan las apps que usas (cada 1,5 s), para poder elegirlas en
+/// «Mostrar esta página al usar…» aunque aún no haya perfiles. Con perfiles, cada 0,4 s.
+pub fn start() {
+    START.call_once(|| {
+        let _ = std::thread::Builder::new().name("sdm-app-activa".into()).spawn(watch_loop);
+    });
 }
 
 pub fn recent() -> serde_json::Value {
@@ -32,9 +38,10 @@ fn watch_loop() {
     let mut last: Option<String> = None;
     let mut os = Os::new();
     loop {
-        if !WATCH.load(Ordering::Relaxed) {
+        let watch = WATCH.load(Ordering::Relaxed);
+        if !crate::link::is_connected() {
             last = None;
-            std::thread::sleep(Duration::from_millis(1000));
+            std::thread::sleep(Duration::from_millis(1500));
             continue;
         }
         if let Some((id, name)) = os.current() {
@@ -45,10 +52,15 @@ fn watch_loop() {
                     r.insert(0, (id.clone(), name.clone()));
                     r.truncate(20);
                 }
-                crate::link::send(&json!({ "t": "active", "app": id, "name": name }));
+                if watch {
+                    crate::link::send(&json!({ "t": "active", "app": id, "name": name }));
+                }
             }
         }
-        std::thread::sleep(Duration::from_millis(400));
+        if !watch {
+            last = None; // al activar los perfiles se manda la app actual
+        }
+        std::thread::sleep(Duration::from_millis(if watch { 400 } else { 1500 }));
     }
 }
 

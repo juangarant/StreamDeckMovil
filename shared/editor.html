@@ -231,6 +231,7 @@ kbd {
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 /* ---------- Dentro del móvil (SDM Panel): pantalla completa y hoja lateral */
 body.phone { font-size: 14px; }
+body.phone, body.phone *:not(input):not(textarea) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 body.phone header { padding: 6px 12px; gap: 8px; }
 body.phone .brand small { display: none; }
 body.phone .pages { padding: 6px 12px 0; }
@@ -404,6 +405,7 @@ const PHONE = /SDMPanel/.test(navigator.userAgent) || location.search.includes("
 if (PHONE) document.body.classList.add("phone");
 let build = "", pendingReload = false;
 let cfg = null, page = 0, editing = null, sheetMode = null, system = "", detected = null, appVer = "", appCode = 0, updInfo = null, hubOn = !PHONE, obsOn = !PHONE, obsLive = false, agentOn = false, agentInfo = {}, pcApps = null, pcRecent = null;
+let profilePick = null; // { page, msg, apps } del selector «Mostrar esta página al usar…»
 let history = [], histChars = 0, future = [], lastTag = null, lastTime = 0, saveTimer = null, obsCache = null;
 const $ = (s, el = document) => el.querySelector(s);
 const h = (tag, props = {}, ...kids) => {
@@ -457,6 +459,7 @@ function save() {
   saveTimer = setTimeout(async () => {
     cfg.saved = Date.now();
     const r = await api("PUT", "/api/config", cfg).catch(() => ({ error: "sin conexión con SDM Hub" }));
+    saveTimer = null;
     if (!r.ok) toast("No se ha podido guardar: " + r.error);
     else if (Date.now() > importantUntil) toast("Guardado ✓");
   }, 250);
@@ -464,6 +467,15 @@ function save() {
 async function status() {
   try {
     const s = await api("GET", "/api/status"); system = s.system;
+    if (s.saved && cfg && s.saved > (cfg.saved || 0) && !saveTimer && !$("#sheet").classList.contains("open")) {
+      const c = await api("GET", "/api/config").catch(() => null);
+      if (c && Array.isArray(c.pages) && c.pages.length && (c.saved || 0) > (cfg.saved || 0)) {
+        cfg = c; cfg.cols = cfg.cols || 6; cfg.rows = cfg.rows || 3;
+        for (const p of cfg.pages) p.keys = p.keys || [];
+        if (!cfg.pages[page]) page = 0;
+        render();
+      }
+    }
     if ("detected" in s) detected = s.detected;
     if (s.update) {
       const was = JSON.stringify(updInfo); updInfo = s.update;
@@ -935,15 +947,19 @@ function profileSection(p) {
   for (const id of list) card.append(h("div", { class: "row" }, h("span", { class: "grow" }, "🖥️ " + id),
     h("button", { class: "mini", style: "color:var(--red)", onclick: () => { change(() => { p.perfil = list.filter(x => x !== id); if (!p.perfil.length) delete p.perfil; }); drawSettings(true); } }, "Quitar")));
   const pick = h("div", {});
+  const pp = profilePick && profilePick.page === p ? profilePick : null;
+  if (pp && pp.msg) pick.append(h("p", { class: "note" }, pp.msg));
+  if (pp && pp.apps) {
+    const free = pp.apps.filter(x => !list.includes(x.id));
+    if (!free.length) pick.append(h("p", { class: "note" }, "Abre en el ordenador la app que quieras (un juego, Photoshop…), úsala unos segundos y vuelve a tocar «Añadir app»."));
+    else pick.append(h("p", { class: "note" }, "Apps que has usado hace poco:"), h("div", { class: "card" }, free.map(x => h("div", { class: "row pick", onclick: () => { change(() => { p.perfil = [...list, x.id]; }); profilePick = null; drawSettings(true); } },
+      h("span", { class: "grow" }, x.name), h("span", { class: "check", style: "opacity:1" }, "+")))));
+  }
   const add = h("button", { class: "btn", onclick: async () => {
-    pick.replaceChildren(h("p", { class: "note" }, "Leyendo las apps que has usado…"));
+    profilePick = { page: p, msg: "Leyendo las apps que has usado…" }; drawSettings(true);
     const r = await loadPc("recent");
-    pick.replaceChildren();
-    if (!r.ok) { pick.append(h("p", { class: "note" }, "⚠️ " + r.error)); return; }
-    const free = r.apps.filter(x => !list.includes(x.id));
-    if (!free.length) { pick.append(h("p", { class: "note" }, "Abre en el ordenador la app que quieras (un juego, Photoshop…), ponla delante y vuelve a tocar «Añadir»."));  return; }
-    pick.append(h("div", { class: "card" }, free.map(x => h("div", { class: "row pick", onclick: () => { change(() => { p.perfil = [...list, x.id]; }); drawSettings(true); } },
-      h("span", { class: "grow" }, x.name), h("span", { class: "check" }, "+")))));
+    profilePick = r.ok ? { page: p, apps: r.apps } : { page: p, msg: "⚠️ " + r.error };
+    drawSettings(true);
   } }, "+ Añadir app");
   if (!list.length) card.append(h("div", { class: "row" }, h("span", { class: "grow", style: "color:var(--muted)" }, "Ninguna: esta página no cambia sola.")));
   return h("div", { class: "section" }, h("label", {}, "Mostrar esta página al usar…"), card, agentOn ? add : pcNeeded(), pick,
@@ -977,7 +993,7 @@ function describeAction(st) {
   if (st.type === "media") { const m = MEDIA.find(m => m.k === st.key); return m ? m.n : "Multimedia"; }
   if (st.type === "hotkey") return "Atajo · " + (st.keys || "—");
   if (st.type === "text") return "Texto · " + (st.text || "").slice(0, 24);
-  if (st.type === "sound") return "Sonido · " + (st.file || "—").split(/[\\/]/).pop();
+  if (st.type === "sound") return st.stop ? "Parar todos los sonidos" : "Sonido · " + (st.file || "—").split(/[\\/]/).pop();
   if (st.type === "page") return st.to === "back" ? "Volver a la página anterior" : "Ir a la página " + st.to;
   const c = CATS.find(c => c.id === st.type); return c ? c.name : st.type;
 }
@@ -1115,12 +1131,15 @@ function actionDetail(k) {
     p => upd(() => { if (p.idx === "back") { k.action.to = "back"; k.label = "Atrás"; k.icon = "⬅️"; } else { k.action.to = p.idx + 1; k.label = p.n; k.icon = k.icon || "➡️"; } })),
     h("p", { class: "note" }, "El cambio de página ocurre en el propio móvil, al instante."));
   if (a.type === "sound") {
+    const modes = pickList([{ m: "play", n: "Reproducir un sonido", i: "🔔" }, { m: "stop", n: "Parar todos los sonidos", i: "⏹️" }],
+      o => (a.stop ? "stop" : "play") === o.m, o => upd(() => { if (o.m === "stop") { k.action.stop = true; if (auto.has(k.label || "") || !k.label) k.label = "Parar sonidos"; } else delete k.action.stop; }));
+    if (a.stop) return h("div", {}, modes, h("p", { class: "note" }, "Corta al momento todos los sonidos que estén sonando (por el ordenador y por OBS)."));
     const file = h("input", { type: "file", accept: "audio/*", style: "display:none", onchange: async e => {
       const f = e.target.files[0]; if (!f) return; toast("Subiendo…");
       const r = await fetch("/api/upload?name=" + encodeURIComponent(f.name), { method: "POST", headers: { "X-SDM": "1" }, body: f }).then(x => x.json());
       if (r.ok) upd(() => { k.action.file = r.file; if (auto.has(k.label || "")) k.label = f.name.replace(/\.[^.]+$/, "").slice(0, 20); }); else toast("⚠️ " + r.error);
     } });
-    return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" },
+    return h("div", {}, modes, h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" },
       h("span", { class: "grow" }, a.file ? "🔔 " + a.file.split(/[\\/]/).pop() : "Ningún sonido elegido"),
       h("button", { class: "mini", onclick: () => file.click() }, a.file ? "Cambiar" : "Elegir sonido…"), file)),
       h("p", { class: "note" }, PHONE ? (agentOn ? "MP3, WAV u OGG. Suena por la salida de audio del ordenador (tus auriculares), como la Soundboard de Elgato. Si la app del ordenador no está, suena a través de OBS. " : "") + "MP3, WAV u OGG. Suena en el ordenador a través de OBS: se oye en tus auriculares y en el directo. La primera vez el móvil crea en OBS la fuente «🔊 Sonidos del móvil (SDM Panel)» en todas tus escenas (solo audio, no se ve). No la borres." +
@@ -1169,7 +1188,7 @@ function multiDetail(k) {
     if (st.type === "text") return "Texto · " + (st.text || "").slice(0, 24);
     if (st.type === "url") return "Web · " + (st.url || "—");
     if (st.type === "command") return "Programa · " + (st.command || "—");
-    if (st.type === "sound") return "Sonido · " + (st.file || "—").split(/[\\/]/).pop();
+    if (st.type === "sound") return st.stop ? "Parar todos los sonidos" : "Sonido · " + (st.file || "—").split(/[\\/]/).pop();
     return st.type;
   };
   const list = h("div", { class: "card steps" });

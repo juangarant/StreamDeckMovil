@@ -102,6 +102,7 @@ fn session(s: TcpStream) {
             connected = true;
             CONNECTED.store(true, std::sync::atomic::Ordering::Relaxed);
             crate::log::line("Conectado con el móvil");
+            crate::active::start();
             // Desde aquí, el móvil manda «ping» cada 10 s: si en 25 s no llega nada, la conexión está muerta.
             let _ = r.get_ref().set_read_timeout(Some(Duration::from_secs(25)));
         }
