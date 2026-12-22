@@ -4,7 +4,7 @@
 El emulador no tiene Magisk ni cable USB: aquí se comprueba que la app se actualiza sin perder nada, arranca,
 dibuja, abre el editor, no gasta en reposo y que los programas que se ejecutan con root escriben lo que deben.
 """
-import http.client, json, os, re, subprocess, sys, time
+import http.client, json, os, re, subprocess, sys, threading, time
 
 NEW, OLD = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 and os.path.exists(sys.argv[2]) else None)
 PKG, bad = "org.sdm.panel", []
@@ -26,6 +26,14 @@ def ready(t=40):
 def shot(n): open(n, "wb").write(adb("exec-out", "screencap", "-p", raw=True))
 def pid(): return sh(f"pidof {PKG}")
 def start(): return sh(f"am start -W -n {PKG}/.MainActivity")
+def hid(orders, want, n):
+    """El escritor del teclado, con la entrada abierta hasta que conteste n veces: así funciona en el móvil (al cerrársela, termina sin esperar a nada)."""
+    p = subprocess.Popen(["adb", "shell", f"CLASSPATH={apk} app_process /system/bin {PKG}.RootHid /data/local/tmp/k /data/local/tmp/m"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    limit = threading.Timer(20, p.kill); limit.start(); out = ""; p.stdin.write(orders); p.stdin.flush()
+    for l in p.stdout:
+        out += l.decode().strip() + " "
+        if out.count(want) >= n: break
+    p.stdin.close(); p.wait(); limit.cancel(); return out
 
 adb("logcat", "-c")
 print("—", sh("getprop ro.build.fingerprint"))
@@ -76,11 +84,10 @@ print("— Editor en el móvil"); tap(200, 1050); time.sleep(6); shot("editor.pn
 print("— Programas con root"); apk = sh(f"pm path {PKG}").replace("package:", "")
 sh("mount -t tmpfs t /sys/class/udc && mkdir /sys/class/udc/x && echo configured > /sys/class/udc/x/state")  # como con el cable puesto
 sh("rm -f /data/local/tmp/k /data/local/tmp/m; touch /data/local/tmp/k /data/local/tmp/m")
-r = subprocess.run(["adb", "shell", f"CLASSPATH={apk} app_process /system/bin {PKG}.RootHid /data/local/tmp/k /data/local/tmp/m"], input=b"kbd 0800060000000000\ns 30\nkbd 0000000000000000\nmedia e900\nbasura\nkbd zz\n", capture_output=True, timeout=30)
-out = r.stdout.decode(); k = sh("xxd -p /data/local/tmp/k || od -An -tx1 /data/local/tmp/k").replace(" ", ""); check("READY" in out, "el escritor del teclado arranca", out.split("\n")[0]); check(out.count("__OK__") >= 2, "escribe las pulsaciones", (out.replace("\n", " ")[:120], k))
+out = hid(b"kbd 0800060000000000\ns 30\nkbd 0000000000000000\nmedia e900\nbasura\nkbd zz\n", "__OK__", 3); k, m = (sh(f"xxd -p /data/local/tmp/{x} 2>/dev/null || od -An -tx1 /data/local/tmp/{x}").replace(" ", "") for x in "km")
+check("READY" in out, "el escritor del teclado arranca", out[:90]); check(out.count("__OK__") == 3 and k == "0" * 16 and m == "e900", "escribe las pulsaciones y suelta la tecla", (out[:120], k, m))
 sh("echo 'not attached' > /sys/class/udc/x/state; rm /data/local/tmp/k; touch /data/local/tmp/k")
-r = subprocess.run(["adb", "shell", f"CLASSPATH={apk} app_process /system/bin {PKG}.RootHid /data/local/tmp/k /data/local/tmp/m"], input=b"kbd 0800060000000000\ns 300\n", capture_output=True, timeout=30)
-check(b"sin ordenador" in r.stdout and sh("wc -c < /data/local/tmp/k") == "0", "sin cable no toca el teclado USB", r.stdout.decode().replace("\n", " ")[:90])
+out = hid(b"kbd 0800060000000000\n", "__ERR__", 1); check("sin ordenador" in out and sh("wc -c < /data/local/tmp/k") == "0", "sin cable no toca el teclado USB", out[:90])
 p = subprocess.Popen(["adb", "shell", f"CLASSPATH={apk} timeout 8 app_process /system/bin {PKG}.RootDhcp lo /data/local/tmp/so"], stdout=subprocess.PIPE); time.sleep(6); p.terminate(); check(b"DHCP escuchando" in p.stdout.read(), "el servidor de direcciones arranca")
 lg = sh("cat /data/data/org.sdm.panel/files/sdm.log"); print("  registro:\n" + "\n".join("    " + l for l in lg.splitlines()[-14:]))
 crash = sh("logcat -d -b crash | grep -A12 org.sdm.panel"); check(not crash, "ningún cierre inesperado", crash[:900])
