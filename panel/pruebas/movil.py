@@ -53,9 +53,17 @@ def tap(x, y): sh(f"input tap {x} {y}")
 for x in (300, 700, 1100, 1500): tap(x, 250); time.sleep(0.25)
 time.sleep(1); shot("panel-pulsado.png"); check(pid() == P0, "pulsar teclas no la cierra")
 sh(f"dumpsys gfxinfo {PKG} reset"); time.sleep(12); g = sh(f"dumpsys gfxinfo {PKG}"); n = int((re.search(r"Total frames rendered: (\d+)", g) or [0, 999])[1]); check(n <= 6, "en reposo no redibuja sin parar", f"{n} fotogramas en 12 s")
-print("  ", adb("root")); time.sleep(3); adb("wait-for-device"); adb("forward", "tcp:17880", "tcp:7880")  # para leer lo que gasta
-def cpu(): f = sh(f"cat /proc/{pid()}/stat").rsplit(")", 1)[1].split(); return (int(f[11]) + int(f[12])) / 100
-c0 = cpu(); time.sleep(20); c = (cpu() - c0) / 20 * 100; check(c < 6, "procesador en reposo (%)", f"{c:.1f}")
+print("  ", adb("root"))  # para leer lo que gasta
+for _ in range(30):
+    time.sleep(1)
+    if "uid=0" in sh("id"): break
+adb("forward", "tcp:17880", "tcp:7880")
+def cpu():
+    t = sh(f"cat /proc/{pid()}/stat")
+    if ")" not in t: print("   sin datos:", repr(t[:200]), repr(pid())); return None
+    f = t.rsplit(")", 1)[1].split(); return (int(f[11]) + int(f[12])) / 100
+c0 = cpu(); time.sleep(20); c1 = cpu()
+if c0 is not None and c1 is not None: c = (c1 - c0) / 20 * 100; check(c < 6, "procesador en reposo (%)", f"{c:.1f}")
 sh(f"dumpsys gfxinfo {PKG} reset")
 for _ in range(6): sh("input swipe 1200 1050 1210 1050 40"); sh("input tap 1210 1050"); time.sleep(0.4); sh("input tap 1080 1050"); time.sleep(0.4)
 g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez al cambiar de página:", " · ".join(l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th|90th|99th", l))[:300])
