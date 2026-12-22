@@ -42,6 +42,13 @@ fn program(dir: &Path, build: u32) -> PathBuf {
     dir.join(build.to_string()).join("sdm-escritorio")
 }
 
+/// El programa que trae la app. Es un archivo aparte dentro de ella: si fuese el mismo, macOS lo tomaría por
+/// otra app al preguntar por la red local («sdm-escritorio» en vez de «SDM», y sin explicar para qué es).
+fn own(app: &Path) -> PathBuf {
+    let helper = app.parent().and_then(Path::parent).map(|contents| contents.join("Helpers/sdm-escritorio"));
+    helper.filter(|p| p.is_file()).unwrap_or_else(|| app.to_path_buf())
+}
+
 /// Carpeta de una versión que se probó y no funcionaba.
 fn set_aside(dir: &Path, build: u32) -> PathBuf {
     dir.join(format!("{build}.mal"))
@@ -115,7 +122,7 @@ fn supervise(mine: u32, me: &Path, mut args: Vec<String>) -> i32 {
         if fails.0 != build {
             fails = (build, 0);
         }
-        let exe = newer.map_or_else(|| me.to_path_buf(), |b| program(&dir, b));
+        let exe = newer.map_or_else(|| own(me), |b| program(&dir, b));
         let t = Instant::now();
         let r = Command::new(exe).args(&args).env(APP, me).stdin(Stdio::piped()).spawn().and_then(|mut c| {
             if let Ok(mut talk) = TALK.lock() {

@@ -100,7 +100,7 @@ if RELAY:
     ps = [l.split(None, 3) for l in sh("ps", "-axo", "pid=,ppid=,rss=,comm=").splitlines()]; p = copies()[0]; boss = next((int(b) for a, b, _, _ in ps if int(a) == p), 0)
     print("  · memoria de la app mientras espera (MB):", next((f"{int(r) / 1024:.1f}" for a, _, r, _ in ps if int(a) == boss), "?"))
     if SYS == "mac": print("  · la que es solo suya (app y programa):", re.findall(r"(\d+)\s+(\S+)\s*$", sh("top", "-l", "1", "-stats", "pid,mem", "-pid", str(boss)), re.M)[-1:], re.findall(r"(\d+)\s+(\S+)\s*$", sh("top", "-l", "1", "-stats", "pid,mem", "-pid", str(p)), re.M)[-1:])
-    os.kill(p, 11); time.sleep(3); check(hello() == BUILD, "si el programa se cae, se abre otra vez solo"); time.sleep(1)
+    os.kill(p, 6); check(hello() == BUILD, "si el programa se cae, se abre otra vez solo"); time.sleep(1); check(len(copies()) == 1 and copies() != [p], "y es otro", [p, copies()])
     boss = next((int(b) for a, b in (l.split() for l in sh("ps", "-axo", "pid=,ppid=").splitlines()) if int(a) == copies()[0]), 0)
     if SYS == "linux": os.kill(boss, 10); time.sleep(1); check("otra vez: ya estaba funcionando" in new(), "si se abre otra vez, lo dice")
     os.kill(boss, 9); time.sleep(1.5); check(not copies(), "si se cierra la app, se cierra su programa", copies())

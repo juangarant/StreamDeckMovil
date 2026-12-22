@@ -54,19 +54,20 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           cargo build --release --locked --target aarch64-apple-darwin
           cargo build --release --locked --target x86_64-apple-darwin
-          mkdir -p SDM.app/Contents/MacOS SDM.app/Contents/Resources
+          mkdir -p SDM.app/Contents/MacOS SDM.app/Contents/Helpers SDM.app/Contents/Resources
           cp ../assets/icono/sdm.icns SDM.app/Contents/Resources/sdm.icns
           lipo -create -output SDM.app/Contents/MacOS/sdm-escritorio \
             target/aarch64-apple-darwin/release/sdm-escritorio target/x86_64-apple-darwin/release/sdm-escritorio
-          # El programa suelto, para las actualizaciones: la app instalada lo descarga y lo abre (launcher.rs).
+          # El programa suelto: va dentro de la app y se publica para las actualizaciones (launcher.rs).
           cp SDM.app/Contents/MacOS/sdm-escritorio ../sdm-escritorio-mac
           codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - ../sdm-escritorio-mac
           codesign --verify --strict --verbose=2 ../sdm-escritorio-mac
+          cp ../sdm-escritorio-mac SDM.app/Contents/Helpers/sdm-escritorio
           sed "s/COMPILACION/$SDM_BUILD/" mac/Info.plist > SDM.app/Contents/Info.plist
           plutil -lint SDM.app/Contents/Info.plist
           # «runtime»: macOS no deja que otro programa meta código dentro de la app.
           codesign --force --options runtime -s - SDM.app
-          codesign --verify --strict --verbose=2 SDM.app
+          codesign --verify --strict --deep --verbose=2 SDM.app
           ditto -c -k --keepParent SDM.app ../${{ matrix.out }}
       - name: Pruebas sueltas
         working-directory: desktop
@@ -88,8 +89,10 @@ jobs:
           mkdir -p ../prueba
           if [ "$RUNNER_OS" = "macOS" ]; then
             cargo build --release --locked --target aarch64-apple-darwin
-            cp -R SDM.app ../prueba/SDM.app; cp target/aarch64-apple-darwin/release/sdm-escritorio ../prueba/SDM.app/Contents/MacOS/
-            codesign --force --options runtime -s - ../prueba/SDM.app
+            cp -R SDM.app ../prueba/SDM.app; cd ../prueba/SDM.app/Contents
+            for d in MacOS Helpers; do cp "$OLDPWD/target/aarch64-apple-darwin/release/sdm-escritorio" $d/; done
+            codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - Helpers/sdm-escritorio
+            codesign --force --options runtime -s - ../../SDM.app
           else
             cargo build --release --locked; cp target/release/sdm-escritorio* ../prueba/
           fi
@@ -101,6 +104,7 @@ jobs:
           sudo ifconfig lo0 alias 127.0.0.2
           defaults write -g AppleLanguages -array es-ES en; defaults write -g AppleLocale es_ES # como un Mac en español
           ditto -x -k ${{ matrix.out }} /Applications
+          sudo xattr -dr com.apple.quarantine /Applications/Firefox.app # como si ya se hubiese abierto alguna vez
           SDM_RAPIDA=1 python3 desktop/pruebas/prueba.py /Applications/SDM.app/Contents/MacOS/sdm-escritorio
           bash desktop/pruebas/cable.sh /Applications/SDM.app/Contents/MacOS/sdm-escritorio
       - name: "Mac: que arranque sin ir frenada"
