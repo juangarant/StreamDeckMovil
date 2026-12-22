@@ -43,12 +43,20 @@ fun dhcp() {
     val r = java.util.Random(1); var ex = 0; repeat(200_000) { val m = req(t(1), 55 to mac); val n = ByteArray(r.nextInt(60)).also { r.nextBytes(it) }; val z = m.copyOf(240) + n; try { h.invoke(RootDhcp, s, z, "x0") } catch (_: Exception) { ex++ } }
     check(ex == 0, "200.000 paquetes con basura", "$ex fallos"); if (bad > 0) System.exit(1)
 }
+/** El panel tiene que dibujar lo mismo que enseña el editor: páginas, teclas, sitios, tamaños y a dónde llevan. (Sin las imágenes: aquí no se pueden abrir.) */
+fun distinto(json: JSONObject): String? {
+    val d = Deck.parse(json.toString().replace("base64,", "")); val ps = json.getJSONArray("pages"); if (d.cols != json.getInt("cols") || d.rows != json.getInt("rows") || d.pages.size != ps.length()) return "${d.cols}x${d.rows}, ${d.pages.size} páginas"
+    for (i in 0 until ps.length()) { val p = ps.getJSONObject(i); val ks = p.getJSONArray("keys"); val pg = d.pages[i]; if (pg.isFolder != p.optBoolean("folder") || pg.keys.size != ks.length()) return "página $i: ${pg.keys.size} teclas de ${ks.length()}"
+        for (j in 0 until ks.length()) { val k = ks.getJSONObject(j); val q = pg.keys[j]; val a = k.optJSONObject("action"); val t = a?.optString("type")
+            if (q.pos != k.getInt("pos") || q.w != k.optInt("w", 1) || q.h != k.optInt("h", 1) || q.label != k.optString("label") || (t == "folder") != (q.folderPage != null) || (t == "folder" && !d.pages[q.folderPage!!].isFolder) || (t == "page" && a.has("to") && a.get("to") != "back" && d.pages[q.gotoPage!!].isFolder)) return "página $i: $k" } }
+    return null
+}
 fun editor(port: Int) {
     val d = File(System.getProperty("java.io.tmpdir"), "sdm-ed").apply { mkdirs() }
     var cfg = """{"version":1,"saved":1,"cols":5,"rows":3,"iconos_lucide":1,"pages":[{"name":"Inicio","keys":[]},{"name":"Dos","keys":[]}]}"""
     var n = 0
     EditorServer(Ctx(d), object : EditorServer.Api {
-        override fun config() = cfg; override fun saveConfig(json: JSONObject): String? { cfg = json.toString(); return null }
+        override fun config() = cfg; override fun saveConfig(json: JSONObject): String? { cfg = json.toString(); try { distinto(json)?.let { println("PANEL DISTINTO: $it") } } catch (e: Exception) { println("(rara: $e)") }; return null }
         override fun status() = JSONObject("""{"connected":true,"phone":true,"hid":true,"net":true,"obs":true,"system":"Darwin","detected":"mac","app_version":170,"update":{"latest":170,"state":""},"agent":{"connected":true,"os":"mac","version":"0.1.0","build":14}}""").put("saved", JSONObject(cfg).optLong("saved"))
         override fun test(a: JSONObject): String? { println("PRUEBA $a"); return null }
         override fun obs() = JSONObject("""{"scenes":["A"],"inputs":["Mic"],"filters":{}}"""); override fun setCounter(id: String, value: Int) {}

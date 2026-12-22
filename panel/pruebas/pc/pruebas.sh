@@ -21,7 +21,7 @@ toques() { java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -cp "vista:stubs:o
 con_obs() { python3 "$AQUI/obs_falso.py" 127.0.0.3 & O=$!; sleep 1; movil obs; r=$?; kill $O; return $r; }
 # El editor de verdad (EditorServer) y Chrome, en una red aparte: así caben varios a la vez, todos en el puerto 7880.
 chrome() { mkdir -p "tmp-$1"; ip link set lo up; TMPDIR="$T/tmp-$1" JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$T/tmp-$1" movil editor 7880 > "editor-$1.log" 2>&1 & E=$!
-  for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:7880/ && break; sleep 0.25; done; (cd "$AQUI" && node "$1.js"); r=$?; pkill -P $E; kill $E 2>/dev/null; return $r; }
+  for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:7880/ && break; sleep 0.25; done; (cd "$AQUI" && node "$1.js"); r=$?; [ "$1" != azar ] || ! grep -m3 "PANEL DISTINTO" "editor-$1.log" || r=1; pkill -P $E; kill $E 2>/dev/null; return $r; }
 export -f movil chrome; export AQUI RAIZ STD JAR T
 # Varias a la vez, cada una con su registro, y después se enseñan en orden.
 declare -A P; lanza() { "${@:2}" > "paso-$1.log" 2>&1 & P[$1]=$!; }
