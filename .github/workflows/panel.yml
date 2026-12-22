@@ -33,6 +33,11 @@ jobs:
       - name: Compilar
         working-directory: panel
         run: gradle assembleRelease --no-daemon && cp app/build/outputs/apk/release/app-release.apk ../sdm-panel.apk
+      - name: Lint (temporal)
+        working-directory: panel
+        run: |
+          gradle lintRelease --no-daemon > lint.log 2>&1 || true; tail -30 lint.log
+          find app/build -name 'lint-results*' | head; cat $(find app/build -name 'lint-results*.txt' | head -1)
       - name: Guardar el APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
