@@ -80,39 +80,12 @@ end run
 X
 }
 if [ "${1:-}" = permiso ]; then
+  swiftc -O -o $L/dedo ../tools/lab/dedo.swift || exit 1
   echo "— Se pulsa «No permitir»"; open $A; sleep 7; pkill -x osascript; osascript -e 'tell application "System Events" to tell process "UserNotificationCenter" to click (first button of window 1 whose name is "Don’t Allow" or name is "Don'"'"'t Allow" or name is "No permitir")'
   for i in $(seq 1 30); do grep -q "falta el permiso" "$D/sdm.log" && break; sleep 1; done; echo "  avisa tras $i s"; sleep 1; menu ""; sleep 1; foto menu; osascript -e 'tell application "System Events" to key code 53'; sleep 1; menu "Darle permiso"; sleep 6; foto ajustes
-  echo "— Sitios de Ajustes"; (perl -e 'alarm 60; exec @ARGV' osascript -e 'tell application "System Settings" to get name of every anchor of pane id "com.apple.settings.PrivacySecurity.extension"' > $L/sitios 2>&1 &); sleep 4
-  osascript -e 'tell application "System Events" to tell process "UserNotificationCenter" to click button "Permitir" of window 1'; for i in $(seq 1 15); do [ -s $L/sitios ] && break; sleep 1; done; cat $L/sitios
-  for u in $(tr ',' '\n' < $L/sitios | tr -d ' ' | grep -i "local\|network"); do open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?$u"; echo "  $u: $?"; sleep 4; foto "sitio-$u"; done
-  tocar() { perl -e 'alarm 70; exec @ARGV' osascript - "$1" "$2" <<'X'
-on run argv
-  set r to ""
-  tell application "System Events" to tell process "System Settings"
-    repeat with e in (entire contents of window 1)
-      try
-        set c to (class of e) as text
-        set t to ""
-        repeat with q in {"name", "description", "value", "title"}
-          try
-            if (q as text) is "name" then set t to t & " " & (name of e)
-            if (q as text) is "description" then set t to t & " " & (description of e)
-            if (q as text) is "value" then set t to t & " " & (value of e)
-          end try
-        end repeat
-        if t contains (item 1 of argv) or c is "checkbox" then set r to r & "     " & c & ":" & t & linefeed
-        if t contains (item 1 of argv) and c is (item 2 of argv) then
-          click e
-          return r & "  pulsado"
-        end if
-      end try
-    end repeat
-  end tell
-  return r
-end run
-X
-  }
-  echo "— Se busca «Red local» a mano"; tocar "Red local" button; sleep 3; foto red-local; echo "— Se activa"; tocar "SDM" checkbox; sleep 1
+  echo "— Se busca «Red local» y se activa"; leer() { screencapture -x $L/p.png; $L/dedo leer $L/p.png; }
+  for i in 1 2 3 4 5 6; do p=$(leer | grep -i "Red local$" | tail -1); [ -n "$p" ] && break; $L/dedo bajar 717 512 200; sleep 1; done; echo "  $p"; $L/dedo pulsar ${p%% Red*}; sleep 4; foto red-local
+  leer | sed 's/^/     /' | tail -25; y=$(leer | awk '$1 > 420 && $3 == "SDM" {print $2; exit}'); echo "  SDM en $y"; $L/dedo pulsar 948 $y; date -u +"  pulsado a las %T"
   espera '"build":1' 30 0 "conecta al dar el permiso"; foto activado; menu ""; sleep 1; foto menu2; echo "######## registro"; cat "$D/sdm.log"; exit 0
 fi
 P2="$D/versiones/2/SDM"; programa() { pgrep -x SDM | tail -1; }
