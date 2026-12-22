@@ -59,6 +59,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      ANDROID_AVD_HOME: /home/runner/avd
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -73,7 +75,7 @@ jobs:
           T=$ANDROID_HOME/cmdline-tools/latest/bin
           yes | $T/sdkmanager --licenses > /dev/null || true
           $T/sdkmanager "platform-tools" "emulator" "system-images;android-34;default;x86_64" | tail -1
-          echo no | $T/avdmanager create avd -n movil -k "system-images;android-34;default;x86_64" --force
+          mkdir -p "$ANDROID_AVD_HOME"; echo no | $T/avdmanager create avd -n movil -k "system-images;android-34;default;x86_64" --force
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           curl -fsSL -o anterior.apk "https://github.com/$GITHUB_REPOSITORY/releases/download/panel-dev/sdm-panel.apk" || true
       - name: Probar
