@@ -1,13 +1,16 @@
 package org.sdm.panel
 
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import java.io.BufferedReader
-import java.io.FileOutputStream
+import java.io.File
 import java.io.InputStreamReader
 import java.util.concurrent.LinkedBlockingQueue
 import kotlin.concurrent.thread
 
 /**
- * Escritor de pulsaciones con root, siempre abierto: escribe cada informe directamente en el teclado USB
+ * Escritor de pulsaciones con root, siempre en marcha: escribe cada informe directamente en el teclado USB
  * (/dev/hidgN), sin lanzar un comando por tecla. Lo arranca HidOut:
  *   CLASSPATH=<apk> app_process /system/bin org.sdm.panel.RootHid /dev/hidg0 /dev/hidg1
  * Órdenes por la entrada (una por línea):  «kbd <hex>», «media <hex>», «s <ms>» (pausa).
@@ -16,9 +19,8 @@ import kotlin.concurrent.thread
  * para que una tecla atascada nunca bloquee las siguientes.
  */
 object RootHid {
-    private class Dev(val name: String, path: String) {
+    private class Dev(val name: String, val path: String) {
         val q = LinkedBlockingQueue<Any>() // ByteArray = informe; Long = pausa en ms
-        val out = FileOutputStream(path)
         @Volatile var busySince = 0L
         @Volatile var warned = false
     }
@@ -29,10 +31,9 @@ object RootHid {
     @JvmStatic
     fun main(args: Array<String>) {
         val devs = HashMap<String, Dev>()
-        try {
-            devs["kbd"] = Dev("kbd", args.getOrElse(0) { "/dev/hidg0" })
-            devs["media"] = Dev("media", args.getOrElse(1) { "/dev/hidg1" })
-        } catch (e: Exception) { say("__FAIL__ ${e.message}"); return }
+        devs["kbd"] = Dev("kbd", args.getOrElse(0) { "/dev/hidg0" })
+        devs["media"] = Dev("media", args.getOrElse(1) { "/dev/hidg1" })
+        for (d in devs.values) if (!File(d.path).exists()) { say("__FAIL__ no existe ${d.path}"); return }
         for (d in devs.values) thread(isDaemon = true, name = "hid-${d.name}") { writer(d) }
         // Vigilante: un informe que lleva más de 2 s sin salir = el ordenador no lo recoge.
         thread(isDaemon = true, name = "hid-vigia") {
@@ -68,6 +69,37 @@ object RootHid {
         System.exit(0)
     }
 
+    /** Controlador USB del móvil: su «state» dice si hay un ordenador con el USB listo. */
+    private val udc: File? = File("/sys/class/udc").listFiles()?.firstOrNull()
+
+    private fun attached(): Boolean = try {
+        udc == null || File(udc, "state").readText().trim() == "configured"
+    } catch (_: Exception) { true }
+
+    /**
+     * Abre, escribe y cierra en cada informe: el teclado USB nunca se queda abierto. En el núcleo de este
+     * móvil, si Android desmonta el USB (al desenchufar el cable) mientras el archivo está abierto, al
+     * cerrarlo después el móvil se cuelga y se reinicia. Sin bloqueo: si el ordenador aún no ha recogido
+     * el informe anterior, se reintenta cada milisegundo (como mucho 1,5 s).
+     */
+    private fun send(path: String, rep: ByteArray) {
+        val until = System.currentTimeMillis() + 1500
+        while (true) {
+            val fd = Os.open(path, OsConstants.O_WRONLY or OsConstants.O_NONBLOCK or OsConstants.O_CLOEXEC, 0)
+            try {
+                Os.write(fd, rep, 0, rep.size)
+                return
+            } catch (e: ErrnoException) {
+                if (e.errno != OsConstants.EAGAIN) throw e
+                if (System.currentTimeMillis() > until) throw IllegalStateException("el ordenador no recoge las pulsaciones")
+            } finally {
+                Os.close(fd)
+            }
+            Thread.sleep(1)
+            if (!attached()) throw IllegalStateException("sin ordenador conectado")
+        }
+    }
+
     private fun writer(d: Dev) {
         while (true) {
             val item = d.q.take()
@@ -75,7 +107,12 @@ object RootHid {
             val rep = item as ByteArray
             d.busySince = System.currentTimeMillis()
             try {
-                d.out.write(rep)
+                if (!attached()) {
+                    d.q.clear() // sin ordenador: lo pendiente se descarta (no se toca el teclado USB)
+                    say("__ERR__ ${d.name} sin ordenador conectado")
+                    continue
+                }
+                send(d.path, rep)
                 say("__OK__")
             } catch (e: Exception) {
                 say("__ERR__ ${d.name} ${e.message}")

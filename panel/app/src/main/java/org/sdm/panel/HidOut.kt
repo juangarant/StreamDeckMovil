@@ -270,7 +270,7 @@ object HidOut {
         }
         reports.forEachIndexed { i, r ->
             if (pause && i > 0) sb.append("sleep 0.03\n")
-            sb.append("timeout 2 sh -c \"printf '")
+            sb.append("timeout 1 sh -c \"printf '")
             for (b in r) sb.append('\\').append(String.format("%03o", b.toInt() and 0xFF))
             sb.append("' > ").append(path).append("\" 2>/dev/null && echo __OK__ || echo \"__ERR__ $dev ")
             sb.append(r.joinToString("") { String.format("%02x", it.toInt() and 0xFF) }).append("\"\n")
