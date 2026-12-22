@@ -96,7 +96,7 @@ object RootHid {
                 Os.close(fd)
             }
             Thread.sleep(1)
-            if (!attached()) throw IllegalStateException("sin ordenador conectado")
+            if (!attached()) throw IllegalStateException(HidOut.NO_HOST)
         }
     }
 
@@ -109,7 +109,7 @@ object RootHid {
             try {
                 if (!attached()) {
                     d.q.clear() // sin ordenador: lo pendiente se descarta (no se toca el teclado USB)
-                    say("__ERR__ ${d.name} sin ordenador conectado")
+                    say("__ERR__ ${d.name} ${HidOut.NO_HOST}")
                     continue
                 }
                 send(d.path, rep)

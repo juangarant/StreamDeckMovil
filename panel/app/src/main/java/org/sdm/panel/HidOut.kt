@@ -148,7 +148,9 @@ object HidOut {
 
     /** Una pulsación no llegó; si fallan varias seguidas, el teclado USB se reengancha solo. */
     private fun writeFailed(line: String) {
-        if (!hostAttached()) { errors = 0; problem = "El móvil no está conectado al ordenador"; return }
+        // Sin ordenador no es un fallo del teclado: no se cuenta ni se reengancha el USB. Lo comprueba
+        // quien escribe, con root: Android no deja a la app leer /sys/class/udc.
+        if (line.contains(NO_HOST)) { errors = 0; problem = "El móvil no está conectado al ordenador"; return }
         problem = "Una pulsación no llegó al ordenador ($line)"
         // El ordenador no recoge las pulsaciones (p. ej. Windows la primera vez): se reengancha.
         if (++errors >= 4 && System.currentTimeMillis() - lastForce > 20_000) {
@@ -158,11 +160,8 @@ object HidOut {
         }
     }
 
-    /** ¿Hay un ordenador al otro lado del cable con el USB listo? (estado del controlador USB). */
-    fun hostAttached(): Boolean = try {
-        val st = File("/sys/class/udc").listFiles()?.firstOrNull()?.let { File(it, "state").readText().trim() }
-        st == null || st == "configured"
-    } catch (_: Exception) { true }
+    /** Motivo que dan RootHid y el método normal cuando no hay un ordenador al otro lado del cable. */
+    const val NO_HOST = "sin ordenador conectado"
 
     // ---------------------------------------------------------------- escritor rápido (RootHid)
 
@@ -255,9 +254,6 @@ object HidOut {
      * no bloquea las pulsaciones siguientes y queda anotado en el registro. pause = pausa entre pulsar y soltar.
      */
     private fun write(dev: String, reports: List<ByteArray>, pause: Boolean = false) {
-        // Sin ordenador al otro lado del cable no se toca el teclado USB: escribir mientras Android
-        // desmonta el USB (al desenchufar) puede colgar el núcleo de este móvil.
-        if (!hostAttached()) throw IllegalStateException("el móvil no está conectado al ordenador")
         val sb = StringBuilder()
         val path = paths[dev] ?: return
         val hexes = reports.map { r -> r.joinToString("") { String.format("%02x", it.toInt() and 0xFF) } }
@@ -270,10 +266,13 @@ object HidOut {
         }
         reports.forEachIndexed { i, r ->
             if (pause && i > 0) sb.append("sleep 0.03\n")
+            // Sin ordenador no se toca el teclado USB: escribir mientras Android desmonta el USB (al
+            // desenchufar) puede colgar el núcleo de este móvil. RootHid hace la misma comprobación.
+            sb.append("if ! grep -q '^configured' /sys/class/udc/*/state; then echo '__ERR__ $dev $NO_HOST'; else ")
             sb.append("timeout 1 sh -c \"printf '")
             for (b in r) sb.append('\\').append(String.format("%03o", b.toInt() and 0xFF))
             sb.append("' > ").append(path).append("\" 2>/dev/null && echo __OK__ || echo \"__ERR__ $dev ")
-            sb.append(r.joinToString("") { String.format("%02x", it.toInt() and 0xFF) }).append("\"\n")
+            sb.append(r.joinToString("") { String.format("%02x", it.toInt() and 0xFF) }).append("\"; fi\n")
         }
         synchronized(lock) {
             val o = out ?: throw IllegalStateException("teclado USB no activo")
