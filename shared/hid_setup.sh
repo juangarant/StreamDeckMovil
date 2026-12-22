@@ -34,7 +34,7 @@ paths() {
     if [ ! -c "$p" ]; then rm -f "$p"; mknod "$p" c "${dev%:*}" "${dev#*:}"; fi
     echo "$p" > "$D/$f.path"
   done
-  chmod 666 /dev/hidg* 2>/dev/null
+  chmod 600 /dev/hidg* 2>/dev/null # solo root: ninguna otra app del móvil puede teclear en el ordenador
   for f in kbd media; do echo "$f -> $(cat "$D/$f.path" 2>/dev/null)"; done
 }
 

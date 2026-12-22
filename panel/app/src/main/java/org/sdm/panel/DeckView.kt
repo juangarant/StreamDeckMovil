@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Build
+import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -24,9 +25,11 @@ class DeckView(ctx: Context) : View(ctx) {
             field = v
             ids.clear(); used.clear(); lines.clear(); fit.clear()
             for ((pi, pg) in v.pages.withIndex()) for (k in pg.keys) ids[k] = "$pi:${k.pos}"
+            // Las teclas que se estén pulsando siguen pulsadas: al levantar el dedo se avisa de que se sueltan.
             if (page !in v.pages.indices || v.pages[page].isFolder) page = mainPages().firstOrNull() ?: 0
-            folder = folder?.takeIf { it in v.pages.indices && v.pages[it].isFolder }
-            pressed.clear(); invalidate()
+            history.removeAll { it !in v.pages.indices || v.pages[it].isFolder }
+            if (folder?.let { it !in v.pages.indices || !v.pages[it].isFolder } == true) closeFolder(animated = false)
+            invalidate()
         }
     /** Página principal visible (las carpetas se abren encima). */
     var page = 0
@@ -34,8 +37,10 @@ class DeckView(ctx: Context) : View(ctx) {
     /** Carpeta abierta (índice de página) o null. */
     var folder: Int? = null
         private set
-    /** Página cuyos botones reciben los toques ahora mismo. */
-    val activePage get() = folder ?: page
+    /** La carpeta se está cerrando: aún se ve encogerse, pero los toques ya van a la página de detrás. */
+    private var closing = false
+    /** Carpeta que recibe los toques (null = la página). */
+    private val open get() = folder.takeUnless { closing }
 
     /** Estados en vivo por "página:posición". */
     var states: Map<String, KeyState> = emptyMap()
@@ -160,6 +165,9 @@ class DeckView(ctx: Context) : View(ctx) {
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); fit.clear() }
 
+    // Si la pantalla desaparece con una tecla pulsada, se suelta.
+    override fun onDetachedFromWindow() { releaseAll(); super.onDetachedFromWindow() }
+
     init { isHapticFeedbackEnabled = true }
 
     private fun mainPages() = deck.pages.indices.filter { !deck.pages[it].isFolder }
@@ -173,7 +181,6 @@ class DeckView(ctx: Context) : View(ctx) {
         if (history.size > 20) history.removeAt(0)
         val dir = if (n > page) 1 else -1
         page = n
-        pressed.clear()
         // La página nueva ya se ve en el primer fotograma; solo entra con un pequeño deslizamiento.
         anim?.cancel()
         anim = ValueAnimator.ofFloat(dir * width * 0.25f, 0f).apply {
@@ -186,8 +193,10 @@ class DeckView(ctx: Context) : View(ctx) {
 
     /** Vuelve atrás: cierra la carpeta abierta o vuelve a la página anterior. */
     fun back() {
-        if (folder != null) { closeFolder(); return }
-        val p = if (history.isEmpty()) 0 else history.removeAt(history.size - 1)
+        if (open != null) { closeFolder(); return }
+        var p = mainPages().firstOrNull() ?: 0
+        while (history.isNotEmpty()) { val h = history.removeAt(history.size - 1); if (h != page) { p = h; break } }
+        if (p == page) return
         showPage(p)
         if (history.isNotEmpty()) history.removeAt(history.size - 1) // showPage la habrá apilado
     }
@@ -196,26 +205,29 @@ class DeckView(ctx: Context) : View(ctx) {
     fun openFolder(p: Int, fromKey: Key?) {
         if (p !in deck.pages.indices) return
         releaseAll()
+        closing = false
         folder = p
         folderFrom = fromKey
-        animateFolder(1f, 300, null)
+        animateFolder(1f, 300)
     }
 
     fun closeFolder(animated: Boolean = true) {
-        if (folder == null) return
+        if (folder == null || (animated && closing)) return
         releaseAll()
-        if (!animated) { folderAnim?.cancel(); folderT = 0f; folder = null; invalidate(); return }
-        animateFolder(0f, 220) { folder = null; folderFrom = null }
+        closing = true
+        if (animated) animateFolder(0f, 220) else { folderAnim?.cancel(); closed() }
     }
 
-    private fun animateFolder(to: Float, ms: Long, end: (() -> Unit)?) {
+    private fun closed() { folderT = 0f; closing = false; folder = null; folderFrom = null; invalidate() }
+
+    private fun animateFolder(to: Float, ms: Long) {
         folderAnim?.cancel()
         folderAnim = ValueAnimator.ofFloat(folderT, to).apply {
             duration = ms
             interpolator = PathInterpolator(0.2f, 0.9f, 0.25f, 1f)
             addUpdateListener { folderT = it.animatedValue as Float; invalidate() }
-            if (end != null) addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(a: Animator) { if (folderT == 0f) end() ; invalidate() }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: Animator) { if (closing && folderT == 0f) closed() }
             })
             start()
         }
@@ -292,7 +304,7 @@ class DeckView(ctx: Context) : View(ctx) {
     /** Prepara lo que dice la barra; solo pide redibujar si ha cambiado algo (antes, 4 veces por segundo siempre). */
     fun updateBar() {
         val b = Obs.bar
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         val gray = 0xFFA1A7B3.toInt()
         val l = ArrayList<BarItem>(6)
         fun item(t: String, color: Int = gray) { l.add(BarItem(t, color, false)) }
@@ -308,7 +320,7 @@ class DeckView(ctx: Context) : View(ctx) {
                 when { b.dropped == 0L -> gray; b.droppedPct < 1 -> 0xFFFFD60A.toInt(); else -> 0xFFFF453A.toInt() })
             item("CPU ${Math.round(b.cpu)} %", if (b.cpu > 80) 0xFFFF9F0A.toInt() else gray)
         }
-        val clock = clockFmt.format(java.util.Date(now))
+        val clock = clockFmt.format(java.util.Date())
         if (l == barItems && clock == barClock) return
         barItems = l; barClock = clock
         invalidate()
@@ -397,7 +409,7 @@ class DeckView(ctx: Context) : View(ctx) {
         for (pos in occ.indices) if (!occ[pos]) {
             rectOf(pos, 1, 1, r); canvas.drawRoundRect(r, radius, radius, emptyFill)
         }
-        val now = System.currentTimeMillis()
+        val now = SystemClock.uptimeMillis()
         for (k in keys) {
             rectOf(k.pos, k.w, k.h, r)
             if (k === hidden && folderT > 0.02f) continue // la carpeta «sale» de su tecla
@@ -692,7 +704,7 @@ class DeckView(ctx: Context) : View(ctx) {
 
     /** Devuelve la tecla bajo el dedo, o null. Con una carpeta abierta, tocar fuera del panel la cierra. */
     private fun hit(x: Float, y: Float): Pair<Int, Key>? {
-        val f = folder
+        val f = open
         if (f != null) {
             panelRect(panel)
             if (!panel.contains(x, y)) { closeFolder(); return null }
@@ -724,12 +736,11 @@ class DeckView(ctx: Context) : View(ctx) {
     private fun releaseAll() {
         confirmAt.clear()
         for (l in logic.values) l.holdRun?.let { removeCallbacks(it) }
-        logic.clear(); holdRing.clear()
-        val now = System.currentTimeMillis()
+        val now = SystemClock.uptimeMillis()
         for ((pp, kk) in pressed.values) { val kid = "$pp:${kk.pos}"; downAt.remove(kid); upAt[kid] = now }
         for (r in waiting.values) removeCallbacks(r)
-        val cancelled = waiting.keys.toSet()
-        waiting.clear()
+        val cancelled = waiting.keys + logic.keys
+        waiting.clear(); logic.clear(); holdRing.clear()
         if (pressed.isEmpty()) return
         val ks = pressed.filterKeys { it !in cancelled }.values.toList()
         pressed.clear()
@@ -750,14 +761,14 @@ class DeckView(ctx: Context) : View(ctx) {
                 swallow = false
                 gesture = false
                 // Pestaña de página (abajo): cambia de página.
-                if (folder == null && e.y > height - bottom - 4 * dp) {
+                if (open == null && e.y > height - bottom - 4 * dp) {
                     tabs.firstOrNull { it.first.contains(e.x, e.y) || (e.x >= it.first.left - 3 * dp && e.x <= it.first.right + 3 * dp) }?.let { (_, i) ->
                         if (i != page) { showPage(i); performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); onSwipePage?.invoke(page) }
                         swallow = true
                         return true
                     }
                 }
-                if (folder == null && e.y > height - bottom - 6 * dp && e.x < width * 0.18f + cornerInset) {
+                if (open == null && e.y > height - bottom - 6 * dp && e.x < width * 0.18f + cornerInset) {
                     editTouch = true
                     postDelayed(editLong, 10_000)
                     return true
@@ -766,6 +777,8 @@ class DeckView(ctx: Context) : View(ctx) {
                 press(e, 0)
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                // Con un segundo dedo ya no es un toque en «Editar».
+                if (editTouch) { editTouch = false; removeCallbacks(editLong) }
                 if (e.pointerCount == 2 && tapWait() > 0) {
                     // Segundo dedo: empieza el gesto de cambiar de página; este dedo no pulsa teclas.
                     gesture = true
@@ -783,7 +796,7 @@ class DeckView(ctx: Context) : View(ctx) {
                     val dy = avgY(e) - gy
                     if (abs(dx) > 50 * dp && abs(dx) > 1.5f * abs(dy)) {
                         gestureDone = true
-                        if (folder != null) { closeFolder(); return true }
+                        if (open != null) { closeFolder(); return true }
                         val main = mainPages()
                         val idx = main.indexOf(page) + if (dx < 0) 1 else -1
                         if (idx in main.indices) {
@@ -803,7 +816,7 @@ class DeckView(ctx: Context) : View(ctx) {
                 }
                 val id = e.getPointerId(e.actionIndex)
                 val pk = pressed.remove(id)
-                pk?.let { val kid = "${it.first}:${it.second.pos}"; downAt.remove(kid); upAt[kid] = System.currentTimeMillis() }
+                pk?.let { val kid = "${it.first}:${it.second.pos}"; downAt.remove(kid); upAt[kid] = SystemClock.uptimeMillis() }
                 val l = logic.remove(id)
                 if (l != null) {
                     holdRing.remove(id)
@@ -833,7 +846,7 @@ class DeckView(ctx: Context) : View(ctx) {
                 if (conf != null && waiting.containsKey(id)) {
                     // Soltada antes de confirmar: no se envía nada y se avisa de que hay que mantenerla.
                     waiting.remove(id)?.let { removeCallbacks(it) }
-                    hintKey = conf.first; hintAt = System.currentTimeMillis()
+                    hintKey = conf.first; hintAt = SystemClock.uptimeMillis()
                     invalidate()
                 } else {
                     // Toque más corto que la espera: se envía ya la pulsación y luego la suelta.
@@ -855,11 +868,11 @@ class DeckView(ctx: Context) : View(ctx) {
         val id = e.getPointerId(i)
         pressed[id] = p to k
         val kid = "$p:${k.pos}"
-        downAt[kid] = System.currentTimeMillis(); upAt.remove(kid)
+        downAt[kid] = SystemClock.uptimeMillis(); upAt.remove(kid)
         invalidate()
         if (needsConfirm?.invoke(p, k) == true) {
             // Acción delicada: se envía solo si se mantiene pulsada (el anillo se va llenando).
-            confirmAt[id] = kid to System.currentTimeMillis()
+            confirmAt[id] = kid to SystemClock.uptimeMillis()
             val send = Runnable {
                 waiting.remove(id); confirmAt.remove(id)
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -873,7 +886,7 @@ class DeckView(ctx: Context) : View(ctx) {
         if (mask != 0) {
             val l = Logic(p, k, mask)
             if (mask and 2 != 0) {
-                holdRing[id] = kid to System.currentTimeMillis()
+                holdRing[id] = kid to SystemClock.uptimeMillis()
                 val hr = Runnable {
                     l.held = true; holdRing.remove(id)
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)

@@ -1,11 +1,13 @@
 package org.sdm.panel
 
 import android.content.Context
+import android.os.SystemClock
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
@@ -13,6 +15,30 @@ import java.util.concurrent.Executors
  * atajos, texto y multimedia por el teclado USB; OBS mediante sus atajos de teclado; contador y reloj.
  */
 class Local(private val ctx: Context) {
+    companion object {
+        /** OBS: empezar o parar el directo y la grabación. Pararlos se confirma manteniendo la tecla. */
+        private val DELICATE = setOf("ToggleStream", "StopStream", "ToggleRecord", "StopRecord")
+
+        /**
+         * Qué más hace la tecla: 1 = doble toque, 2 = mantener pulsado (el temporizador, siempre: así se reinicia).
+         * Las que ya se mantienen (hablar, confirmar…) no pueden. Igual que en el editor (hasLogic).
+         */
+        fun logic(a: JSONObject?): Int {
+            if (a == null || a.optString("type") in setOf("", "none", "folder", "multi")) return 0
+            if (a.optBoolean("hold") || a.optBoolean("ptt") || a.optBoolean("confirm")) return 0
+            if (a.optString("type") == "obs" && a.optString("request") in DELICATE) return 0
+            return (if (a.optJSONObject("doble") != null) 1 else 0) or
+                (if (a.optJSONObject("mantener") != null || a.optString("type") == "timer") 2 else 0)
+        }
+
+        /** Para «Varias», doble toque y mantener: pulsar y soltar. Ahí nadie levanta el dedo, y se quedaría pulsada. */
+        fun tap(a: JSONObject): JSONObject = if (!a.optBoolean("hold") && !a.optBoolean("ptt")) a
+            else JSONObject(a.toString()).apply { remove("hold"); remove("ptt") }
+
+        /** Contadores y temporizadores: su cuenta va con la acción, así no se pierde al mover la tecla de sitio. */
+        private fun idOf(a: JSONObject, keyId: String) = a.optString("id").ifEmpty { keyId }
+    }
+
     /**
      * Cada tipo de acción va por su carril: en cada uno se respeta el orden (pulsar antes que soltar), pero lo
      * que tarda en uno no retrasa a los demás. Antes había un solo carril: con OBS cerrado, o mientras se
@@ -36,28 +62,37 @@ class Local(private val ctx: Context) {
         else -> keyboard
     }
     private val countersFile = File(ctx.filesDir, "contadores.json")
-    private val counters: JSONObject = try { JSONObject(countersFile.readText()) } catch (_: Exception) { JSONObject() }
+    private val counters = ConcurrentHashMap<String, Int>()
+    init {
+        try { val o = JSONObject(countersFile.readText()); for (k in o.keys()) counters[k] = o.optInt(k) } catch (_: Exception) {}
+    }
 
     // ---------------------------------------------------------------- temporizadores
     /** Cuenta atrás o cronómetro de una tecla (en memoria): tocar = empezar/pausar, mantener = reiniciar. */
-    private class Tm { var running = false; var startedAt = 0L; var acc = 0L }
-    private val tms = java.util.concurrent.ConcurrentHashMap<String, Tm>()
-    private fun elapsed(t: Tm, now: Long) = t.acc + if (t.running) now - t.startedAt else 0L
+    private class Tm(val since: Long?, val acc: Long) // since: desde cuándo cuenta (null = en pausa)
+    private val tms = ConcurrentHashMap<String, Tm>()
+    private fun elapsed(t: Tm, now: Long) = t.acc + (if (t.since != null) now - t.since else 0L)
+    // Con el reloj interno, no con la hora: Android la corrige al conectar el wifi y la cuenta daría un salto.
     private fun timerToggle(id: String) {
-        val t = tms.getOrPut(id) { Tm() }
-        val now = System.currentTimeMillis()
-        if (t.running) { t.acc += now - t.startedAt; t.running = false } else { t.startedAt = now; t.running = true }
+        val now = SystemClock.elapsedRealtime()
+        tms.compute(id) { _, t -> if (t == null) Tm(now, 0) else if (t.since == null) Tm(now, t.acc) else Tm(null, elapsed(t, now)) }
     }
     private fun fmt(ms: Long): String {
         val s = ms / 1000
         return if (s >= 3600) String.format("%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60) else String.format("%02d:%02d", s / 60, s % 60)
     }
 
-    fun counter(id: String) = counters.optInt(id, 0)
+    fun counter(id: String) = counters[id] ?: 0
 
-    @Synchronized fun setCounter(id: String, value: Int) {
-        counters.put(id, value)
-        try { countersFile.writeText(counters.toString()) } catch (_: Exception) {}
+    fun setCounter(id: String, value: Int) { counters[id] = value; saveCounters() }
+
+    /** Se escribe aparte y se cambia de golpe: si el móvil se apaga a mitad, quedan los números de antes. */
+    private fun saveCounters() = synchronized(countersFile) {
+        try {
+            val tmp = File(countersFile.path + ".tmp")
+            tmp.writeText(JSONObject(counters as Map<*, *>).toString())
+            tmp.renameTo(countersFile)
+        } catch (_: Exception) {}
     }
 
     /** phase: "down" al tocar, "up" al soltar (teclas de «mantener pulsado»). Se ejecuta en orden, en segundo plano. */
@@ -95,41 +130,43 @@ class Local(private val ctx: Context) {
         when (t) {
             "hotkey" -> {
                 val combo = if (HidOut.mac && a.optString("mac").isNotEmpty()) a.optString("mac") else a.optString("keys")
+                if (combo.isBlank()) { if (phase == "up") return; throw IllegalStateException("esta tecla no tiene atajo: elígelo en el editor") }
                 if (a.optBoolean("hold")) HidOut.hold(combo, phase == "down") else HidOut.hotkey(combo)
             }
             "text" -> HidOut.text(a.optString("text"))
             "media" -> HidOut.media(a.optString("key"))
             "obs" -> {
+                val combo = a.optString("hotkey"); val ptt = a.optBoolean("ptt")
+                // El micrófono se abrió con el atajo (OBS aún no contestaba): se cierra igual, o el atajo quedaría pulsado.
+                if (ptt && phase == "up" && talking.remove(combo)) { HidOut.hold(combo, false); return }
                 // Primero, directo a OBS por la red del cable. Si OBS no contesta, con su atajo de teclado.
                 if (HidOut.netUp) {
                     try {
                         val req = a.optString("request")
                         val data = a.optJSONObject("data")
-                        if (a.optBoolean("ptt") && req == "ToggleInputMute") {
-                            Obs.request(cfg, "SetInputMute", JSONObject().put("inputName", data?.optString("inputName").orEmpty())
-                                .put("inputMuted", phase == "up"), quick = true)
-                        } else Obs.request(cfg, req, data, quick = true)
+                        if (ptt && req == "ToggleInputMute") talk(cfg, data?.optString("inputName").orEmpty(), phase == "down")
+                        else Obs.request(cfg, req, data, quick = true)
                         Obs.poke()
                         return
                     } catch (e: Obs.ObsError) {
                         throw IllegalStateException(e.message)
                     } catch (e: Exception) {
-                        if (a.optString("hotkey").isEmpty()) throw IllegalStateException(e.message)
+                        if (combo.isEmpty() || phase == "up") throw IllegalStateException(e.message)
                     }
                 }
-                val combo = a.optString("hotkey")
+                if (phase == "up") return
                 if (combo.isEmpty()) throw IllegalStateException("esta tecla de OBS no tiene atajo asignado (ábrela en el editor)")
-                if (a.optBoolean("ptt")) HidOut.hold(combo, phase == "down") else HidOut.hotkey(combo)
+                if (ptt) { HidOut.hold(combo, true); talking.add(combo) } else HidOut.hotkey(combo)
             }
-            "counter" -> setCounter(keyId, counter(keyId) + a.optInt("step", 1))
-            "timer" -> timerToggle(keyId)
-            "timer_reset" -> tms.remove(keyId)
+            "counter" -> { counters.merge(idOf(a, keyId), a.optInt("step", 1)) { x, y -> x + y }; saveCounters() }
+            "timer" -> timerToggle(idOf(a, keyId))
+            "timer_reset" -> tms.remove(idOf(a, keyId))
             "multi" -> {
                 val steps = a.optJSONArray("actions") ?: return
                 for (i in 0 until steps.length()) {
                     val st = steps.optJSONObject(i) ?: continue
                     if (st.optString("type") == "wait") { Thread.sleep(st.optLong("ms", 500)); continue }
-                    exec(st, cfg, "down", keyId)
+                    exec(tap(st), cfg, "down", keyId)
                     Thread.sleep(a.optLong("delay_ms", 50))
                 }
             }
@@ -142,7 +179,8 @@ class Local(private val ctx: Context) {
                 if (own.optString("app").isEmpty()) throw IllegalStateException("esta tecla no tiene aplicación: elígela en el editor")
                 AgentLink.must(JSONObject().put("t", "open").put("app", own.optString("app")).put("name", own.optString("name")))
             }
-            "url" -> AgentLink.must(JSONObject().put("t", "url").put("url", a.optString("url")))
+            "url" -> if (a.optString("url").isBlank()) throw IllegalStateException("esta tecla no tiene dirección: escríbela en el editor")
+                else AgentLink.must(JSONObject().put("t", "url").put("url", a.optString("url")))
             "command" -> throw IllegalStateException("esta tecla es antigua: cámbiala por «Aplicación» en el editor")
             "system" -> when (a.optString("op")) {
                 "mic" -> AgentLink.must(JSONObject().put("t", "mic"))
@@ -154,6 +192,16 @@ class Local(private val ctx: Context) {
             "sound" -> playSound(cfg, a)
             else -> throw IllegalStateException("tipo de acción desconocido: $t")
         }
+    }
+
+    /** Atajos de «pulsar para hablar» que están pulsados ahora (solo los usa el carril de OBS). */
+    private val talking = HashSet<String>()
+
+    /** Pulsar para hablar. Al soltar se insiste un poco: si OBS justo no contesta, el micrófono se quedaría abierto. */
+    private fun talk(cfg: JSONObject, input: String, open: Boolean) {
+        val d = JSONObject().put("inputName", input).put("inputMuted", !open)
+        for (i in 1..3) try { Obs.request(cfg, "SetInputMute", d, quick = open); return }
+            catch (e: Exception) { if (open || e is Obs.ObsError || i == 3) throw e; Thread.sleep(1000) }
     }
 
     /** Sonidos: suenan en el ordenador a través de OBS (así se oyen en el directo), no en el móvil. */
@@ -221,25 +269,26 @@ class Local(private val ctx: Context) {
     /** Estados que calcula el móvil: el número del contador y la hora del reloj. (Solo desde el hilo de la pantalla.) */
     fun states(deck: Deck): Map<String, KeyState> {
         val out = HashMap<String, KeyState>(Obs.states)
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         for ((id, t) in Obs.timers) out[id] = KeyState(true, t.label(now), null)
-        val hhmm = hhmmFmt.format(Date(now))
+        val hhmm = hhmmFmt.format(Date())
         deck.pages.forEachIndexed { pi, p ->
             for (k in p.keys) {
                 val id = "$pi:${k.pos}"
-                when (k.action?.optString("type")) {
-                    "counter" -> out[id] = KeyState(false, null, counter(id).toString())
+                val a = k.action ?: continue
+                when (a.optString("type")) {
+                    "counter" -> out[id] = KeyState(false, null, counter(idOf(a, id)).toString())
                     "clock" -> out[id] = KeyState(false, null, hhmm)
                     "timer" -> {
-                        val a = k.action ?: continue
-                        val t = tms[id]
+                        val t = tms[idOf(a, id)]
+                        val on = t?.since != null
                         val el = if (t == null) 0L else elapsed(t, now)
-                        if (a.optString("mode") == "stopwatch") out[id] = KeyState(t?.running == true, null, fmt(el))
+                        if (a.optString("mode") == "stopwatch") out[id] = KeyState(on, null, fmt(el))
                         else {
                             val total = a.optLong("seconds", 300) * 1000
                             val rem = (total - el).coerceAtLeast(0)
                             // Al llegar a cero la tecla se ilumina (y se queda en 00:00 hasta reiniciarla manteniéndola).
-                            out[id] = KeyState(t?.running == true || (t != null && rem == 0L), if (t != null && rem == 0L) "¡Tiempo!" else null, fmt(rem + 999))
+                            out[id] = KeyState(on || (t != null && rem == 0L), if (t != null && rem == 0L) "¡Tiempo!" else null, fmt(rem + 999))
                         }
                     }
                 }

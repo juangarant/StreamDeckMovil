@@ -2,27 +2,38 @@
 # Pruebas del código del móvil en un ordenador Linux (hace falta root para simular la red del cable):
 #   pruebas.sh <sdm-escritorio ya compilado>
 set -u
-AQUI=$(cd "$(dirname "$0")" && pwd); RAIZ=$(cd "$AQUI/../../.." && pwd); APP=$(realpath "$1"); T=${SDM_TMP:-$(mktemp -d)}; cd "$T"; mal=0
+AQUI=$(cd "$(dirname "$0")" && pwd); RAIZ=$(cd "$AQUI/../../.." && pwd); APP=$(realpath "$1"); T=${SDM_TMP:-$(mktemp -d)}; cd "$T" || exit 1; mal=0
 JAR=android-all-14-robolectric-10818077.jar; SUMA=6be2218c6a53fe3c57bc22ebdc723edcb7270a8a6f187545708aa5c0ed813977
 # De Maven Central o, si no deja (a veces contesta «demasiadas peticiones»), de su copia oficial en Google. La suma comprueba que es el mismo archivo.
 for M in https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
   [ -s $JAR ] || curl -fsSL --retry 2 --retry-delay 3 --retry-all-errors -o $JAR $M/org/robolectric/android-all/14-robolectric-10818077/$JAR
 done
 echo "$SUMA  $JAR" | sha256sum -c - || exit 1
-rm -rf out stubs r src junto h; mkdir -p stubs r src/org/sdm/panel h
+rm -rf out stubs vista r src junto h; mkdir -p stubs vista r src/org/sdm/panel h
 echo 'package org.sdm.panel; public final class R { public static final class mipmap { public static final int ic_launcher=1; } public static final class string { public static final int app_name=1; } }' > src/org/sdm/panel/R.java
-javac -d r src/org/sdm/panel/R.java && javac -d stubs "$AQUI"/android/*.java 2>/dev/null
+javac -d r src/org/sdm/panel/R.java && javac -cp "$JAR" -d stubs "$AQUI"/android/*.java || exit 1
 STD=${KOTLIN_STD:-$(dirname "$(dirname "$(readlink -f "$(command -v kotlinc)")")")/lib/kotlin-stdlib.jar}
-${KOTLINC:-kotlinc} -nowarn -no-reflect -jvm-target 17 -cp "$JAR:r" -d out "$RAIZ"/panel/app/src/main/java/org/sdm/panel/*.kt "$AQUI/Prueba.kt" || exit 1
+${KOTLINC:-kotlinc} -nowarn -no-reflect -jvm-target 17 -cp "stubs:$JAR:r" -d out "$RAIZ"/panel/app/src/main/java/org/sdm/panel/*.kt "$AQUI/Prueba.kt" || exit 1
+javac -cp "out:$STD:$JAR" -d vista "$AQUI"/vista/*.java || exit 1
 movil() { java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Djava.net.preferIPv4Stack=true -Drecursos="$RAIZ/shared:$RAIZ/panel/app/src/main/assets" -cp "out:stubs:$STD:$JAR" org.sdm.panel.PruebaKt "$@"; }
-echo "== Direcciones de red (DHCP)"; movil dhcp | grep -E "✓|✗" || mal=1; [ "${PIPESTATUS[0]}" = 0 ] || mal=1
-echo "== Teclado"; movil teclas || mal=1
-echo "== OBS"; python3 "$AQUI/obs_falso.py" 127.0.0.3 & O=$!; sleep 1; movil obs || mal=1; kill $O
-echo "== Editor en Chrome"; rm -rf /tmp/sdm-ed; movil editor 7880 > editor.log 2>&1 & E=$!; sleep 2; (cd "$AQUI" && node editor.js) || mal=1; pkill -P $E; kill $E 2>/dev/null; sleep 1
+red() { movil dhcp | grep -E "✓|✗"; return "${PIPESTATUS[0]}"; }
+toques() { java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -cp "vista:stubs:out:$STD:$JAR" Toques; }
+con_obs() { python3 "$AQUI/obs_falso.py" 127.0.0.3 & O=$!; sleep 1; movil obs; r=$?; kill $O; return $r; }
+# El editor de verdad (EditorServer) y Chrome, en una red aparte: así caben varios a la vez, todos en el puerto 7880.
+chrome() { mkdir -p "tmp-$1"; ip link set lo up; TMPDIR="$T/tmp-$1" JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$T/tmp-$1" movil editor 7880 > "editor-$1.log" 2>&1 & E=$!
+  for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:7880/ && break; sleep 0.25; done; (cd "$AQUI" && node "$1.js"); r=$?; pkill -P $E; kill $E 2>/dev/null; return $r; }
+export -f movil chrome; export AQUI RAIZ STD JAR T
+# Varias a la vez, cada una con su registro, y después se enseñan en orden.
+declare -A P; lanza() { "${@:2}" > "paso-$1.log" 2>&1 & P[$1]=$!; }
+recoge() { wait "${P[$1]}" || mal=1; echo "== $2"; cat "paso-$1.log"; }
+lanza dhcp red; lanza teclas movil teclas; lanza reposo movil reposo; lanza toques toques; lanza obs con_obs
+recoge dhcp "Direcciones de red (DHCP)"; recoge teclas "Teclado y acciones"; recoge reposo "Teclado con el ordenador en reposo"; recoge toques "Toques en el panel"
+for e in editor edicion; do ip netns add "sdm-$e" 2>/dev/null; lanza $e ip netns exec "sdm-$e" bash -c "chrome $e"; done
+recoge obs "OBS"; recoge editor "Editor en Chrome"; recoge edicion "Editor: editar sin perder nada"; ip netns del sdm-editor; ip netns del sdm-edicion
 echo "== El móvil y SDM Escritorio, por el cable"
 ip netns add movil 2>/dev/null && { ip link add sdm0 type veth peer name sdm1; ip link set sdm1 netns movil; ip link set sdm0 address 02:5d:4d:00:00:02; ip addr add 192.168.77.2/24 dev sdm0; ip link set sdm0 up
   ip netns exec movil ip addr add 192.168.77.1/24 dev sdm1; ip netns exec movil ip link set sdm1 up; ip netns exec movil ip link set lo up; }
 mkdir -p h/.local/share/applications junto; printf '[Desktop Entry]\nType=Application\nName=SDM Prueba\nExec=touch %s\n' "$T/junto/abierta" > h/.local/share/applications/org.sdm.prueba.desktop
 python3 "$AQUI/obs_falso.py" 127.0.0.1 & O=$!; HOME=$T/h "$APP" & sleep 1
-export -f movil; export AQUI RAIZ STD JAR; nsenter --net=/var/run/netns/movil bash -c "movil junto" || mal=1
+nsenter --net=/var/run/netns/movil bash -c "movil junto" || mal=1
 kill $O; pkill -x sdm-escritorio; [ $mal = 0 ] && echo "TODO CORRECTO" || echo "HAY FALLOS"; exit $mal

@@ -1,0 +1,181 @@
+// El editor en Chrome: lo que se edita se guarda bien, no se pierde ninguna tecla y no se queda atascado.
+const { chromium } = require('playwright');
+const U = 'http://127.0.0.1:7880/'; let bad = 0;
+const ck = (ok, w, x = '') => { console.log((ok ? '  ✓ ' : '  ✗ ') + w + (x !== '' ? '  [' + x + ']' : '')); if (!ok) bad++; };
+const tecla = (pos, action, mas = {}) => ({ pos, label: 'T' + pos, icon: '⭐', color: '#2A2F3A', ...(action ? { action } : {}), ...mas });
+const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
+(async () => {
+  const b = await chromium.launch(process.env.CHROME ? { channel: 'chrome' } : {});
+  const c = await b.newContext({ viewport: { width: 1200, height: 950 } }), p = await c.newPage(); let errs = [];
+  p.on('pageerror', e => errs.push(e.message)); p.on('dialog', d => d.accept());
+  const leer = async () => { await p.waitForTimeout(600); return (await p.request.get(U + 'api/config')).json(); };
+  const poner = async (pages, mas = {}) => {
+    errs = []; await p.goto('about:blank');
+    await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1', Origin: 'http://127.0.0.1:7880' }, data: { version: 1, saved: Date.now(), cols: 4, rows: 2, iconos_lucide: 1, pages, ...mas } });
+    await p.goto(U + '?movil=1'); await p.waitForSelector('.slot, .key'); await p.waitForTimeout(150);
+  };
+  const caso = async (nombre, fn) => { try { await fn(); } catch (e) { ck(false, nombre, e.message.split('\n')[0].slice(0, 200)); } };
+  const abrir = i => p.evaluate(i => { closeSheet(true); openKey(cfg.pages[page].keys[i]); }, i).then(() => p.waitForTimeout(150));
+  const pestaña = t => p.locator('#pages button', { hasText: t }).click();
+
+  console.log('— Escribir');
+  await caso('escribir en un paso de «Varias»', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0, { type: 'multi', actions: [{ type: 'text', text: '' }] })] }]);
+    await abrir(0); await p.locator('.steps button', { hasText: 'Editar' }).click(); await p.waitForTimeout(200);
+    await p.locator('#f-text').click(); await p.keyboard.type('hola mundo', { delay: 15 });
+    const a = (await leer()).pages[0].keys[0].action.actions[0]; ck(a.text === 'hola mundo', 'escribir en un paso de «Varias»', JSON.stringify(a));
+  });
+  await caso('escribir en el doble toque', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0, media({ doble: { type: 'hotkey', keys: '' } }))] }]);
+    await abrir(0); await p.locator('.row', { hasText: 'Doble toque' }).locator('button', { hasText: 'Editar' }).click(); await p.waitForTimeout(200);
+    await p.locator('#f-keys').click(); await p.keyboard.type('ctrl+shift+m', { delay: 15 });
+    const a = (await leer()).pages[0].keys[0].action.doble; ck(a.keys === 'ctrl+shift+m' && a.mac === 'cmd+shift+m', 'escribir en el doble toque', JSON.stringify(a));
+  });
+  await caso('acentos', async () => {  // en Mac y Linux, «´» y «a» llegan como una composición
+    await poner([{ name: 'Inicio', keys: [tecla(0, { type: 'text', text: '' }, { label: '' })] }]);
+    await abrir(0); const s = await c.newCDPSession(p);
+    for (const id of ['#f-label', '#f-text']) {
+      await p.locator(id).click(); await p.keyboard.type('Pap');
+      await s.send('Input.imeSetComposition', { text: '´', selectionStart: 1, selectionEnd: 1 }); await p.waitForTimeout(60);
+      await s.send('Input.imeSetComposition', { text: 'á', selectionStart: 1, selectionEnd: 1 }); await p.waitForTimeout(60);
+      await s.send('Input.insertText', { text: 'á' }); await p.waitForTimeout(60); await p.keyboard.type(' ñu');
+    }
+    const k = (await leer()).pages[0].keys[0]; ck(k.label === 'Papá ñu' && k.action.text === 'Papá ñu', 'los acentos salen bien en Mac y Linux', JSON.stringify([k.label, k.action.text]));
+  });
+  await caso('atajo sin ⌘', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0, { type: 'hotkey', keys: 'ctrl+a', mac: 'ctrl+a' })] }]);
+    await abrir(0); await p.locator('#f-keys').fill('ctrl+b'); const a = (await leer()).pages[0].keys[0].action; ck(a.mac === 'ctrl+b', 'un atajo sin ⌘ cambia también en el Mac', JSON.stringify(a));
+  });
+
+  console.log('— Páginas y carpetas');
+  const carpeta = n => ({ type: 'folder', page: n });
+  await caso('borrar una carpeta', async () => {  // la página de la carpeta está antes que la página que se ve
+    await poner([{ name: 'Inicio', keys: [] }, { name: 'C', folder: true, keys: [tecla(0, media())] }, { name: 'Dos', keys: [tecla(0, carpeta(2)), tecla(1, media())] }]);
+    await pestaña('Dos'); await abrir(0); await p.locator('#sheetLeft').click(); const g = await leer();
+    ck(g.pages.length === 2 && g.pages[1].name === 'Dos' && g.pages[1].keys.length === 1 && !errs.length, 'borrar una carpeta desde otra página', errs[0] || g.pages.map(x => x.name).join());
+    ck(await p.locator('#pages .sel').innerText() === 'Dos', 'y sigue en la misma página');
+  });
+  await caso('borrar una página', async () => {
+    const ir = n => ({ type: 'page', to: n });
+    await poner([{ name: 'Inicio', keys: [tecla(0, media({ doble: ir(3), mantener: ir(2) })), tecla(1, ir(3))] }, { name: 'Dos', keys: [tecla(0, media())] }, { name: 'Tres', keys: [] }]);
+    await pestaña('Dos'); await p.click('#settingsBtn'); await p.getByText('Eliminar esta página').click(); const g = await leer(), [a, d] = g.pages[0].keys.map(k => k.action);
+    ck(d.to === 2 && a.doble && a.doble.to === 2 && !a.mantener, 'al borrar una página, las teclas que van a las demás siguen bien', JSON.stringify([a, d]));
+  });
+  await caso('borrar una página con carpetas', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0, carpeta(2))] }, { name: 'C', folder: true, keys: [tecla(0, carpeta(3))] }, { name: 'C2', folder: true, keys: [] }, { name: 'Dos', keys: [tecla(0, { type: 'page', to: 4 })] }]);
+    await p.click('#settingsBtn'); await p.getByText('Eliminar esta página').click(); const g = await leer();
+    ck(g.pages.length === 1 && g.pages[0].name === 'Dos' && g.pages[0].keys[0].action.to === 1, 'borrar una página borra sus carpetas', g.pages.map(x => x.name).join());
+    ck(await p.locator('#pages .add').count() === 1, 'y no se queda dentro de una carpeta');
+    await p.evaluate(() => closeSheet(true)); await p.waitForTimeout(400); await p.click('#settingsBtn'); ck(await p.getByText('Eliminar esta página').count() === 0, 'la última página no se puede borrar');
+  });
+  await caso('la última página con carpetas', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0, carpeta(2))] }, { name: 'C', folder: true, keys: [] }]);
+    await p.click('#settingsBtn'); ck(await p.getByText('Eliminar esta página').count() === 0, 'aunque tenga carpetas');
+  });
+  await caso('la primera página es una carpeta', async () => {
+    await poner([{ name: 'C', folder: true, keys: [] }, { name: 'Inicio', keys: [tecla(0, carpeta(1))] }]);
+    ck(await p.locator('#pages .add').count() === 1, 'si la primera página es una carpeta, se abre en la primera de verdad');
+  });
+  await caso('cuadrícula', async () => {
+    await poner([{ name: 'Inicio', keys: [...Array(8).keys()].map(i => tecla(i, media())) }]);
+    await p.evaluate(() => resizeGrid(3, 2)); let g = await leer(); ck(g.pages.length === 2 && g.pages[1].keys.length === 2, 'al reducir la cuadrícula, lo que no cabe va a otra página', g.pages.map(x => x.name + ':' + x.keys.length).join());
+    await p.click('#settingsBtn'); await p.locator('#s-name').fill(''); await p.locator('#s-name').pressSequentially('Casa'); await p.evaluate(() => resizeGrid(4, 2)); g = await leer();
+    ck(g.pages.length === 1 && g.pages[0].keys.length === 8, 'y vuelve al ampliar, aunque se haya cambiado el nombre', g.pages.map(x => x.name + ':' + x.keys.length).join());
+    await poner([{ name: 'Inicio', keys: [tecla(0, media())] }, { name: 'Otra 2', overflow_of: 'Otra', keys: [tecla(0, media())] }]);
+    await p.evaluate(() => resizeGrid(5, 2)); g = await leer(); ck(g.pages.length === 2 && g.pages[1].keys.length === 1, 'si la página de origen ya no está, sus teclas tampoco se pierden', g.pages.map(x => x.name + ':' + x.keys.length).join());
+    await poner([{ name: 'Inicio', keys: [...Array(8).keys()].map(i => tecla(i, media())) }, { name: 'Dos', keys: [tecla(0, { type: 'page', to: 3 })] }]);
+    await p.evaluate(() => { resizeGrid(3, 2); change(() => { cfg.pages[2].name = 'Más'; }); resizeGrid(2, 2); }); g = await leer();
+    ck(g.pages.map(x => x.name + ':' + x.keys.length).join() === 'Inicio:4,Dos:1,Más:4' && g.pages[1].keys[0].action.to === 3, 'y las teclas que llevan a la página extra siguen llevando a ella', JSON.stringify(g.pages[1].keys[0]));
+  });
+
+  await caso('elegir página', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0, media({ doble: { type: 'page', to: 3 } }))] }, { name: 'C', folder: true, keys: [] }, { name: 'Página 3', keys: [] }]);
+    await abrir(0); ck(await p.locator('#sheet').getByText('Ir a «Página 3»').count() === 1, 'el doble toque dice a qué página va');
+    await p.locator('#sheet .cat', { hasText: 'Página' }).click(); let g = await leer(); ck(g.pages[0].keys[0].action.to === 3, 'una tecla de página no lleva a una carpeta', g.pages[0].keys[0].action.to);
+    await p.evaluate(() => { closeSheet(true); addPage(); }); g = await leer(); ck(g.pages[3].name === 'Página 4', 'una página nueva no repite nombre', g.pages[3].name);
+  });
+
+  console.log('— Guardar');
+  await caso('sin leer la configuración', async () => {
+    await poner([{ name: 'Mía', keys: [tecla(0, media())] }]); await p.goto('about:blank');
+    let corta = true; await p.route('**/api/config', r => corta ? r.abort() : r.continue());
+    await p.goto(U + '?movil=1'); await p.waitForTimeout(700); const s = await p.locator('.slot').first().boundingBox(); await p.mouse.click(s.x + 9, s.y + 9);
+    await p.waitForTimeout(300); if (await p.locator('#sheet.open').count()) await p.locator('#f-label').fill('Nueva'); await p.waitForTimeout(400); corta = false; await p.waitForTimeout(3500); const g = await leer(); await p.unroute('**/api/config');
+    ck(g.pages[0].name === 'Mía' && g.pages[0].keys.length >= 1, 'si el móvil no contesta al abrir, no se guarda una configuración vacía encima', g.pages.map(x => x.name + ':' + x.keys.length).join());
+    ck(await p.locator('.key').count() >= 1, 'y se lee sola en cuanto contesta');
+  });
+  await caso('guardados seguidos', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0, media())] }]); let n = 0;
+    await p.route('**/api/config', async r => { if (r.request().method() === 'PUT' && !n++) await new Promise(ok => setTimeout(ok, 1500)); await r.continue(); });
+    await p.evaluate(() => change(() => { cfg.pages[0].name = 'uno'; })); await p.waitForTimeout(400); await p.evaluate(() => change(() => { cfg.pages[0].name = 'dos'; }));
+    await p.waitForTimeout(3000); const g = await leer(); await p.unroute('**/api/config'); ck(g.pages[0].name === 'dos', 'dos cambios seguidos con el cable lento: queda el último', g.pages[0].name);
+  });
+  await caso('cambios desde otro sitio', async () => {  // con el reloj del otro aparato atrasado
+    await poner([{ name: 'Inicio', keys: [] }]); await p.evaluate(() => change(() => { cfg.pages[0].name = 'Aquí'; })); const g = await leer();
+    g.pages[0].name = 'Móvil'; g.saved = Date.now() - 3600e3; await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1' }, data: g }); await p.waitForTimeout(2600);
+    ck(await p.locator('#pages .sel').innerText() === 'Móvil', 'un cambio hecho en el móvil sale en el ordenador aunque sus relojes no coincidan', await p.locator('#pages .sel').innerText());
+  });
+  await caso('copia de seguridad', async () => {
+    await poner([{ name: 'Inicio', keys: [] }]); await p.click('#settingsBtn');
+    await p.locator('#sheet input[type=file][accept*=json]').setInputFiles({ name: 'copia.json', mimeType: 'application/json', buffer: Buffer.from('{"pages":[{"name":"Vieja"}]}') });
+    const g = await leer(); ck(g.pages[0].name === 'Vieja' && Array.isArray(g.pages[0].keys) && !errs.length && await p.locator('.slot').count() > 0, 'restaurar una copia antigua a la que le faltan datos', errs[0] || JSON.stringify(g).slice(0, 90));
+  });
+
+  console.log('— Detalles');
+  await caso('doble toque', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0, { type: 'obs', request: 'ToggleVirtualCam', doble: media(), mantener: media() }), tecla(1, { type: 'system', op: 'mic', doble: media() })] }]);
+    await abrir(0); await p.locator('#sheet .row.pick', { hasText: 'Guardar repetición' }).click(); await abrir(1); await p.locator('#sheet .row.pick', { hasText: 'Bloquear el ordenador' }).click();
+    const [a, d] = (await leer()).pages[0].keys.map(k => k.action); ck(a.request === 'SaveReplayBuffer' && a.doble && a.mantener && d.op === 'lock' && d.doble, 'cambiar la acción principal conserva el doble toque y el mantener', JSON.stringify([a, d]));
+  });
+  await caso('pasos', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0, { type: 'multi', actions: [{ type: 'hotkey', keys: 'ctrl+a' }, { type: 'app', app: 'x', name: 'Safari' }, { type: 'system', op: 'lock' }] })] }]);
+    await abrir(0); const t = await p.locator('.steps').innerText(); ck(/Abrir Safari/.test(t) && /Bloquear/.test(t), 'los pasos se leen bien', t.replace(/\s+/g, ' '));
+    await p.locator('.steps button', { hasText: 'Editar' }).first().click(); await p.waitForTimeout(150); ck(await p.locator('#sheet').getByText('Mantener mientras pulsas').count() === 0, 'en un paso no se ofrece «Mantener mientras pulsas»');
+  });
+  await caso('atajo de reserva de un paso', async () => {
+    const e = n => ({ type: 'obs', request: 'SetCurrentProgramScene', data: { sceneName: n } });
+    await poner([{ name: 'Inicio', keys: [tecla(0, { ...e('A'), hotkey: 'ctrl+alt+shift+f1' }), tecla(1, { type: 'multi', actions: [{ ...e('B'), hotkey: 'ctrl+alt+shift+f1' }] })] }]);
+    await abrir(1); await p.locator('.steps button', { hasText: 'Editar' }).first().click(); await p.waitForTimeout(300); await p.evaluate(() => save()); const g = await leer();
+    ck(g.pages[0].keys[1].action.actions[0].hotkey !== 'ctrl+alt+shift+f1', 'cada acción de OBS tiene su propio atajo de reserva, también en los pasos', g.pages[0].keys[1].action.actions[0].hotkey);
+  });
+  await caso('ctrl y más', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0, { type: 'hotkey', keys: 'ctrl++' })] }]);
+    const t = await p.evaluate(() => caps('ctrl++').map(x => x.textContent).join(' ')); ck(t === 'Ctrl +', 'el atajo «Ctrl y +» se enseña bien', t);
+  });
+  await caso('solo una imagen', async () => {
+    await poner([{ name: 'Inicio', keys: [] }]); await p.locator('.slot').first().click(); await p.waitForTimeout(150);
+    await p.locator('#sheet input[type=file][accept^="image"]').setInputFiles({ name: 'x.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC', 'base64') });
+    await p.waitForTimeout(300); await p.locator('#sheetDone').click(); let g = await leer(); ck(g.pages[0].keys.length === 1, 'una tecla con solo una imagen no desaparece al cerrar', g.pages[0].keys.length);
+    await abrir(0); await p.locator('#sheet .emojis button', { hasText: '🔥' }).first().click(); g = await leer(); ck(g.pages[0].keys[0].icon === '🔥' && !g.pages[0].keys[0].image, 'elegir un emoji quita la imagen que lo tapaba', Object.keys(g.pages[0].keys[0]).join());
+  });
+  await caso('probar', async () => {  // lo que «escribe» el móvil llega a este mismo navegador
+    await poner([{ name: 'Inicio', keys: [tecla(0, { type: 'hotkey', keys: 'delete' })] }]); let n = 0; p.on('request', r => { if (/api\/test/.test(r.url())) n++; });
+    await abrir(0); await p.locator('#sheet button', { hasText: 'Probar en el ordenador' }).click(); await p.waitForTimeout(120); await p.keyboard.press('Delete'); await p.keyboard.press('Space'); await p.keyboard.press('Enter'); await p.keyboard.press('Control+z');
+    const g = await leer(); ck(g.pages[0].keys.length === 1 && n === 1, 'probar un atajo no borra la tecla ni se repite solo', `${g.pages[0].keys.length} teclas, ${n} pruebas`);
+  });
+  await caso('mis iconos', async () => {
+    const im = x => 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=#' + x; await poner([{ name: 'Inicio', keys: [tecla(0, media())] }], { mis_iconos: ['a', 'b', 'c', 'd'].map(im) }); await abrir(0);
+    for (const x of ['b', 'd']) await p.locator('.mine .mi', { has: p.locator(`img[src$="#${x}"]`) }).locator('.del').dispatchEvent('click');
+    const g = await leer(); ck(g.mis_iconos.map(x => x.slice(-1)).join('') === 'ac' && await p.locator('.mine .mi').count() === 2, 'quitar dos iconos propios quita esos dos', g.mis_iconos.map(x => x.slice(-1)).join(''));
+  });
+  await caso('sonido en un paso', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0, { type: 'multi', actions: [{ type: 'sound', file: '' }] })] }]); await abrir(0); await p.locator('.steps button', { hasText: 'Editar' }).click();
+    await p.route('**/api/upload*', async r => { await new Promise(ok => setTimeout(ok, 700)); await r.continue(); });
+    await p.locator('#sheet input[type=file]').setInputFiles({ name: 'risa.mp3', mimeType: 'audio/mpeg', buffer: Buffer.alloc(2000, 7) }); await p.locator('#sheetLeft').click(); await p.waitForTimeout(900); await p.unroute('**/api/upload*');
+    const g = await leer(); ck(g.pages[0].keys[0].action.actions[0].file === 'sonidos/risa.mp3' && !errs.length, 'volver atrás mientras sube un sonido no lo pierde', JSON.stringify(g.pages[0].keys[0].action) + (errs[0] || ''));
+    await abrir(0); await p.locator('.steps button', { hasText: 'Editar' }).click(); await p.route('**/api/upload*', r => r.abort());
+    await p.locator('#sheet input[type=file]').setInputFiles({ name: 'otro.mp3', mimeType: 'audio/mpeg', buffer: Buffer.alloc(2000, 7) }); await p.waitForTimeout(200); await p.unroute('**/api/upload*');
+    ck(/No se ha podido subir/.test(await p.locator('#toast, .toast').first().innerText()), 'y si no se puede subir, lo dice');
+  });
+  await caso('gesto cortado', async () => {
+    const c2 = await b.newContext({ viewport: { width: 1200, height: 950 }, hasTouch: true }), q = await c2.newPage(); await poner([{ name: 'Inicio', keys: [tecla(0, media())] }]);
+    await q.goto(U + '?movil=1'); await q.waitForSelector('.key'); const r = await q.locator('#grid .key').first().boundingBox(), s = await c2.newCDPSession(q), pt = [{ x: r.x + 30, y: r.y + 30 }];
+    await s.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt }); await s.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }); await q.waitForTimeout(200);
+    const cut = await q.locator('#sheet.open').count(); await s.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt }); await s.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await q.waitForTimeout(200);
+    ck(cut === 0 && await q.locator('#sheet.open').count() === 1, 'si el sistema corta el gesto, no se abre la tecla (y al tocarla, sí)', cut); await c2.close();
+  });
+  await caso('listo', async () => {
+    await poner([{ name: 'Inicio', keys: [] }]); if (await p.locator('#doneBtn').isVisible()) await p.click('#doneBtn'); await p.waitForTimeout(200); ck(!errs.length, 'el botón «Listo» no falla en el ordenador', errs[0] || '');
+  });
+  await b.close(); console.log(bad ? 'FALLOS ' + bad : 'TODO CORRECTO'); process.exit(bad ? 1 : 0);
+})().catch(e => { console.log('  ✗ excepción', e.message.slice(0, 500)); process.exit(1); });

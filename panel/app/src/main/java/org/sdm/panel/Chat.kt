@@ -18,6 +18,9 @@ import android.widget.TextView
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -71,8 +74,8 @@ object Chat {
         fun setStatus(t: String) = a.runOnUiThread { status.text = t }
 
         val alive = java.util.concurrent.atomic.AtomicBoolean(true)
-        var sock: SSLSocket? = null
-        dlg.setOnDismissListener { alive.set(false); try { sock?.close() } catch (_: Exception) {} }
+        val sock = AtomicReference<Socket?>()
+        dlg.setOnDismissListener { alive.set(false); try { sock.get()?.close() } catch (_: Exception) {} }
         dlg.show()
 
         if (channel.isEmpty()) { setStatus("Escribe el nombre de tu canal en el editor (tecla de chat)"); return }
@@ -87,11 +90,16 @@ object Chat {
                         if (net == null) { setStatus("Sin wifi: elige tu red en Editar → Ajustes"); Thread.sleep(5000); continue }
                         setStatus("Conectando con Twitch…")
                         // Por la red wifi (con su DNS), aunque Android aún no la haya dado por «comprobada».
-                        val raw = net.socketFactory.createSocket(net.getByName(HOST), 6697)
+                        val raw = net.socketFactory.createSocket()
+                        sock.set(raw)
+                        if (!alive.get()) break // cerrado mientras se encendía el wifi
+                        raw.connect(InetSocketAddress(net.getByName(HOST), 6697), 10_000)
+                        raw.soTimeout = 20_000
                         val s = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw, HOST, 6697, true) as SSLSocket
                         s.startHandshake()
                         if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(HOST, s.session)) throw IllegalStateException("certificado de Twitch no válido")
-                        sock = s
+                        // Twitch manda algo al menos cada 5 minutos: si no, el wifi se ha cortado y hay que volver a conectar.
+                        s.soTimeout = 360_000
                         val w = OutputStreamWriter(s.outputStream, Charsets.UTF_8)
                         w.write("CAP REQ :twitch.tv/tags\r\nPASS SCHMOOPIIE\r\nNICK justinfan${(10000..99999).random()}\r\nJOIN #$channel\r\n")
                         w.flush()
@@ -102,12 +110,13 @@ object Chat {
                             if (line.startsWith("PING")) { w.write("PONG :tmi.twitch.tv\r\n"); w.flush(); continue }
                             parse(line)?.let { add(it) }
                         }
+                        throw java.io.IOException("Twitch ha cerrado la conexión")
                     } catch (e: Exception) {
                         if (!alive.get()) break
                         setStatus("Reconectando… (${e.message})")
                         Thread.sleep(3000)
                     } finally {
-                        try { sock?.close() } catch (_: Exception) {}
+                        try { sock.get()?.close() } catch (_: Exception) {}
                         if (held) { SelfUpdate.releaseHold(); held = false }
                     }
                 }

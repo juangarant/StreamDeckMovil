@@ -1,0 +1,20 @@
+package android.graphics;
+public class Paint {
+    public enum Align { LEFT, CENTER, RIGHT }
+    public enum Style { FILL, STROKE, FILL_AND_STROKE }
+    private float size = 12; private Shader sh;
+    public Paint(int flags) {}
+    public void setTextAlign(Align a) {}
+    public void setStyle(Style s) {}
+    public void setFakeBoldText(boolean b) {}
+    public void setShadowLayer(float r, float x, float y, int c) {}
+    public void setColor(int c) {}
+    public void setAlpha(int a) {}
+    public void setStrokeWidth(float w) { size = w; }
+    public float getStrokeWidth() { return size; }
+    public void setTextSize(float s) { size = s; }
+    public float getTextSize() { return size; }
+    public float measureText(String s) { return s.length() * size * 0.55f; }
+    public Shader setShader(Shader s) { return sh = s; }
+    public Shader getShader() { return sh; }
+}

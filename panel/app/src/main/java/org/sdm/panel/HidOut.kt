@@ -1,6 +1,7 @@
 package org.sdm.panel
 
 import android.content.Context
+import android.os.SystemClock
 import java.io.File
 import java.io.OutputStream
 import kotlin.concurrent.thread
@@ -54,7 +55,7 @@ object HidOut {
     private var out: OutputStream? = null
     private var paths = mapOf("kbd" to "/dev/hidg0", "media" to "/dev/hidg1")
     private val lock = Any()
-    @Volatile private var starting = false
+    private val starting = java.util.concurrent.atomic.AtomicBoolean()
 
     /**
      * Activa (antes del script, para ver también el reenganche) un registro propio del kernel con las
@@ -77,15 +78,15 @@ object HidOut {
 
     /** Activa el teclado USB en segundo plano (idempotente; se puede llamar a menudo). */
     fun start(ctx: Context) {
+        if (ready || !starting.compareAndSet(false, true)) return
         // Los primeros reintentos son rápidos (Android suele soltar el USB unos segundos al enchufar).
-        val wait = if (fails < 6) 5_000 else 30_000
-        if (ready || starting || System.currentTimeMillis() - lastTry < wait) return
-        starting = true
-        lastTry = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
+        if (ready || lastTry != 0L && now - lastTry < (if (fails < 6) 5_000 else 30_000)) { starting.set(false); return }
+        lastTry = now
         thread(name = "sdm-hid") {
             try { setup(ctx) } catch (e: Exception) { ready = false; problem = "Sin root (instala Magisk): ${e.message}" }
             if (ready) { lastTry = 0; fails = 0 } else fails++
-            starting = false
+            starting.set(false)
         }
     }
     @Volatile private var lastTry = 0L
@@ -150,6 +151,7 @@ object HidOut {
         }
         synchronized(lock) { proc = p; out = w; paths = found }
         startFast(ctx, found["kbd"]!!, found["media"]!!)
+        synchronized(held) { held.clear() }
         errors = 0
         problem = ""
         ready = true
@@ -165,8 +167,9 @@ object HidOut {
         if (line.contains(NO_HOST)) { errors = 0; problem = "El móvil no está conectado al ordenador"; return }
         problem = "Una pulsación no llegó al ordenador ($line)"
         // El ordenador no recoge las pulsaciones (p. ej. Windows la primera vez): se reengancha.
-        if (++errors >= 4 && System.currentTimeMillis() - lastForce > 20_000) {
-            errors = 0; lastForce = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
+        if (++errors >= 4 && (lastForce == 0L || now - lastForce > 20_000)) {
+            errors = 0; lastForce = now
             force = true; lastTry = 0; ready = false
             problem = "El ordenador no recibía las pulsaciones: reconectando el teclado USB"
         }
@@ -217,6 +220,7 @@ object HidOut {
 
     /** Suelta todas las teclas (tras detectar el USB el ordenador, por si se quedó alguna «pulsada»). */
     fun releaseAll() {
+        synchronized(held) { held.clear() }
         if (!ready) return
         thread(name = "sdm-hid-release") {
             try { write("kbd", listOf(ByteArray(8))); write("media", listOf(ByteArray(2))) } catch (_: Exception) {}
@@ -297,14 +301,16 @@ object HidOut {
     private fun kbd(mods: Int, codes: List<Int> = emptyList()): ByteArray {
         val b = ByteArray(8)
         b[0] = mods.toByte()
-        codes.take(6).forEachIndexed { i, c -> b[2 + i] = c.toByte() }
+        codes.distinct().take(6).forEachIndexed { i, c -> b[2 + i] = c.toByte() }
         return b
     }
 
     private fun combo(c: String): Pair<Int, List<Int>> {
         var mods = 0
         val codes = ArrayList<Int>()
-        for (raw in c.split("+")) {
+        // «ctrl++» es Ctrl y la tecla «+».
+        val plus = c.trim().let { it == "+" || it.endsWith("++") }
+        for (raw in if (plus) c.trim().dropLast(1).split("+") else c.split("+")) {
             val part = raw.trim().lowercase()
             if (part.isEmpty()) continue
             val m = MODS[part]
@@ -317,20 +323,26 @@ object HidOut {
                 else -> throw IllegalArgumentException("tecla desconocida: $part")
             }
         }
+        if (plus) codes.add(layout.getValue("+")[0].second)
         return mods to codes
     }
 
-    /** Espera en la cola de pulsaciones (p. ej. a que se abra una ventana antes de escribir). */
-    fun pause(ms: Long) {
-        fast?.let { f -> try { synchronized(lock) { f.write("s $ms\n".toByteArray()); f.flush() }; return } catch (_: Exception) { stopFast() } }
-        synchronized(lock) {
-            val o = out ?: throw IllegalStateException("teclado USB no activo")
-            try { o.write("sleep ${ms / 1000.0}\n".toByteArray()); o.flush() } catch (e: Exception) { ready = false; throw IllegalStateException("teclado USB desconectado") }
-        }
-    }
+    /** Lo que se mantiene pulsado ahora mismo (pulsar para hablar…): lo que se pulse mientras tanto no lo suelta. */
+    private val held = LinkedHashMap<String, Pair<Int, List<Int>>>()
+    private fun heldKeys() = held.values.flatMap { it.second }
+    /** El teclado «en reposo»: solo lo que se mantiene. */
+    private fun rest() = kbd(held.values.fold(0) { m, h -> m or h.first }, heldKeys())
 
-    fun hotkey(c: String) { val (m, k) = combo(c); write("kbd", listOf(kbd(m, k), kbd(0)), pause = true) }
-    fun hold(c: String, down: Boolean) { val (m, k) = combo(c); write("kbd", listOf(if (down) kbd(m, k) else kbd(0))) }
+    fun hotkey(c: String) = synchronized(held) {
+        val (m, k) = combo(c)
+        // Ctrl, Mayús… de lo que se mantiene no van: harían de este atajo otro distinto.
+        write("kbd", listOf(kbd(m, heldKeys() + k), rest()), pause = true)
+    }
+    fun hold(c: String, down: Boolean) = synchronized(held) {
+        val k = combo(c)
+        if (down) held[c] = k else held.remove(c)
+        try { write("kbd", listOf(rest())) } catch (e: Exception) { held.remove(c); throw e }
+    }
     fun media(key: String) {
         val u = MEDIA[key] ?: throw IllegalArgumentException("tecla multimedia desconocida: $key")
         write("media", listOf(byteArrayOf((u and 0xFF).toByte(), (u shr 8).toByte()), ByteArray(2)), pause = true)
@@ -348,7 +360,8 @@ object HidOut {
             if (seq == null) { if (ch != "\r") missing.add(ch); continue }
             for ((m, c) in seq) { reports.add(kbd(m, listOf(c))); reports.add(kbd(0)) }
         }
-        if (reports.isNotEmpty()) write("kbd", reports, secret = true)
+        // Al terminar, vuelve lo que se mantenía (mientras se escribe, no: saldrían atajos en vez de letras).
+        if (reports.isNotEmpty()) synchronized(held) { if (held.isNotEmpty()) reports.add(rest()); write("kbd", reports, secret = true) }
         if (missing.isNotEmpty()) throw IllegalStateException("un teclado no puede escribir: ${missing.joinToString(" ")}")
     }
 
@@ -384,8 +397,10 @@ object HidOut {
             m[v.toString()] = listOf(d, 0 to base)
             m[v.uppercase()] = listOf(d, SHIFT to base)
         }
-        m["´"] = listOf(0 to 0x34, 0 to 0x2C); m["`"] = listOf(0 to 0x2F, 0 to 0x2C)
-        m["^"] = listOf(SHIFT to 0x2F, 0 to 0x2C); m["¨"] = listOf(SHIFT to 0x34, 0 to 0x2C)
+        // El acento solo: con un espacio detrás. En Linux, «´» y «¨» con espacio dan «'» y «"»: se pulsan dos veces.
+        val twice = os == "linux"
+        m["´"] = listOf(0 to 0x34, if (twice) 0 to 0x34 else 0 to 0x2C); m["`"] = listOf(0 to 0x2F, 0 to 0x2C)
+        m["^"] = listOf(SHIFT to 0x2F, 0 to 0x2C); m["¨"] = listOf(SHIFT to 0x34, if (twice) SHIFT to 0x34 else 0 to 0x2C)
         return m
     }
 }

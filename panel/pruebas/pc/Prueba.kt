@@ -12,7 +12,7 @@ class Ctx(val d: File) : android.content.ContextWrapper(null) {
 }
 fun setProp(o: Any, n: String, v: Any?) { val f = o.javaClass.getDeclaredField(n); f.isAccessible = true; f.set(o, v) }
 fun main(args: Array<String>) {
-    when (args[0]) { "dhcp" -> dhcp(); "editor" -> editor(args[1].toInt()); "obs" -> obs(); "teclas" -> teclas(); "junto" -> junto() }
+    when (args[0]) { "dhcp" -> dhcp(); "editor" -> editor(args[1].toInt()); "obs" -> obs(); "teclas" -> teclas(); "reposo" -> reposo(); "junto" -> junto() }
     System.exit(0)
 }
 var bad = 0
@@ -49,7 +49,7 @@ fun editor(port: Int) {
     var n = 0
     EditorServer(Ctx(d), object : EditorServer.Api {
         override fun config() = cfg; override fun saveConfig(json: JSONObject): String? { cfg = json.toString(); return null }
-        override fun status() = JSONObject("""{"connected":true,"phone":true,"hid":true,"net":true,"obs":true,"system":"Darwin","detected":"mac","app_version":170,"update":{"latest":170,"state":""},"agent":{"connected":true,"os":"mac","version":"0.1.0","build":14}}""")
+        override fun status() = JSONObject("""{"connected":true,"phone":true,"hid":true,"net":true,"obs":true,"system":"Darwin","detected":"mac","app_version":170,"update":{"latest":170,"state":""},"agent":{"connected":true,"os":"mac","version":"0.1.0","build":14}}""").put("saved", JSONObject(cfg).optLong("saved"))
         override fun test(a: JSONObject): String? { println("PRUEBA $a"); return null }
         override fun obs() = JSONObject("""{"scenes":["A"],"inputs":["Mic"],"filters":{}}"""); override fun setCounter(id: String, value: Int) {}
         override fun update(json: JSONObject) {}; override fun wifi() = JSONObject("""{"networks":[],"saved":["x"]}""")
@@ -69,12 +69,54 @@ fun teclas() {
     println(send("mac", "~").first); println(send("windows", "~").first); println(send("linux", "~").first)
     val (l, e) = send("mac", "Hola 😀 y — fin"); check(e != null && "😀" in e && "—" in e && l.size == 2 * "Hola  y  fin".length, "avisa de lo que no se puede escribir", e)
     val t0 = System.nanoTime(); repeat(1000) { HidOut.hotkey("cmd+c"); while (inp.available() > 0) inp.read(ByteArray(4096)) }; println("  · atajo: ${(System.nanoTime() - t0) / 1000 / 1000} µs")
+    /** Lo que se manda al ordenador: «modificadores+teclas», separado por espacios. */
+    fun got(): String { Thread.sleep(40); val b = ByteArray(inp.available()); inp.read(b); return String(b).trim().lines().filter { it.startsWith("kbd ") }.joinToString(" ") { l -> l.substring(4).let { it.take(2) + "+" + it.substring(4).chunked(2).filter { k -> k != "00" }.joinToString(",") } } }
+    HidOut.os = "mac"
+    HidOut.hotkey("cmd++"); check(got() == "08+30 00+", "atajo con la tecla «+» (acercar)")
+    HidOut.hotkey("ctrl+shift++"); HidOut.hotkey("+"); check(got() == "03+30 00+ 00+30 00+", "y con más teclas, o ella sola")
+    HidOut.hold("f13", true); HidOut.hotkey("cmd+c"); HidOut.hold("ctrl+f14", true); HidOut.hold("f13", false); HidOut.text("a"); HidOut.hold("ctrl+f14", false)
+    check(got() == "00+68 08+68,06 00+68 01+68,69 01+69 00+04 00+ 01+69 00+", "«mantener» sigue pulsada aunque se pulse o se escriba otra cosa")
+    for ((o, w) in listOf("linux" to "00+34 00+ 00+34 00+ 02+34 00+ 02+34 00+", "windows" to "00+34 00+ 00+2c 00+ 02+34 00+ 00+2c 00+")) { HidOut.os = o; HidOut.text("´¨"); check(got() == w, "acentos sueltos en $o") }
+    // Acciones
+    val dir = File.createTempFile("sdm-local", "").apply { delete(); mkdirs() }; val local = Local(Ctx(dir)); val cfg = JSONObject("""{"ordenador":"mac"}""")
+    fun run(a: String, key: String = "0:1", phase: String = "down"): String? { val q = java.util.concurrent.ArrayBlockingQueue<String>(1); local.run(JSONObject(a), cfg, phase, key) { q.offer(it ?: "") }; return q.poll(5, java.util.concurrent.TimeUnit.SECONDS) }
+    check("atajo" in run("""{"type":"hotkey","keys":""}""").orEmpty(), "una tecla sin atajo lo dice"); got()
+    run("""{"type":"multi","delay_ms":1,"actions":[{"type":"hotkey","keys":"f13","hold":true},{"type":"wait","ms":1},{"type":"hotkey","keys":"a"}]}"""); check(got() == "00+68 00+ 00+04 00+", "«Varias»: ningún paso se queda pulsado")
+    fun deck(vararg k: String) = Deck.parse("""{"cols":5,"rows":3,"pages":[{"name":"A","keys":[${k.joinToString()}]}]}""")
+    fun shows(d: Deck, key: String) = local.states(d)[key]?.icon
+    run("""{"type":"counter","step":2}""", "0:3"); run("""{"type":"counter","id":"0:3","step":2}""", "0:3"); run("""{"type":"timer","id":"t1"}""", "0:4"); Thread.sleep(1100)
+    check(shows(deck("""{"pos":3,"action":{"type":"counter"}}"""), "0:3") == "4", "contador")
+    val d2 = deck("""{"pos":9,"action":{"type":"counter","id":"0:3"}}""", """{"pos":3,"action":{"type":"counter","id":"nuevo"}}""", """{"pos":8,"action":{"type":"timer","mode":"stopwatch","id":"t1"}}""")
+    check(shows(d2, "0:9") == "4" && shows(d2, "0:3") == "0" && shows(d2, "0:8") == "00:01", "al mover la tecla no pierde la cuenta; una nueva en su sitio empieza de cero", local.states(d2))
+    run("""{"type":"timer_reset","id":"t1"}""", "0:8"); check(shows(d2, "0:8") == "00:00", "mantener el temporizador lo reinicia"); check(Local(Ctx(dir)).counter("0:3") == 4, "los contadores sobreviven a un reinicio")
+    val ts = (1..8).map { Thread { repeat(200) { local.run(JSONObject("""{"type":"counter","id":"z"}"""), cfg, "down", "0:0"); local.setCounter("y", it); local.counter("z") } }.apply { start() } }; ts.forEach { it.join() }; run("""{"type":"counter","id":"fin"}""")
+    check(local.counter("z") == 1600 && Local(Ctx(dir)).counter("z") == 1600, "1600 pulsaciones a la vez: ninguna se pierde", local.counter("z"))
+    check(Local.logic(JSONObject("""{"type":"hotkey","doble":{},"mantener":{}}""")) == 3 && Local.logic(JSONObject("""{"type":"timer"}""")) == 2 && Local.logic(JSONObject("""{"type":"hotkey","hold":true,"doble":{}}""")) == 0, "doble toque y mantener; no en las que ya se mantienen")
+    val f = Deck.parse("""{"pages":[{"name":"C","folder":true,"keys":[{"pos":0,"action":{"type":"folder","page":1}}]}]}"""); check(f.pages.size == 2 && f.pages[0].isFolder && !f.pages[1].isFolder, "si solo hay carpetas, la página «Inicio» va al final")
+    if (bad > 0) System.exit(1)
+}
+// ---- El escritor del teclado (RootHid) con el ordenador en reposo, y al cerrarse la app. android/Os.java hace de teclado USB.
+fun reposo() {
+    val d = File.createTempFile("sdm-usb", "").apply { delete(); mkdirs() }; val state = File(d, "state").apply { writeText("configured\n") }; val k = File(d, "k").apply { writeText("") }.path; val m = File(d, "m").apply { writeText("") }.path
+    val u = sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as sun.misc.Unsafe
+    val f = RootHid::class.java.getDeclaredField("udc"); Class.forName(RootHid::class.java.name); u.putObject(u.staticFieldBase(f), u.staticFieldOffset(f), d) // el USB del móvil, de mentira
+    val o = java.io.PipedOutputStream(); System.setIn(java.io.PipedInputStream(o, 1 shl 16)); kotlin.concurrent.thread(isDaemon = true) { RootHid.main(arrayOf(k, m)) }; Thread.sleep(300)
+    fun send(s: String) { o.write(s.toByteArray()); o.flush() }
+    send("media e900\ns 30\nmedia 0000\n"); Thread.sleep(200); check(android.system.Os.collect(m) == "e900 0000", "ordenador despierto: pulsar y soltar", android.system.Os.collect(m))
+    android.system.Os.asleep = true; state.writeText("suspended\n"); send("media e900\ns 30\nmedia 0000\n"); Thread.sleep(2200); check(android.system.Os.collect(m) == "e900 0000", "en reposo no recoge nada")
+    android.system.Os.asleep = false; state.writeText("configured\n"); Thread.sleep(700); check(android.system.Os.collect(m) == "e900 0000 e900 0000", "al despertar, la tecla no se queda pulsada", android.system.Os.collect(m))
+    send("media ea00\ns 30\nmedia 0000\n"); Thread.sleep(200); check(android.system.Os.collect(m).endsWith("0000 ea00 0000"), "y las siguientes van bien", android.system.Os.collect(m))
+    state.writeText("not attached\n"); send("kbd 0000680000000000\n"); Thread.sleep(300); check(android.system.Os.collect(k) == "", "desenchufado: no se toca el USB")
+    state.writeText("configured\n"); send("kbd 0000680000000000\n"); Thread.sleep(200)
+    Runtime.getRuntime().addShutdownHook(Thread { check(android.system.Os.collect(k) == "0000680000000000 0000000000000000", "al cerrarse la app se suelta lo que estaba pulsado", android.system.Os.collect(k)); System.out.flush(); Runtime.getRuntime().halt(if (bad > 0) 1 else 0) })
+    o.close(); Thread.sleep(3000)
 }
 fun obs() {
     setProp(HidOut, "netUp", true)
     val cfg = JSONObject("""{"obs":{"host":"127.0.0.3","port":4455,"password":"secreta"},"barra":true,"pages":[{"keys":[{"pos":0,"action":{"type":"obs","request":"ToggleInputMute","data":{"inputName":"Mic"}}},{"pos":1,"action":{"type":"obs","request":"ToggleRecord"}},{"pos":2,"action":{"type":"obs","request":"SetCurrentProgramScene","data":{"sceneName":"Juego"}}}]}]}""")
     Obs.deckCfg = cfg; val ch = java.util.concurrent.LinkedBlockingQueue<Long>(); Obs.onStates = { ch.add(System.nanoTime()) }
-    Obs.startPolling(); Thread.sleep(9000)
+    fun wait(ms: Long, ok: () -> Boolean) { val t = System.nanoTime(); while (!ok() && System.nanoTime() - t < ms * 1_000_000) Thread.sleep(50) }
+    Obs.startPolling(); wait(15_000) { Obs.connected && Obs.bar != null }; Thread.sleep(2500)
     check(Obs.connected, "conecta con contraseña", Obs.problem); check(Obs.bar != null, "barra de estado", Obs.bar?.fps); println("  estados: ${Obs.states}")
     ch.clear(); val lat = ArrayList<Long>()
     repeat(10) { val t = System.nanoTime(); Obs.request(cfg, "ToggleInputMute", JSONObject().put("inputName", "Mic"), true); Obs.poke(); val at = ch.poll(3, java.util.concurrent.TimeUnit.SECONDS); if (at != null) lat.add((at - t) / 1_000_000); Thread.sleep(250); ch.clear() }
@@ -82,10 +124,29 @@ fun obs() {
     // Cambio hecho en el propio OBS (no desde el móvil)
     val s = Socket("127.0.0.3", 4456); val t = System.nanoTime(); s.getOutputStream().write("escena\n".toByteArray()); val at = ch.poll(5, java.util.concurrent.TimeUnit.SECONDS)
     check(at != null && (at - t) / 1_000_000 < 150, "cambio hecho en OBS (ms)", at?.let { (it - t) / 1_000_000 }); println("  estados: ${Obs.states}")
-    s.getOutputStream().write("cuenta\n".toByteArray()); Thread.sleep(300); val a = s.getInputStream().bufferedReader(); val c0 = a.readLine().toInt(); Thread.sleep(10_000); s.getOutputStream().write("cuenta\n".toByteArray()); println("  · preguntas a OBS por segundo en reposo: ${(a.readLine().toInt() - c0) / 10.0}")
+    val a = s.getInputStream().bufferedReader(); fun ask(q: String): String { s.getOutputStream().write("$q\n".toByteArray()); return a.readLine() }
+    val c0 = ask("cuenta").toInt(); Thread.sleep(6000); println("  · preguntas a OBS por segundo en reposo: ${(ask("cuenta").toInt() - c0) / 6.0}")
+    // OBS empieza a grabar, pero tarda en contestar más de lo que espera el móvil: si se lo pidiera otra vez, la pararía
+    ask("lento"); val g = try { Obs.request(cfg, "ToggleRecord", null, true); "contesta" } catch (e: Exception) { "${e.javaClass.simpleName}: ${e.message}" }
+    check(ask("grabando") == "True" && g.startsWith("ObsError"), "si OBS tarda en contestar, no se le pide dos veces", g); Obs.request(cfg, "ToggleRecord", null, true)
     s.getOutputStream().write("cortar\n".toByteArray()); Thread.sleep(2500); val t2 = System.nanoTime(); val e = try { Obs.request(cfg, "ToggleRecord", null, true); "contesta" } catch (e: Exception) { e.message }; check(e != "contesta", "con OBS cerrado falla pronto (ms)", "${(System.nanoTime() - t2) / 1_000_000} · $e")
     check(Obs.states.isEmpty() && Obs.bar == null, "y no enseña datos viejos", Obs.states)
-    s.getOutputStream().write("abrir\n".toByteArray()); Thread.sleep(7000); check(Obs.connected && Obs.bar != null, "al volver a abrir OBS, conecta solo"); if (bad > 0) System.exit(1)
+    s.getOutputStream().write("abrir\n".toByteArray()); wait(9000) { Obs.connected && Obs.bar != null }; check(Obs.connected && Obs.bar != null, "al volver a abrir OBS, conecta solo")
+    // Pulsar para hablar: con OBS cerrado va con su atajo, y se suelta con él aunque OBS se abra mientras tanto
+    val out = java.io.PipedOutputStream(); val inp = java.io.PipedInputStream(out, 1 shl 20); setProp(HidOut, "fast", out); setProp(HidOut, "ready", true); HidOut.os = "windows"
+    val local = Local(Ctx(File.createTempFile("sdm-obs", "").apply { delete(); mkdirs() })); fun talk(phase: String): String? { val q = java.util.concurrent.ArrayBlockingQueue<String>(1); local.run(JSONObject("""{"type":"obs","request":"ToggleInputMute","ptt":true,"hotkey":"f13","data":{"inputName":"Mic"}}"""), JSONObject(cfg.toString()).put("ordenador", "windows"), phase, "0:0") { q.offer(it ?: "") }; return q.poll(12, java.util.concurrent.TimeUnit.SECONDS) }
+    fun keys(): String { Thread.sleep(40); val b = ByteArray(inp.available()); inp.read(b); return String(b).trim() }
+    fun cut(on: Boolean) { s.getOutputStream().write(if (on) "cortar\n".toByteArray() else "abrir\n".toByteArray()); if (on) Thread.sleep(300) }
+    cut(true); wait(5000) { !Obs.connected }; talk("down"); val k1 = keys(); cut(false); wait(9000) { Obs.connected && Obs.bar != null }; talk("up"); val k2 = keys()
+    check(k1 == "kbd 0000680000000000" && k2 == "kbd 0000000000000000", "hablar con el atajo: si OBS se abre a mitad, no se queda pulsado", "$k1 / $k2")
+    talk("down"); val m0 = ask("silenciado"); talk("up"); check(m0 == "False" && ask("silenciado") == "True" && keys() == "", "hablar por el cable: abre y cierra el micrófono", m0)
+    talk("down"); cut(true); kotlin.concurrent.thread { Thread.sleep(1200); cut(false) }; val r1 = talk("up"); check(r1 == "" && ask("silenciado") == "True", "si OBS no contesta justo al soltar, se insiste y el micrófono se cierra", r1)
+    // Contraseña mal, o sin poner: se dice y no se acribilla a OBS con intentos
+    fun with(pw: String): String? { val c = JSONObject(cfg.toString()).apply { getJSONObject("obs").put("password", pw) }; Obs.deckCfg = c; var r: String? = null
+        for (i in 1..10) { Obs.kick(); Thread.sleep(300); r = try { Obs.request(c, "GetVersion", null, false); null } catch (e: Exception) { e.message }; if ((r == null) == (pw == "secreta")) break }; return r }
+    val m1 = with("otra"); val m2 = with(""); val k0 = ask("conexiones").toInt(); Thread.sleep(7000); val k = ask("conexiones").toInt() - k0
+    check("no acepta la contraseña" in m1.orEmpty() && "pide contraseña" in m2.orEmpty(), "contraseña mal o sin poner: lo dice", "$m1 / $m2"); check(k <= 3, "y no insiste sin parar (conexiones en 7 s)", k)
+    val m3 = with("secreta"); wait(5000) { Obs.connected && Obs.bar != null }; check(m3 == null && Obs.bar != null, "al corregirla, conecta", m3); if (bad > 0) System.exit(1)
 }
 // ---- Todo junto: el código del móvil en 192.168.77.1 y la app de verdad al otro lado
 fun junto() {

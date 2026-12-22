@@ -1,0 +1,100 @@
+import android.graphics.Canvas;
+import android.view.*;
+import java.lang.reflect.Method;
+import java.util.*;
+import kotlin.Unit;
+import org.sdm.panel.*;
+
+/** Los toques en el panel (DeckView): uno y varios dedos, carpetas, cambios de página y de configuración a mitad. */
+public class Toques {
+    static int bad; static DeckView v; static final List<String> log = new ArrayList<>(); static final TreeMap<Integer, float[]> fingers = new TreeMap<>();
+    static final int W = 800, H = 400;
+    static void check(boolean ok, String what) { System.out.println((ok ? "  ✓ " : "  ✗ ") + what + (ok ? "" : "  " + log)); if (!ok) bad++; }
+    static String key(int pos, String action) { return "{\"pos\":" + pos + ",\"label\":\"T" + pos + "\",\"action\":" + action + "}"; }
+    static final String CONF = "{\"cols\":5,\"rows\":3,\"pages\":[" +
+        "{\"name\":\"Carpeta\",\"folder\":true,\"keys\":[" + key(0, "{\"type\":\"media\"}") + "," + key(7, "{\"type\":\"media\"}") + "]}," +
+        "{\"name\":\"A\",\"keys\":[" + key(0, "{\"type\":\"hotkey\",\"hold\":true}") + "," + key(1, "{\"type\":\"page\",\"to\":3}") + "," + key(2, "{\"type\":\"folder\",\"page\":1}") + "," +
+            key(3, "{\"type\":\"media\",\"doble\":{\"type\":\"media\"}}") + "," + key(4, "{\"type\":\"media\",\"mantener\":{\"type\":\"media\"}}") + "," + key(5, "{\"type\":\"media\",\"confirm\":true}") + "," + key(6, "{\"type\":\"media\"}") + "," + key(7, "{\"type\":\"media\"}") + "]}," +
+        "{\"name\":\"B\",\"keys\":[" + key(0, "{\"type\":\"page\",\"to\":\"back\"}") + "," + key(1, "{\"type\":\"media\"}") + "]}," +
+        "{\"name\":\"C\",\"keys\":[]}]}";
+    static Deck deck(String s) { return Deck.Companion.parse(s); }
+
+    static void fresh() {
+        for (Integer i : new ArrayList<>(fingers.keySet())) up(i);
+        View.tick(2000); log.clear(); v = new DeckView(new android.content.ContextWrapper(null)); v.setDeck(deck(CONF)); v.size(W, H);
+        v.setOnDown((p, k) -> { log.add("pulsa " + p + ":" + k.getPos()); Integer g = k.getGotoPage(); if (g != null) { if (g == Key.BACK) v.back(); else v.showPage(g); } return Unit.INSTANCE; });
+        v.setOnUp((p, k) -> { log.add("suelta " + p + ":" + k.getPos()); return Unit.INSTANCE; });
+        v.setLogicOf((p, k) -> { org.json.JSONObject a = k.getAction(); return (a.has("doble") ? 1 : 0) | (a.has("mantener") ? 2 : 0); });
+        v.setOnLogic((p, k, w) -> { log.add(w + " " + p + ":" + k.getPos()); return Unit.INSTANCE; });
+        v.setNeedsConfirm((p, k) -> k.getAction().optBoolean("confirm"));
+        v.setOnEdit(() -> { log.add("editar"); return Unit.INSTANCE; }); v.setOnKioskMenu(() -> { log.add("menú"); return Unit.INSTANCE; });
+        v.setOnWake(() -> { v.setSleeping(false); log.add("despierta"); return Unit.INSTANCE; });
+        draw();
+    }
+    static void draw() { try { Method m = DeckView.class.getDeclaredMethod("onDraw", Canvas.class); m.setAccessible(true); m.invoke(v, new Canvas()); } catch (Exception e) { throw new RuntimeException(e.getCause() == null ? e : e.getCause()); } }
+    static void send(int action, int id) {
+        int[] ids = fingers.keySet().stream().mapToInt(i -> i).toArray(); float[] xy = new float[ids.length * 2]; int at = 0;
+        for (int i = 0; i < ids.length; i++) { float[] p = fingers.get(ids[i]); xy[2 * i] = p[0]; xy[2 * i + 1] = p[1]; if (ids[i] == id) at = i; }
+        v.onTouchEvent(new MotionEvent(action, at, ids, xy));
+    }
+    static void down(int id, float x, float y) { fingers.put(id, new float[] { x, y }); send(fingers.size() == 1 ? 0 : 5, id); }
+    static void up(int id) { send(fingers.size() == 1 ? 1 : 6, id); fingers.remove(id); }
+    static void move(int id, float x, float y) { fingers.put(id, new float[] { x, y }); send(2, id); }
+    /** Centro de una tecla de la página (o de la carpeta abierta). */
+    static float[] at(int pos, boolean folder) {
+        float l = folder ? W * 0.13f : 0, t = folder ? H * 0.17f : 26, r = folder ? W - l : W, b = folder ? H - 26 - H * 0.09f : H - 26, g = 8, cw = (r - l - g * 6) / 5, ch = (b - t - g * 4) / 3;
+        return new float[] { l + g + (pos % 5) * (cw + g) + cw / 2, t + g + (pos / 5) * (ch + g) + ch / 2 };
+    }
+    static void press(int id, int pos) { float[] p = at(pos, false); down(id, p[0], p[1]); }
+    static void tap(int pos) { press(0, pos); View.tick(60); up(0); }
+    static boolean clean() throws Exception {
+        for (String n : new String[] { "pressed", "downAt", "logic", "waiting", "confirmAt", "holdRing" }) { java.lang.reflect.Field f = DeckView.class.getDeclaredField(n); f.setAccessible(true); if (!((Map<?, ?>) f.get(v)).isEmpty()) { log.add("queda en " + n); return false; } }
+        return true;
+    }
+    static boolean is(String... w) { return log.equals(Arrays.asList(w)); }
+
+    public static void main(String[] x) throws Exception {
+        fresh(); check(v.getPage() == 1, "si la primera página es una carpeta, se empieza en la principal");
+        tap(6); check(is("pulsa 1:6", "suelta 1:6") && clean(), "tocar una tecla");
+        fresh(); press(0, 6); up(0); check(is("pulsa 1:6", "suelta 1:6"), "un toque muy corto también llega");
+        fresh(); tap(1); boolean b = v.getPage() == 2; tap(0); View.tick(1000); draw(); v.frames = 0; draw();
+        check(b && v.getPage() == 1 && clean() && v.frames == 0, "ir a otra página y volver: la tecla no se queda dibujada como pulsada");
+        fresh(); press(0, 0); View.tick(100); v.showPage(2); View.tick(300); up(0); check(is("pulsa 1:0", "suelta 1:0") && clean(), "si cambia la página sola con una tecla mantenida, al levantar el dedo se suelta");
+        fresh(); press(0, 0); View.tick(100); v.setDeck(deck(CONF)); View.tick(300); up(0); check(is("pulsa 1:0", "suelta 1:0") && clean(), "y si se guarda desde el editor");
+        fresh(); press(0, 3); View.tick(20); press(1, 6); View.tick(100); up(1); up(0); View.tick(500); check(is() && clean(), "dos dedos (gesto): no se pulsa ni se suelta nada");
+        fresh(); tap(3); View.tick(50); tap(3); View.tick(500); check(is("double 1:3") && clean(), "doble toque");
+        fresh(); tap(3); View.tick(500); check(is("tap 1:3"), "un toque en una tecla con doble toque");
+        fresh(); press(0, 4); View.tick(600); up(0); View.tick(500); check(is("hold 1:4") && clean(), "mantener pulsado");
+        fresh(); press(0, 5); View.tick(200); up(0); View.tick(900); boolean n = is(); press(0, 5); View.tick(800); up(0); check(n && is("pulsa 1:5", "suelta 1:5") && clean(), "las delicadas hay que mantenerlas");
+        fresh(); v.back(); check(v.getPage() == 1 && v.getFolder() == null, "«Volver» sin página anterior no abre la carpeta");
+        fresh(); v.showPage(2); v.showPage(3); v.back(); int a1 = v.getPage(); v.back(); int a2 = v.getPage(); v.back(); check(a1 == 2 && a2 == 1 && v.getPage() == 1, "«Volver» deshace el camino");
+        fresh(); v.showPage(2); v.showPage(3); v.setDeck(deck(CONF.replace(",{\"name\":\"C\",\"keys\":[]}", ""))); v.back(); View.tick(300); draw(); check(v.getPage() == 1 || v.getPage() == 2, "al borrar una página, «Volver» no va a la que ya no está");
+        fresh(); down(0, 60, H - 10); View.tick(100); up(0); boolean e1 = is("editar"); log.clear(); down(0, 60, H - 10); press(1, 6); View.tick(100); up(1); up(0); View.tick(11_000); check(e1 && !log.contains("editar") && !log.contains("menú"), "«Editar»: con un dedo sí, con dos no");
+        fresh(); down(0, 60, H - 10); View.tick(10_100); up(0); check(is("menú"), "«Editar» 10 segundos: menú del kiosco");
+        fresh(); tap(2); View.tick(400); boolean o = v.getFolder() != null; float[] f = at(7, true); down(0, f[0], f[1]); View.tick(60); up(0); boolean in = is("pulsa 0:7", "suelta 0:7"); log.clear();
+        down(0, 20, 200); up(0); View.tick(60); draw(); tap(6); View.tick(400); check(o && in && is("pulsa 1:6", "suelta 1:6") && v.getFolder() == null && clean(), "carpeta: abrir, pulsar dentro, cerrar tocando fuera y seguir en la página sin esperar");
+        fresh(); tap(2); v.closeFolder(true); v.openFolder(0, null); View.tick(1000); check(v.getFolder() != null, "cerrar una carpeta y abrirla enseguida: queda abierta"); v.back(); View.tick(300); check(v.getFolder() == null && v.getPage() == 1, "«Volver» la cierra");
+        fresh(); down(0, 600, 200); down(1, 640, 200); move(0, 400, 200); move(1, 440, 200); up(1); up(0); View.tick(300); check(v.getPage() == 2 && is() && clean(), "deslizar con dos dedos cambia de página");
+        fresh(); v.setSleeping(true); tap(6); boolean s = is("despierta"); tap(6); check(s && log.size() == 3, "salvapantallas: el primer toque solo despierta");
+        fresh(); press(0, 0); View.tick(100); send(3, 0); fingers.clear(); check(is("pulsa 1:0", "suelta 1:0") && clean(), "si Android quita los toques, se suelta todo");
+        // Al azar: dedos, tiempo, páginas y configuración cambiando a la vez. Al levantar los dedos no puede quedar nada pulsado.
+        String err = null; Random r = new Random(7); fresh();
+        for (int i = 0; i < 60_000 && err == null; i++) {
+            try {
+                int id = r.nextInt(3), w = r.nextInt(20);
+                if (w < 9) { if (fingers.containsKey(id)) up(id); else down(id, r.nextInt(W), r.nextInt(H)); }
+                else if (w < 11) { if (fingers.containsKey(id)) move(id, r.nextInt(W), r.nextInt(H)); }
+                else if (w < 16) View.tick(r.nextInt(400)); else if (w == 16) v.showPage(r.nextInt(5)); else if (w == 17) v.back(); else if (w == 18) draw(); else v.setDeck(deck(r.nextBoolean() ? CONF : CONF.replace(",{\"name\":\"C\",\"keys\":[]}", "")));
+                if (r.nextInt(50) == 0) {
+                    for (Integer q : new ArrayList<>(fingers.keySet())) up(q);
+                    View.tick(1000); draw(); Map<String, Integer> n2 = new HashMap<>();
+                    for (String l : log) { String[] p = l.split(" "); if (l.startsWith("pulsa")) n2.merge(p[1], 1, Integer::sum); else if (l.startsWith("suelta") && n2.merge(p[1], -1, Integer::sum) < 0) err = "suelta sin pulsar " + l; }
+                    for (Map.Entry<String, Integer> q : n2.entrySet()) if (q.getValue() != 0) err = "se queda pulsada " + q;
+                    if (!clean()) err = "queda algo a medias"; log.clear();
+                }
+            } catch (RuntimeException e) { err = "paso " + i + ": " + e; e.printStackTrace(); }
+        }
+        check(err == null, "60.000 toques al azar" + (err == null ? "" : ": " + err));
+        System.exit(bad > 0 ? 1 : 0);
+    }
+}

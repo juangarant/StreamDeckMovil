@@ -95,14 +95,19 @@ object AgentLink {
         val q = ArrayBlockingQueue<Socket>(1)
         val no = ArrayBlockingQueue<JSONObject>(1)
         tunnels[id] = q; waiting[id] = no
+        var s: Socket? = null
         try {
             send(JSONObject().put("t", "obs").put("port", port).put("id", id))
             for (i in 0 until 150) {
-                q.poll(20, TimeUnit.MILLISECONDS)?.let { return it }
-                if (no.isNotEmpty()) return null // no se puede: OBS está cerrado
+                s = q.poll(20, TimeUnit.MILLISECONDS)
+                if (s != null || no.isNotEmpty()) break // «no»: no se puede, OBS está cerrado
             }
-            return null
-        } finally { tunnels.remove(id); waiting.remove(id) }
+            return s
+        } finally {
+            waiting.remove(id)
+            // Si llega justo al dejar de esperarla, ya no la va a usar nadie: se cierra.
+            if (tunnels.remove(id) == null && s == null) q.poll(200, TimeUnit.MILLISECONDS)?.close()
+        }
     }
 
     private fun serve(s: Socket) {
@@ -119,10 +124,13 @@ object AgentLink {
             s.soTimeout = 35_000
             val w = BufferedWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8))
             // Una conexión nueva sustituye a la anterior (p. ej. la app se ha reiniciado).
-            synchronized(lock) { try { current?.close() } catch (_: Exception) {}; current = s; writer = w }
-            os = hi.optString("os"); version = hi.optString("version"); build = hi.optInt("build")
+            synchronized(lock) {
+                try { current?.close() } catch (_: Exception) {}
+                current = s; writer = w
+                os = hi.optString("os"); version = hi.optString("version"); build = hi.optInt("build")
+                connected = true
+            }
             HostDetect.confirm(os)
-            connected = true
             Diag.log("SDM Escritorio conectado ($os, v$version, compilación $build)")
             send(watchMessage())
             thread(isDaemon = true) { sendSounds() }

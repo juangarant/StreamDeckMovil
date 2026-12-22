@@ -33,29 +33,31 @@ object Kiosk {
         if (!isOwner(a)) return
         val dpm = dpm(a)
         val admin = admin(a)
-        try {
-            // Paquetes que pueden mostrarse dentro del kiosco: SDM y el selector de archivos del editor.
-            dpm.setLockTaskPackages(admin, arrayOf(a.packageName, "com.android.documentsui"))
-            if (Build.VERSION.SDK_INT >= 28) {
-                dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
-            }
-            // SDM como pantalla de inicio: al encender o al pulsar «inicio» siempre vuelve aquí.
+        // Cada cosa por separado: si algo no se puede aplicar en esta versión de Android, el resto sigue funcionando.
+        fun set(what: String, f: () -> Unit) { try { f() } catch (e: Exception) { Diag.log("Kiosco, $what: ${e.message}") } }
+        // Paquetes que pueden mostrarse dentro del kiosco: SDM y el selector de archivos del editor.
+        set("apps permitidas") { dpm.setLockTaskPackages(admin, arrayOf(a.packageName, "com.android.documentsui")) }
+        if (Build.VERSION.SDK_INT >= 28) set("botones") { dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE) }
+        // SDM como pantalla de inicio: al encender o al pulsar «inicio» siempre vuelve aquí.
+        set("pantalla de inicio") {
             val home = IntentFilter(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_HOME)
                 addCategory(Intent.CATEGORY_DEFAULT)
             }
             dpm.addPersistentPreferredActivity(admin, home, ComponentName(a, MainActivity::class.java))
-            dpm.setKeyguardDisabled(admin, true)
-            // Cámara concedida sin preguntar (para leer el QR de OBS): en el kiosco no se ve el diálogo de permisos.
+        }
+        set("bloqueo") { dpm.setKeyguardDisabled(admin, true) }
+        // Cámara concedida sin preguntar (para leer el QR de OBS): en el kiosco no se ve el diálogo de permisos.
+        set("cámara") {
             dpm.setPermissionGrantState(admin, a.packageName, android.Manifest.permission.CAMERA,
                 DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
-            dpm.setStatusBarDisabled(admin, true)
-            // Pantalla encendida mientras esté enchufado (cable del ordenador o cargador).
+        }
+        set("barra de estado") { dpm.setStatusBarDisabled(admin, true) }
+        // Pantalla encendida mientras esté enchufado (cable del ordenador o cargador).
+        set("pantalla encendida") {
             val plugged = BatteryManager.BATTERY_PLUGGED_AC or BatteryManager.BATTERY_PLUGGED_USB or
                 BatteryManager.BATTERY_PLUGGED_WIRELESS
             dpm.setGlobalSetting(admin, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, plugged.toString())
-        } catch (e: Exception) {
-            // Si algo no se puede aplicar en esta versión de Android, el resto sigue funcionando.
         }
     }
 

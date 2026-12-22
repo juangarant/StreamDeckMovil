@@ -30,7 +30,8 @@ object RootDhcp {
         val buf = ByteArray(1500)
         while (true) {
             val p = DatagramPacket(buf, buf.size)
-            s.receive(p)
+            // Un fallo suelto (la red del cable se apaga y se enciende) no puede dejar al ordenador sin dirección.
+            try { s.receive(p) } catch (e: Exception) { println("DHCP: $e"); Thread.sleep(2000); continue }
             try { handle(s, buf.copyOf(p.length), iface) } catch (e: Exception) { println("DHCP: $e") }
         }
     }

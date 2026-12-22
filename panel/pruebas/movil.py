@@ -79,13 +79,22 @@ sh(f"dumpsys gfxinfo {PKG} reset")
 for _ in range(6): sh("input swipe 1200 1050 1210 1050 40"); sh("input tap 1210 1050"); time.sleep(0.4); sh("input tap 1080 1050"); time.sleep(0.4)
 g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez al cambiar de página:", " · ".join(l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th|90th|99th", l))[:300])
 
+print("— Toque, doble toque y mantener")
+def count(): return json.loads(sh(f"cat /data/data/{PKG}/files/contadores.json") or "{}").get("a", 0)
+more = lambda n: {"type": "counter", "step": n, "id": "a"}
+http_("PUT", "/api/config", json.dumps({**cfg, "pages": [{"name": "Uno", "keys": [{"pos": 0, "label": "A", "action": {**more(1), "doble": more(10), "mantener": more(100)}}, {"pos": 1, "label": "B", "action": {"type": "page", "to": 2}}]}, cfg["pages"][1]]})); time.sleep(2)
+got = []
+for c in ("input tap 250 250", "input tap 250 250; input tap 250 250", "input swipe 250 250 252 250 900", "input tap 700 250; input tap 250 250", "input swipe 1200 250 1210 250 300"): sh(c); time.sleep(1.5); got.append(count())
+check(got == [1, 11, 111, 111, 111], "cada gesto hace lo suyo, y en otra página no hace nada", got); shot("gestos.png")
+http_("PUT", "/api/config", json.dumps(cfg)); time.sleep(2)
+
 print("— Editor en el móvil"); tap(200, 1050); time.sleep(6); shot("editor.png"); f = sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"); check("EditorActivity" in f, "se abre", f[:120]); sh("input keyevent 4"); time.sleep(2); check("MainActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "y vuelve al panel")
 
 print("— Programas con root"); apk = sh(f"pm path {PKG}").replace("package:", "")
 sh("mount -t tmpfs t /sys/class/udc && mkdir /sys/class/udc/x && echo configured > /sys/class/udc/x/state")  # como con el cable puesto
 sh("rm -f /data/local/tmp/k /data/local/tmp/m; touch /data/local/tmp/k /data/local/tmp/m")
 out = hid(b"kbd 0800060000000000\ns 30\nkbd 0000000000000000\nmedia e900\nbasura\nkbd zz\n", "__OK__", 3); k, m = (sh(f"xxd -p /data/local/tmp/{x} 2>/dev/null || od -An -tx1 /data/local/tmp/{x}").replace(" ", "") for x in "km")
-check("READY" in out, "el escritor del teclado arranca", out[:90]); check(out.count("__OK__") == 3 and k == "0" * 16 and m == "e900", "escribe las pulsaciones y suelta la tecla", (out[:120], k, m))
+check("READY" in out, "el escritor del teclado arranca", out[:90]); check(out.count("__OK__") == 3 and k == "0" * 16 and m == "0000", "escribe las pulsaciones y, al cerrarse la app, suelta lo que quedaba pulsado", (out[:120], k, m))
 sh("echo 'not attached' > /sys/class/udc/x/state; rm /data/local/tmp/k; touch /data/local/tmp/k")
 out = hid(b"kbd 0800060000000000\n", "__ERR__", 1); check("sin ordenador" in out and sh("wc -c < /data/local/tmp/k") == "0", "sin cable no toca el teclado USB", out[:90])
 p = subprocess.Popen(["adb", "shell", f"CLASSPATH={apk} timeout 8 app_process /system/bin {PKG}.RootDhcp lo /data/local/tmp/so"], stdout=subprocess.PIPE); time.sleep(6); p.terminate(); check(b"DHCP escuchando" in p.stdout.read(), "el servidor de direcciones arranca")

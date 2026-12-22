@@ -245,6 +245,8 @@ body.phone .grabber { display: none; }
 body.phone .toast { top: 12px; }
 .done-btn { display: none; padding: 7px 14px; border-radius: 99px; background: var(--accent); color: #fff; font-weight: 600; }
 body.phone .done-btn { display: inline-block; }
+/* Hasta que el móvil da la configuración no se puede tocar nada: se guardaría encima de la buena. */
+body.waiting main, body.waiting .pages, body.waiting #settingsBtn { opacity: .35; pointer-events: none; }
 @media (max-width: 640px) {
   header { padding: 10px 12px; }
   .brand small, .pill .txt { display: none; }
@@ -397,8 +399,8 @@ function obsSig(a) { return a.request + "|" + JSON.stringify(a.data || {}) + (a.
 // Da a cada acción de OBS distinta su propio atajo (la misma acción en dos teclas comparte atajo).
 function ensureObsHotkey(a) {
   const all = [];
-  const walk = x => { if (!x) return; if (x.type === "obs") all.push(x); if (x.type === "multi") (x.actions || []).forEach(walk); walk(x.doble); walk(x.mantener); };
-  cfg.pages.forEach(p => p.keys.forEach(k => walk(k.action)));
+  // Al editar un paso, «a» es su copia: el de verdad no cuenta.
+  cfg.pages.forEach(p => p.keys.forEach(k => eachAction(k, x => { if (x.type === "obs" && x !== (editingStep || {}).st) all.push(x); })));
   const same = all.find(x => x !== a && x.hotkey && obsSig(x) === obsSig(a));
   if (same) { if (a.hotkey !== same.hotkey) { a.hotkey = same.hotkey; save(); } return; }
   const used = new Set(all.filter(x => x !== a && obsSig(x) !== obsSig(a)).map(x => x.hotkey));
@@ -418,10 +420,10 @@ const REMOTE = !/SDMPanel/.test(navigator.userAgent) && (location.hostname === "
 const PHONE = /SDMPanel/.test(navigator.userAgent) || location.search.includes("movil") || REMOTE;
 if (PHONE) document.body.classList.add("phone");
 let build = "", pendingReload = false;
-let cfg = null, page = 0, editing = null, sheetMode = null, system = "", detected = null, appVer = "", appCode = 0, updInfo = null, hubOn = !PHONE, obsOn = !PHONE, obsLive = false, agentOn = false, agentInfo = {}, pcApps = null, pcRecent = null;
-let unsaved = false;
+let cfg = null, page = 0, editing = null, sheetMode = null, system = "", detected = null, appVer = "", appCode = 0, updInfo = null, obsOn = !PHONE, obsLive = false, agentOn = false, agentInfo = {}, pcApps = null;
+let loaded = false, dirty = false, saving = false; // ¿se ha leído la del móvil?, ¿hay algo sin guardar?, ¿se está enviando?
 let profilePick = null; // { page, msg, apps } del selector «Mostrar esta página al usar…»
-let history = [], histChars = 0, future = [], lastTag = null, lastTime = 0, saveTimer = null, obsCache = null;
+let past = [], pastChars = 0, future = [], lastTag = null, lastTime = 0, saveTimer = null, obsCache = null;
 const $ = (s, el = document) => el.querySelector(s);
 const h = (tag, props = {}, ...kids) => {
   const e = document.createElement(tag);
@@ -445,53 +447,62 @@ function textColorFor(hex) {
 }
 
 // ------------------------------------------------------------------ API
-async function api(method, url, body) {
+async function api(method, url, body, ms = 30000) {
   const r = await fetch(url, { method, headers: { "Content-Type": "application/json", "X-SDM": "1" },
-    body: body === undefined ? undefined : JSON.stringify(body) });
+    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(ms) });
   return r.json();
 }
 function defaults() {
   return { version: 1, cols: 6, rows: 3, obs: { host: "localhost", port: 4455, password: "" },
     pages: [{ name: "Inicio", keys: [] }] };
 }
+// Completa lo que falte (una copia antigua o hecha a mano puede no traerlo todo).
+function normalize(c) {
+  if (!c || !Array.isArray(c.pages) || !c.pages.length) return defaults();
+  c.cols = c.cols || 6; c.rows = c.rows || 3;
+  if (c.pages.every(p => p.folder)) c.pages.push({ name: "Inicio", keys: [] });
+  c.pages.forEach((p, i) => {
+    p.keys = Array.isArray(p.keys) ? p.keys : [];
+    // Contadores y temporizadores llevan un nombre propio: así conservan su número al mover la tecla. El de los de antes es su sitio.
+    for (const k of p.keys) if (k.action && ["counter", "timer"].includes(k.action.type) && !k.action.id) k.action.id = `${i}:${k.pos}`;
+  });
+  return c;
+}
 async function load() {
   const c = await api("GET", "/api/config");
-  cfg = c && Array.isArray(c.pages) && c.pages.length ? c : defaults();
-  cfg.cols = cfg.cols || 6; cfg.rows = cfg.rows || 3;
-  for (const p of cfg.pages) p.keys = p.keys || [];
+  if (!c || c.error) throw new Error("el móvil no da la configuración");
+  cfg = normalize(c); loaded = true; dirty = false; document.body.classList.remove("waiting");
   // El móvil abre el editor en la página (o carpeta) que se estaba viendo.
-  const qs = new URLSearchParams(location.search);
-  const pg = +qs.get("pagina"), fo = qs.has("carpeta") ? +qs.get("carpeta") : -1;
-  if (cfg.pages[pg]) page = pg;
-  if (fo >= 0 && cfg.pages[fo]) { folderParent = page; page = fo; }
+  const qs = new URLSearchParams(location.search), pg = +qs.get("pagina"), fo = qs.has("carpeta") ? +qs.get("carpeta") : -1;
+  page = cfg.pages[fo] ? fo : cfg.pages[pg] && !isFolderPage(pg) ? pg : firstMain();
   render();
   migrateIcons();
   // El móvil abre el editor directamente en los ajustes cuando pide elegir el wifi.
   if (PHONE && /ajustes=1/.test(location.search)) openSettings();
 }
-function save() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(async () => {
-    cfg.saved = Date.now();
-    const r = await api("PUT", "/api/config", cfg).catch(() => ({ error: "el móvil no está conectado. Se guardará al volver a enchufarlo" }));
-    saveTimer = null;
-    unsaved = !r.ok; // si se suelta el cable mientras editas, no se pierde nada: se guarda al volver
-    if (!r.ok) toast("No se ha podido guardar: " + r.error);
-    else if (Date.now() > importantUntil) toast("Guardado ✓");
-  }, 250);
+function save() { dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 250); }
+// Los envíos van de uno en uno (dos a la vez podrían llegar cambiados de orden) y siempre con lo último. Si se suelta
+// el cable mientras editas, no se pierde nada: se guarda al volver (status).
+async function flush() {
+  saveTimer = null;
+  if (saving || !dirty || !loaded) return;
+  saving = true; dirty = false; cfg.saved = Date.now();
+  const r = await api("PUT", "/api/config", cfg, 15000).catch(() => ({ error: "el móvil no está conectado. Se guardará al volver a enchufarlo" }));
+  saving = false;
+  if (!r.ok) { dirty = true; toast("No se ha podido guardar: " + r.error); }
+  else if (dirty) { if (!saveTimer) flush(); }
+  else if (Date.now() > importantUntil) toast("Guardado ✓");
 }
 async function status() {
   try {
-    const s = await api("GET", "/api/status"); system = s.system;
-    if (unsaved && !saveTimer) { unsaved = false; save(); }
-    if (s.saved && cfg && s.saved > (cfg.saved || 0) && !saveTimer && !$("#sheet").classList.contains("open")) {
+    const s = await api("GET", "/api/status", undefined, 5000); system = s.system;
+    if (!loaded) await load();
+    if (dirty && !saving && !saveTimer) flush();
+    // ¿Ha cambiado en otro sitio (el móvil, otro navegador)? «Distinta», no «posterior»: cada aparato tiene su reloj.
+    const quiet = () => !dirty && !saving && !$("#sheet").classList.contains("open");
+    if (s.saved && s.saved !== cfg.saved && quiet()) {
       const c = await api("GET", "/api/config").catch(() => null);
-      if (c && Array.isArray(c.pages) && c.pages.length && (c.saved || 0) > (cfg.saved || 0)) {
-        cfg = c; cfg.cols = cfg.cols || 6; cfg.rows = cfg.rows || 3;
-        for (const p of cfg.pages) p.keys = p.keys || [];
-        if (!cfg.pages[page]) page = 0;
-        render();
-      }
+      if (c && !c.error && c.saved !== cfg.saved && quiet()) { cfg = normalize(c); if (!cfg.pages[page]) page = firstMain(); render(); }
     }
     if ("detected" in s) detected = s.detected;
     if (s.update) {
@@ -501,13 +512,12 @@ async function status() {
     }
     if (s.app_version) appCode = +s.app_version;
     if (s.app_version) appVer = String(s.app_version) + (s.app_name ? " (" + s.app_name + ")" : "");
-    // SDM Hub se ha actualizado solo: recargamos el editor (si no estás a mitad de editar una tecla).
+    // La app del móvil se ha actualizado: se recarga el editor (si no estás a mitad de editar una tecla).
     if (s.build) { if (build && s.build !== build) pendingReload = true; build = s.build; }
-    if (pendingReload && !$("#sheet").classList.contains("open")) { location.reload(); return; }
+    if (pendingReload && quiet()) { location.reload(); return; }
     const el = $("#status");
     if (s.phone) {
-      hubOn = !!s.hub;
-      obsOn = !!(s.hub || s.net); obsLive = !!s.obs;
+      obsOn = !!s.net; obsLive = !!s.obs;
       // SDM Escritorio (app opcional del ordenador): al conectarse o desconectarse se redibuja lo abierto.
       const ag = s.agent || {}, moved = agentOn !== !!ag.connected || (agentOn && ag.os !== agentInfo.os);
       if (moved) pcApps = null; // quizá es otro ordenador: tiene otras aplicaciones
@@ -528,16 +538,19 @@ async function status() {
 function change(fn, tag) {
   const now = Date.now();
   if (!(tag && tag === lastTag && now - lastTime < 1500)) {
-    // Deshacer: como mucho 200 pasos y ~25 MB (las imágenes pesan: así el editor nunca se queda sin memoria).
-    const snap = JSON.stringify(cfg); history.push(snap); histChars += snap.length; future = [];
-    while (history.length > 1 && (history.length > 200 || histChars > 25e6)) histChars -= history.shift().length;
+    remember();
   }
   lastTag = tag; lastTime = now;
   fn(); render(); save();
 }
-function undo() { if (!history.length) return; future.push(JSON.stringify(cfg)); const prev = history.pop(); histChars -= prev.length; cfg = JSON.parse(prev); lastTag = null; afterRestore(); toast("Deshecho"); }
-function redo() { if (!future.length) return; const cur = JSON.stringify(cfg); history.push(cur); histChars += cur.length; cfg = JSON.parse(future.pop()); lastTag = null; afterRestore(); toast("Rehecho"); }
-function afterRestore() { page = Math.min(page, cfg.pages.length - 1); closeSheet(true); render(); save(); }
+// Deshacer: como mucho 200 pasos y ~25 MB (las imágenes pesan: así el editor nunca se queda sin memoria).
+function remember(keepFuture) {
+  const snap = JSON.stringify(cfg); past.push(snap); pastChars += snap.length; if (!keepFuture) future = [];
+  while (past.length > 1 && (past.length > 200 || pastChars > 25e6)) pastChars -= past.shift().length;
+}
+function undo() { if (!past.length) return; future.push(JSON.stringify(cfg)); const prev = past.pop(); pastChars -= prev.length; cfg = JSON.parse(prev); lastTag = null; afterRestore(); toast("Deshecho"); }
+function redo() { if (!future.length) return; remember(true); cfg = JSON.parse(future.pop()); lastTag = null; afterRestore(); toast("Rehecho"); }
+function afterRestore() { if (!cfg.pages[page]) page = firstMain(); closeSheet(true); render(); save(); }
 
 // ------------------------------------------------------------------ Dibujo
 function occupied(exclude) {
@@ -547,13 +560,27 @@ function occupied(exclude) {
 }
 function folderOf(k) { return k && k.action && k.action.type === "folder" ? cfg.pages[k.action.page - 1] : null; }
 const isFolderPage = i => !!(cfg.pages[i] && cfg.pages[i].folder);
-let folderParent = 0;
+const firstMain = () => Math.max(0, cfg.pages.findIndex(p => !p.folder));
+// Página en la que está la tecla que abre una carpeta.
+function parentOf(i) { const n = cfg.pages.findIndex((p, j) => j !== i && p.keys.some(k => k.action && k.action.type === "folder" && k.action.page === i + 1)); return n < 0 ? firstMain() : n; }
+// Página normal de la que cuelga una carpeta (puede haber carpetas dentro de carpetas).
+function rootOf(i) { for (let n = 0; isFolderPage(i) && n < 20; n++) i = parentOf(i); return isFolderPage(i) ? firstMain() : i; }
+// Todas las acciones de una tecla: la principal, la de doble toque, la de mantener pulsado y las de los pasos. «drop» la quita.
+function eachAction(k, fn) {
+  const walk = (a, drop) => {
+    if (!a) return;
+    walk(a.doble, () => delete a.doble); walk(a.mantener, () => delete a.mantener);
+    for (const st of [...(a.actions || [])]) walk(st, () => a.actions.splice(a.actions.indexOf(st), 1));
+    fn(a, drop);
+  };
+  walk(k.action, () => delete k.action);
+}
 // Abre una carpeta en el editor creciendo desde su tecla (como en iOS).
 function openFolderEditor(k) {
   const idx = k.action.page - 1; if (!cfg.pages[idx]) return;
   const el = $(`.key[data-pos="${k.pos}"]`, $("#grid")), g = $("#grid").getBoundingClientRect();
   const r = el ? el.getBoundingClientRect() : g;
-  folderParent = page; closeSheet(true); page = idx; render();
+  closeSheet(true); page = idx; render();
   const grid = $("#grid");
   grid.style.transformOrigin = `${r.left + r.width / 2 - g.left}px ${r.top + r.height / 2 - g.top}px`;
   grid.animate([{ transform: "scale(.12)", opacity: 0 }, { transform: "scale(1)", opacity: 1 }], { duration: 340, easing: "cubic-bezier(.2,.9,.25,1)" });
@@ -561,17 +588,22 @@ function openFolderEditor(k) {
 function closeFolderEditor() {
   const grid = $("#grid");
   const a = grid.animate([{ transform: "scale(1)", opacity: 1 }, { transform: "scale(.12)", opacity: 0 }], { duration: 220, easing: "cubic-bezier(.4,0,.6,1)" });
-  a.onfinish = () => { page = isFolderPage(folderParent) ? 0 : folderParent; closeSheet(true); render(); };
+  a.onfinish = () => { closeSheet(true); page = parentOf(page); render(); };
 }
-// Al borrar una página, se corrigen las teclas que apuntaban a ella o a las siguientes.
+// Quita una página y las carpetas que tenga dentro, y corrige todo lo que apunta a las demás (incluida la que se está viendo).
 function removePage(idx) {
-  cfg.pages.splice(idx, 1);
-  for (const p of cfg.pages) for (const k of p.keys) {
-    const a = k.action; if (!a) continue;
+  const gone = new Set();
+  const mark = i => { if (gone.has(i) || !cfg.pages[i]) return; gone.add(i); for (const k of cfg.pages[i].keys) if (k.action && k.action.type === "folder") mark(k.action.page - 1); };
+  mark(idx);
+  const moved = i => gone.has(i) ? -1 : i - [...gone].filter(g => g < i).length;
+  const back = gone.has(page) ? rootOf(page) : page;
+  cfg.pages = cfg.pages.filter((p, i) => !gone.has(i));
+  for (const p of cfg.pages) for (const k of p.keys) eachAction(k, (a, drop) => {
     const f = a.type === "page" && typeof a.to === "number" ? "to" : a.type === "folder" ? "page" : null;
-    if (!f) continue;
-    if (a[f] === idx + 1) delete k.action; else if (a[f] > idx + 1) a[f]--;
-  }
+    if (!f) return;
+    const n = moved(a[f] - 1); if (n < 0) drop(); else a[f] = n + 1;
+  });
+  page = moved(back); if (page < 0) page = firstMain();
 }
 function deleteKey(k) {
   change(() => {
@@ -601,7 +633,7 @@ function keyEl(k, opts = {}) {
 }
 function render() {
   // El móvil vuelve a esta página al salir del editor.
-  if (window.SDM && SDM.page) try { SDM.page(page, isFolderPage(page) ? folderParent : -1); } catch (e) {}
+  if (window.SDM && SDM.page) try { SDM.page(page, isFolderPage(page) ? rootOf(page) : -1); } catch (e) {}
   const grid = $("#grid"), dev = $(".device");
   const w = dev.clientWidth || 900, cw = w / cols(), ch = (w * 1080 / 2340) / rows();
   grid.style.setProperty("--gap", `${Math.max(4, w * .0085)}px`);
@@ -622,7 +654,7 @@ function render() {
   const main = cfg.pages.map((p, i) => i).filter(i => !isFolderPage(i));
   $(".screen").classList.toggle("infolder", isFolderPage(page));
   if (isFolderPage(page)) {
-    const parent = cfg.pages[isFolderPage(folderParent) ? 0 : folderParent];
+    const parent = cfg.pages[parentOf(page)];
     seg.className = "crumbs";
     seg.append(h("button", { onclick: closeFolderEditor }, "‹ " + (parent ? parent.name : "Volver")), h("span", { style: "color:var(--muted)" }, "/"),
       h("span", {}, "📁 " + (cfg.pages[page].name || "Carpeta")));
@@ -633,7 +665,7 @@ function render() {
     seg.append(h("button", { class: "add", title: "Nueva página", onclick: addPage }, "+ Página"));
   }
   $("#dots").replaceChildren(...(main.length > 1 && !isFolderPage(page) ? main.map(i => h("i", { class: i === page ? "sel" : "" })) : []));
-  $("#undo").disabled = !history.length; $("#redo").disabled = !future.length;
+  $("#undo").disabled = !past.length; $("#redo").disabled = !future.length;
 }
 window.addEventListener("resize", () => cfg && render());
 
@@ -667,8 +699,9 @@ function startDrag(e, k, el) {
     drop.style.gridRow = `${Math.max(0, Math.min(r, rows() - hh)) + 1} / span ${hh}`;
     drop.classList.toggle("bad", !inside || !canPlace(k, target));
   };
-  const up = () => {
+  const up = ev => {
     el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
+    if (ev.type === "pointercancel") { render(); return; } // el sistema ha cortado el gesto
     if (!dragging) { openKey(k); return; }
     const tab = tabAt(lastX, lastY);
     if (tab !== null && tab !== page) { moveToPage(k, tab); return; }
@@ -728,7 +761,7 @@ function openSheetUI(title, left, onLeft) {
   $("#backdrop").classList.add("open"); $("#sheet").classList.add("open");
 }
 function closeSheet(silent) {
-  if (sheetMode === "key" && editing && !editing.label && !editing.icon && (!editing.action || editing.action.type === "none")) {
+  if (sheetMode === "key" && editing && !editing.label && !editing.icon && !editing.image && (!editing.action || editing.action.type === "none")) {
     const k = editing; cfg.pages[page].keys = keys().filter(x => x !== k); if (!silent) save();
   }
   editing = null; sheetMode = null; editingStep = null;
@@ -742,7 +775,7 @@ $("#sheetDone").onclick = () => closeSheet();
 
 function newKey(pos) {
   const k = { pos, label: "", icon: "", color: COLORS[(pos * 5) % COLORS.length] };
-  history.push(JSON.stringify(cfg)); future = []; lastTag = null;
+  remember(); lastTag = null;
   keys().push(k); openKey(k, true);
 }
 function openKey(k, isNew) {
@@ -756,7 +789,20 @@ function openKey(k, isNew) {
 let editingStep = null;
 function upd(fn, tag) {
   change(fn, tag);
-  if (editingStep) { editingStep.sync(); drawStepSheet(); } else drawKeySheet(true);
+  if (editingStep) { editingStep.sync(); drawStepSheet(); } else if (editing) drawKeySheet(true); // (quizá ya se ha cerrado: imágenes y sonidos tardan)
+}
+// Al escribir en un campo, la hoja no se vuelve a dibujar: el campo sería otro y se perdería el cursor o, a medias de un
+// acento (´ + a), la letra. Solo se pone al día lo que depende de lo escrito.
+function typed(fn, tag) {
+  change(fn, tag);
+  const k = editingStep ? editingStep.proxy : editing; if (!k) return;
+  if (k.action && k.action.type === "obs") ensureObsHotkey(k.action);
+  if (editingStep) editingStep.sync();
+  const hero = $("#sheet .hero .key"), name = $("#f-label"), hk = $("#f-hk"), box = $("#f-capture");
+  if (hero) hero.replaceWith(keyEl(k, { static: true }));
+  if (name && name !== document.activeElement) name.value = k.label || "";
+  if (hk) hk.replaceChildren(...caps(k.action.hotkey));
+  if (box) box.replaceChildren(...caps(k.action.keys));
 }
 function openKeySheetOnly(k) { editing = k; openSheetUI("Editar tecla", "Eliminar", () => {
     deleteKey(k);
@@ -770,15 +816,15 @@ function drawKeySheet(keepScroll) {
   body.replaceChildren();
   const preview = keyEl(k, { static: true });
   const name = h("input", { id: "f-label", type: "text", placeholder: "Nombre de la tecla", value: k.label || "", maxlength: 40,
-    oninput: e => upd(() => { k.label = e.target.value; const fp = folderOf(k); if (fp) fp.name = e.target.value || "Carpeta"; }, "label") });
+    oninput: e => typed(() => { k.label = e.target.value; const fp = folderOf(k); if (fp) fp.name = e.target.value || "Carpeta"; }, "label") });
   body.append(h("div", { class: "hero" }, preview, name));
 
   // Icono
   const em = h("div", { class: "emojis" });
   em.append(h("button", { class: !k.icon && !k.image ? "sel" : "", title: "Sin icono", style: "font-size:13px;color:var(--muted)", onclick: () => upd(() => { k.icon = ""; delete k.svg; delete k.image; }) }, "Nada"));
-  for (const x of EMOJIS) em.append(h("button", { class: k.icon === x ? "sel" : "", onclick: () => upd(() => { k.icon = x; if (k.svg) { delete k.svg; delete k.image; } }) }, x));
+  for (const x of EMOJIS) em.append(h("button", { class: k.icon === x ? "sel" : "", onclick: () => upd(() => { k.icon = x; delete k.svg; delete k.image; }) }, x));
   const custom = h("input", { id: "f-icon", type: "text", placeholder: "Pega o escribe cualquier emoji", value: EMOJIS.includes(k.icon) ? "" : (k.icon || ""), maxlength: 8,
-    oninput: e => upd(() => { k.icon = e.target.value.trim(); }, "icon") });
+    oninput: e => typed(() => { k.icon = e.target.value.trim(); if (k.icon) { delete k.svg; delete k.image; } }, "icon") });
   const file = h("input", { type: "file", accept: "image/*", style: "display:none", onchange: e => {
     const f = e.target.files[0]; if (!f) return;
     const img = new Image(); img.onload = () => {
@@ -813,7 +859,7 @@ function drawKeySheet(keepScroll) {
   const mineBox = h("div", { class: "icons mine" });
   mine.forEach((src, i) => mineBox.append(h("div", { class: "mi" },
     h("button", { class: k.image === src ? "sel" : "", onclick: () => upd(() => { k.image = src; delete k.svg; k.icon = ""; }) }, h("img", { src, alt: "" })),
-    h("button", { class: "del", title: "Quitar de mis iconos", onclick: () => change(() => { cfg.mis_iconos.splice(i, 1); }) }, "×"))));
+    h("button", { class: "del", title: "Quitar de mis iconos", onclick: () => upd(() => { cfg.mis_iconos.splice(i, 1); }) }, "×"))));
   mineBox.append(h("button", { class: "add", title: "Añadir una imagen", onclick: () => file.click() }, "+"));
   body.append(h("div", { class: "section" }, h("label", {}, "Icono"), h("div", { class: "card" },
     h("div", { class: "row" }, search), grid,
@@ -844,7 +890,6 @@ function drawKeySheet(keepScroll) {
   // Acción
   const a = k.action || { type: "none" };
   const cats = h("div", { class: "cats" });
-  // En el móvil sin SDM Hub no hay «Web» ni «Programa» (solo se podrían abrir escribiendo en el ordenador).
   const noPc = hiddenCats();
   for (const c of CATS.filter(c => !noPc.includes(c.id) || a.type === c.id)) cats.append(h("button", { class: "cat" + (a.type === c.id ? " sel" : ""), onclick: () => setCat(k, c.id) }, h("span", {}, c.icon), c.name));
   body.append(h("div", { class: "section" }, h("label", {}, "Qué hace al pulsarla"), cats, h("div", { class: "detail" }, actionDetail(k))));
@@ -862,7 +907,7 @@ function drawKeySheet(keepScroll) {
 function setCat(k, type) {
   if ((k.action || { type: "none" }).type === type) return;
   upd(() => {
-    const oldFolder = folderOf(k);
+    const oldFolder = folderOf(k), old = k.action;
     if (oldFolder) removePage(cfg.pages.indexOf(oldFolder));
     if (type === "none") delete k.action;
     else if (type === "obs") k.action = { type: "obs", request: "ToggleStream" };
@@ -871,14 +916,14 @@ function setCat(k, type) {
     else if (type === "text") k.action = { type: "text", text: "" };
     else if (type === "url") k.action = { type: "url", url: "" };
     else if (type === "command") k.action = { type: "command", command: "" };
-    else if (type === "page") k.action = { type: "page", to: Math.min(cfg.pages.length, page === 0 ? 2 : 1) };
+    else if (type === "page") { const other = cfg.pages.findIndex((p, i) => !p.folder && i !== page); k.action = { type: "page", to: (other < 0 ? firstMain() : other) + 1 }; }
     else if (type === "sound") k.action = { type: "sound", file: "" };
     else if (type === "multi") k.action = { type: "multi", actions: [], delay_ms: 50 };
-    else if (type === "counter") k.action = { type: "counter", step: 1 };
+    else if (type === "counter") k.action = { type: "counter", step: 1, id: newId() };
     else if (type === "clock") k.action = { type: "clock" };
     else if (type === "app") k.action = { type: "app", app: "", name: "" };
     else if (type === "system") k.action = { type: "system", op: "mic" };
-    else if (type === "timer") k.action = { type: "timer", mode: "countdown", seconds: 300 };
+    else if (type === "timer") k.action = { type: "timer", mode: "countdown", seconds: 300, id: newId() };
     else if (type === "chat") k.action = { type: "chat", channel: (cfg.twitch || {}).channel || "" };
     else if (type === "folder") {
       cfg.pages.push({ name: k.label || "Carpeta", folder: true, keys: [] });
@@ -887,6 +932,7 @@ function setCat(k, type) {
       if (EMOJIS.includes(k.icon) || !k.icon) k.icon = ""; // sin icono: se ven las miniaturas de dentro
       if (k.svg) { delete k.svg; delete k.image; }
     }
+    keepLogic(k.action, old);
     // Si la tecla está vacía, le damos nombre e icono de partida.
     const preset = { obs: ["Directo", "🔴"], media: ["Play / Pausa", "⏯️"], hotkey: ["Atajo", "⌨️"], text: ["Texto", "✍️"],
       url: ["Web", "🌐"], command: ["Programa", "🚀"], page: ["Página", "➡️"], sound: ["Sonido", "🔔"],
@@ -896,14 +942,25 @@ function setCat(k, type) {
   autoIcon(k);
 }
 
+const newId = () => Math.random().toString(36).slice(2, 12);
+// ¿Puede tener la acción doble toque y mantener pulsado? Las que ya se mantienen (hablar, confirmar…), no. Igual que en el móvil (Local.logic).
+function hasLogic(a) {
+  return !!a && !["folder", "none", "multi"].includes(a.type) && !a.ptt && !a.hold && !a.confirm &&
+    !(a.type === "obs" && ["ToggleStream", "StopStream", "ToggleRecord", "StopRecord"].includes(a.request)); // ya se confirman manteniendo
+}
+function keepLogic(a, old) {
+  if (!old || !hasLogic(a)) return;
+  if (old.doble) a.doble = old.doble;
+  if (old.mantener && a.type !== "timer") a.mantener = old.mantener;
+}
 function pickList(items, isSel, onPick) {
   return h("div", { class: "card" }, items.map(it => h("div", { class: "row pick" + (isSel(it) ? " sel" : ""), onclick: () => onPick(it) },
     h("span", {}, it.i), h("span", { class: "grow" }, it.n), h("span", { class: "check" }, "✓"))));
 }
 
-// Qué tipos de tecla se ofrecen: «Aplicación», «Ordenador» y «Web» necesitan SDM Escritorio (o SDM Hub para «Web»).
+// Qué tipos de tecla se ofrecen: «Aplicación», «Ordenador» y «Web» necesitan SDM Escritorio.
 function hiddenCats() {
-  if (!PHONE || hubOn) return ["app", "system"];          // SDM Hub (Python) no los tiene
+  if (!PHONE) return ["app", "system"]; // hub-lite (el programa antiguo) no los tiene
   return agentOn ? ["command"] : ["url", "command", "app", "system"];
 }
 async function loadPc(what) {
@@ -980,13 +1037,13 @@ const SYS_OPS = [
 function systemDetail(k, a) {
   const box = h("div", {}, a.op === "lock" || agentOn ? null : pcNeeded(),
     pickList(SYS_OPS, o => (a.op || "mic") === o.op, o => upd(() => {
-      k.action = { type: "system", op: o.op };
+      k.action = { type: "system", op: o.op }; keepLogic(k.action, a);
       if (!k.label || SYS_OPS.some(x => x.s === k.label) || k.label === "Ordenador") k.label = o.s;
       k.icon = o.i; delete k.image; delete k.svg; setTimeout(() => autoIcon(k), 0);
     })));
   if (a.op === "folder") box.append(h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" }, h("span", {}, "Carpeta"),
     h("input", { id: "f-folder", type: "text", placeholder: agentInfo.os === "windows" ? "C:\\Users\\tu\\Vídeos" : "/home/tu/Vídeos", value: a.path || "",
-      oninput: e => upd(() => { k.action.path = e.target.value; }, "folder") }))));
+      oninput: e => typed(() => { k.action.path = e.target.value; }, "folder") }))));
   if (a.op === "lock") box.append(h("p", { class: "note" }, "Usa el atajo del sistema (Win+L, Ctrl+⌘+Q o Super+L): funciona sin la app del ordenador."));
   return box;
 }
@@ -1020,8 +1077,7 @@ function profileSection(p) {
 // Una tecla, hasta tres acciones (como el «Key Logic» de Elgato): tocar, doble toque y mantener pulsado.
 function logicSection(k) {
   const a = k.action;
-  if (!a || ["folder", "none", "multi"].includes(a.type) || a.ptt || a.hold || a.confirm) return null;
-  if (a.type === "obs" && ["ToggleStream", "StopStream", "ToggleRecord", "StopRecord"].includes(a.request)) return null; // ya se confirman manteniendo
+  if (!hasLogic(a)) return null;
   const row = (field, name, hint) => {
     const st = a[field];
     return h("div", { class: "row" }, h("span", { class: "grow" }, name, h("br"), h("small", { style: "color:var(--muted)" }, st ? describeAction(st) : hint)),
@@ -1046,18 +1102,20 @@ function describeAction(st) {
   if (st.type === "text") return "Texto · " + (st.text || "").slice(0, 24);
   if (st.type === "sound") return st.stop ? "Parar todos los sonidos" : "Sonido · " + (st.file || "—").split(/[\\/]/).pop();
   if (st.type === "app" && st.name) return "Abrir " + st.name;
-  if (st.type === "page") return st.to === "back" ? "Volver a la página anterior" : "Ir a la página " + st.to;
+  if (st.type === "url") return "Web · " + (st.url || "—");
+  if (st.type === "system") return st.op === "folder" ? "Abrir la carpeta " + (st.path || "—") : (SYS_OPS.find(o => o.op === (st.op || "mic")) || {}).n || "Ordenador";
+  if (st.type === "page") return st.to === "back" ? "Volver a la página anterior" : `Ir a «${(cfg.pages[st.to - 1] || {}).name || "Página " + st.to}»`;
   const c = CATS.find(c => c.id === st.type); return c ? c.name : st.type;
 }
 // Filtro de OBS: fuente (o escena) y filtro, elegidos de las listas de tu OBS.
 function filterDetail(k, a) {
   const d = a.data || {};
-  const set = (f, v) => upd(() => { k.action.data = Object.assign({}, k.action.data, { [f]: v }); if (f === "filterName" && v) k.label = v; });
+  const put = (f, v) => () => { k.action.data = Object.assign({}, k.action.data, { [f]: v }); if (f === "filterName" && v) k.label = v; };
   if (!obsOn) return h("div", { class: "section", style: "margin-top:12px" }, h("div", { class: "card" },
-    h("div", { class: "row" }, h("span", {}, "Fuente"), h("input", { id: "f-fsrc", type: "text", placeholder: "Nombre en OBS", value: d.sourceName || "", oninput: e => set("sourceName", e.target.value) })),
-    h("div", { class: "row" }, h("span", {}, "Filtro"), h("input", { id: "f-fname", type: "text", placeholder: "Nombre del filtro", value: d.filterName || "", oninput: e => set("filterName", e.target.value) }))));
+    h("div", { class: "row" }, h("span", {}, "Fuente"), h("input", { id: "f-fsrc", type: "text", placeholder: "Nombre en OBS", value: d.sourceName || "", oninput: e => typed(put("sourceName", e.target.value), "fsrc") })),
+    h("div", { class: "row" }, h("span", {}, "Filtro"), h("input", { id: "f-fname", type: "text", placeholder: "Nombre del filtro", value: d.filterName || "", oninput: e => typed(put("filterName", e.target.value), "fname") }))));
   const src = h("select", { onchange: e => upd(() => { k.action.data = { sourceName: e.target.value, filterName: "" }; }) });
-  const flt = h("select", { onchange: e => set("filterName", e.target.value) });
+  const flt = h("select", { onchange: e => upd(put("filterName", e.target.value)) });
   const note = h("p", { class: "note" });
   const fill = res => {
     const lists = res && res.ok ? res : { scenes: [], inputs: [], filters: {} };
@@ -1106,22 +1164,22 @@ function actionDetail(k) {
     ensureObsHotkey(a);
     const op = OBS_OPS.find(o => o.r === a.request) || OBS_OPS[0];
     const hk = h("div", { class: "section", style: "margin-top:12px" }, h("label", {}, "Atajo para OBS (sin ordenador)"),
-      h("div", { class: "card" }, h("div", { class: "row" }, h("span", { class: "grow" }, ...caps(a.hotkey)),
+      h("div", { class: "card" }, h("div", { class: "row" }, h("span", { class: "grow", id: "f-hk" }, ...caps(a.hotkey)),
         h("button", { class: "mini", onclick: () => testAction({ type: "hotkey", keys: a.hotkey }) }, "Enviar"))),
       h("p", { class: "note" }, `Una sola vez: en OBS → Ajustes → Atajos, busca ${OBS_WHERE[op.r] || "esta acción"}, haz clic en su casilla y toca «Enviar». ` +
         (obsOn ? "Es la reserva: por el cable el móvil habla directamente con OBS; el atajo solo se usa si OBS no responde." : "Así el móvil controla OBS sin instalar nada en el ordenador.")));
     const box = h("div", {}, pickList(OBS_OPS, o => o.r === a.request, o => upd(() => {
-      k.action = { type: "obs", request: o.r }; if (o.field) k.action.data = { [o.field]: "" };
+      k.action = { type: "obs", request: o.r }; if (o.field) k.action.data = { [o.field]: "" }; keepLogic(k.action, a);
       smart(o.s, o.i);
     })));
     if (op.r === "ToggleSourceFilter") box.append(filterDetail(k, a));
     else if (op.field && !obsOn) {
-      // Sin SDM Hub no se puede leer la lista de OBS: se escribe el nombre (solo para saber qué atajo es).
+      // Sin red no se puede leer la lista de OBS: se escribe el nombre (solo para saber qué atajo es).
       const what = op.field === "sceneName" ? "Escena" : op.field === "inputName" ? "Audio" : "Fuente";
       box.append(h("div", { class: "section", style: "margin-top:12px" }, h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, what),
         h("input", { id: "f-obsname", type: "text", placeholder: "Nombre en OBS", value: (a.data || {})[op.field] || "",
-          oninput: e => upd(() => { k.action.data = { [op.field]: e.target.value }; if (op.field === "sceneName") k.label = e.target.value; }, "obsname") })))));
-      if (op.r === "ToggleInputMute") box.append(h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" },
+          oninput: e => typed(() => { k.action.data = { [op.field]: e.target.value }; if (op.field === "sceneName") k.label = e.target.value; }, "obsname") })))));
+      if (op.r === "ToggleInputMute" && !editingStep) box.append(h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" },
         h("span", { class: "grow" }, "Pulsar para hablar (micro abierto solo mientras mantienes la tecla)"),
         h("input", { type: "checkbox", class: "toggle", checked: !!a.ptt, onchange: e => upd(() => { if (e.target.checked) k.action.ptt = true; else delete k.action.ptt; }) }))));
     } else if (op.field) {
@@ -1146,13 +1204,13 @@ function actionDetail(k) {
       // Siempre se vuelve a leer, por si has creado o renombrado algo en OBS.
       loadObs().then(res => { if (sel.isConnected) fill(res); });
       box.append(note);
-      if (op.r === "ToggleInputMute") box.append(h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" },
+      if (op.r === "ToggleInputMute" && !editingStep) box.append(h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" },
         h("span", { class: "grow" }, "Pulsar para hablar (micro abierto solo mientras mantienes la tecla)"),
         h("input", { type: "checkbox", class: "toggle", checked: !!a.ptt, onchange: e => upd(() => { if (e.target.checked) k.action.ptt = true; else delete k.action.ptt; }) }))));
       if (op.r === "ToggleSourceVisibility") box.append(h("p", { class: "note" }, "Actúa sobre la fuente en la escena que se esté emitiendo en ese momento."));
     } else if (obsOn) box.append(h("p", { class: "note" }, "Necesita OBS abierto con el servidor WebSocket activado (Herramientas → Ajustes del servidor WebSocket)."));
     const auto = op.r === "ToggleStream" || op.r === "StopStream" || op.r === "ToggleRecord" || op.r === "StopRecord";
-    box.append(h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" },
+    if (!editingStep) box.append(h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" },
       h("span", { class: "grow" }, auto ? "Mantener pulsado para confirmar (" + (op.r.includes("Record") ? "automático al parar la grabación" : "siempre, para no cortar el directo") + ")" : "Mantener pulsado para confirmar"),
       h("input", { type: "checkbox", class: "toggle", checked: auto || !!a.confirm, disabled: auto,
         onchange: e => upd(() => { if (e.target.checked) k.action.confirm = true; else delete k.action.confirm; }) }))),
@@ -1165,16 +1223,16 @@ function actionDetail(k) {
   if (a.type === "media") return pickList(MEDIA, m => m.k === a.key, m => upd(() => { k.action.key = m.k; smart(m.n, m.i); }));
   if (a.type === "hotkey") return hotkeyDetail(k);
   if (a.type === "text") return h("div", { class: "card" }, h("div", { class: "row" }, h("textarea", { id: "f-text", placeholder: "Escribe aquí el texto que se pegará…",
-    oninput: e => upd(() => { k.action.text = e.target.value; }, "text") }, a.text || "")));
+    oninput: e => typed(() => { k.action.text = e.target.value; }, "text") }, a.text || "")));
   if (a.type === "url") return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, "Dirección"),
     h("input", { id: "f-url", type: "url", placeholder: "twitch.tv/tu_canal", value: a.url || "",
-      oninput: e => upd(() => { const v = e.target.value.trim(); k.action.url = v && !/^[a-z]+:/i.test(v) ? "https://" + v : v; }, "url") }))),
-    PHONE && !hubOn && !agentOn ? pcNeeded() : null,
-    h("p", { class: "note" }, PHONE && !hubOn ? "Se abre al instante en el navegador del ordenador." : "Se abre en tu navegador."));
+      oninput: e => typed(() => { const v = e.target.value.trim(); k.action.url = v && !/^[a-z]+:/i.test(v) ? "https://" + v : v; }, "url") }))),
+    PHONE && !agentOn ? pcNeeded() : null,
+    h("p", { class: "note" }, PHONE ? "Se abre al instante en el navegador del ordenador." : "Se abre en tu navegador."));
   if (a.type === "command") return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, "Orden"),
-    h("input", { id: "f-cmd", type: "text", placeholder: PHONE && !hubOn ? (system === "Darwin" ? "Spotify" : system === "Windows" ? "spotify:" : "spotify") : system === "Darwin" ? "open -a Spotify" : system === "Windows" ? "start spotify:" : "spotify", value: a.command || "",
-      oninput: e => upd(() => { k.action.command = e.target.value; }, "cmd") }))),
-    h("p", { class: "note" }, PHONE && !hubOn
+    h("input", { id: "f-cmd", type: "text", placeholder: PHONE ? (system === "Darwin" ? "Spotify" : system === "Windows" ? "spotify:" : "spotify") : system === "Darwin" ? "open -a Spotify" : system === "Windows" ? "start spotify:" : "spotify", value: a.command || "",
+      oninput: e => typed(() => { k.action.command = e.target.value; }, "cmd") }))),
+    h("p", { class: "note" }, PHONE
       ? (system === "Darwin" ? "El nombre de la app, tal como lo buscarías en Spotlight (⌘ Espacio)." : system === "Linux" ? "Lo que escribirías en el cuadro Alt+F2 (p. ej. spotify, firefox)." : "Lo que escribirías en Ejecutar (Win+R): p. ej. notepad, calc, spotify:, steam://open/main.")
       : system === "Darwin" ? "Ejemplo para abrir una app en Mac: open -a \"Nombre de la app\"" : "Lo que escribirías en la terminal para abrir el programa."));
   if (a.type === "page") return h("div", {}, pickList([{ i: "⬅️", n: "Atrás (página anterior)", idx: "back" },
@@ -1187,9 +1245,14 @@ function actionDetail(k) {
       o => (a.stop ? "stop" : "play") === o.m, o => upd(() => { if (o.m === "stop") { k.action.stop = true; if (auto.has(k.label || "") || !k.label) k.label = "Parar sonidos"; } else delete k.action.stop; }));
     if (a.stop) return h("div", {}, modes, h("p", { class: "note" }, "Corta al momento todos los sonidos que estén sonando (por el ordenador y por OBS)."));
     const file = h("input", { type: "file", accept: "audio/*", style: "display:none", onchange: async e => {
-      const f = e.target.files[0]; if (!f) return; toast("Subiendo…");
-      const r = await fetch("/api/upload?name=" + encodeURIComponent(f.name), { method: "POST", headers: { "X-SDM": "1" }, body: f }).then(x => x.json());
+      const f = e.target.files[0]; if (!f) return;
+      if (f.size > 25 * 1024 * 1024) { toast("⚠️ El archivo es demasiado grande (máx. 25 MB)"); return; }
+      toast("Subiendo…"); const es = editingStep;
+      const r = await fetch("/api/upload?name=" + encodeURIComponent(f.name), { method: "POST", headers: { "X-SDM": "1" }, body: f }).then(x => x.json())
+        .catch(() => ({ error: "No se ha podido subir: el móvil no responde" }));
+      if (r.ok && k.action !== a) return; // mientras subía, la tecla ha pasado a ser otra cosa
       if (r.ok) upd(() => { k.action.file = r.file; if (auto.has(k.label || "")) k.label = f.name.replace(/\.[^.]+$/, "").slice(0, 20); }); else toast("⚠️ " + r.error);
+      if (r.ok && es) es.sync(); // si es un paso y ya se ha vuelto atrás
     } });
     return h("div", {}, modes, h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" },
       h("span", { class: "grow" }, a.file ? "🔔 " + a.file.split(/[\\/]/).pop() : "Ningún sonido elegido"),
@@ -1202,9 +1265,9 @@ function actionDetail(k) {
         h("div", { class: "stepper" }, h("button", { onclick: () => upd(() => { k.action.step = (a.step || 1) - 1 || -1; }) }, "−"),
           h("button", { onclick: () => upd(() => { k.action.step = (a.step || 1) + 1 || 1; }) }, "+"))),
       h("div", { class: "row" }, h("span", { class: "grow" }, "Poner el contador a cero"),
-        h("button", { class: "mini", onclick: async () => { await api("POST", "/api/counter", { id: `${page}:${k.pos}`, value: 0 }); toast("Contador a 0"); } }, "Reiniciar"))),
+        h("button", { class: "mini", onclick: async () => { const r = await api("POST", "/api/counter", { id: a.id, value: 0 }).catch(() => ({})); toast(r.ok ? "Contador a 0" : "⚠️ El móvil no responde"); } }, "Reiniciar"))),
     h("p", { class: "note" }, "La tecla muestra el número en grande. Útil para contar muertes, victorias, subs…"));
-  if (a.type === "clock") return h("p", { class: "note" }, "La tecla muestra la hora del ordenador (HH:MM).");
+  if (a.type === "clock") return h("p", { class: "note" }, "La tecla muestra la hora (HH:MM).");
   if (a.type === "app") return appDetail(k, a);
   if (a.type === "system") return systemDetail(k, a);
   if (a.type === "timer") {
@@ -1219,7 +1282,7 @@ function actionDetail(k) {
   }
   if (a.type === "chat") return h("div", {}, h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, "Canal"),
       h("input", { id: "f-chat", type: "text", placeholder: "tu_canal", value: a.channel || "",
-        oninput: e => upd(() => { k.action.channel = e.target.value.trim(); (cfg.twitch = cfg.twitch || {}).channel = k.action.channel; }, "chat") }))),
+        oninput: e => typed(() => { k.action.channel = e.target.value.trim(); (cfg.twitch = cfg.twitch || {}).channel = k.action.channel; }, "chat") }))),
     h("p", { class: "note" }, "Al tocar la tecla, el chat de Twitch de ese canal se abre en pantalla completa (sin iniciar sesión). " +
       "Usa el wifi del móvil mientras está abierto; se cierra con «✕ Volver»."));
   if (a.type === "folder") { const fp = folderOf(k); return h("div", {},
@@ -1232,17 +1295,7 @@ function actionDetail(k) {
 // Acciones múltiples: lista de pasos que se ejecutan en orden.
 function multiDetail(k) {
   const a = k.action; a.actions = a.actions || [];
-  const describe = st => {
-    if (st.type === "wait") return `Esperar ${(st.ms || 500) / 1000} s`;
-    if (st.type === "obs") { const o = OBS_OPS.find(x => x.r === st.request); const d = st.data && Object.values(st.data)[0]; return `OBS · ${o ? o.s : st.request}${d ? " · " + d : ""}`; }
-    if (st.type === "media") return "Multimedia · " + ((MEDIA.find(m => m.k === st.key) || {}).n || st.key);
-    if (st.type === "hotkey") return "Atajo · " + (st.keys || "—");
-    if (st.type === "text") return "Texto · " + (st.text || "").slice(0, 24);
-    if (st.type === "url") return "Web · " + (st.url || "—");
-    if (st.type === "command") return "Programa · " + (st.command || "—");
-    if (st.type === "sound") return st.stop ? "Parar todos los sonidos" : "Sonido · " + (st.file || "—").split(/[\\/]/).pop();
-    return st.type;
-  };
+  const describe = st => st.type === "wait" ? `Esperar ${(st.ms || 500) / 1000} s` : describeAction(st);
   const list = h("div", { class: "card steps" });
   a.actions.forEach((st, i) => list.append(h("div", { class: "row" }, h("span", { class: "n" }, String(i + 1)), h("span", { class: "grow" }, describe(st)),
     st.type === "wait" ? h("span", { class: "stepper" }, h("button", { onclick: () => upd(() => { st.ms = Math.max(100, (st.ms || 500) - 250); }) }, "−"),
@@ -1261,7 +1314,7 @@ function editStep(parent, st, logic) {
   // Se edita una copia y «sync» la pasa al paso: con el mismo objeto, al vaciarlo se perdería la acción.
   const proxy = { pos: parent.pos, label: "", icon: "", action: JSON.parse(JSON.stringify(st)) };
   const sync = () => { Object.keys(st).forEach(x => delete st[x]); Object.assign(st, proxy.action); };
-  sheetMode = "step"; editingStep = { parent, proxy, sync, logic: !!logic };
+  sheetMode = "step"; editingStep = { parent, proxy, st, sync, logic: !!logic };
   openSheetUI(logic ? "Acción" : "Paso", "‹ Volver", () => { editingStep = null; sheetMode = "key"; openKeySheetOnly(parent); });
   drawStepSheet();
 }
@@ -1273,6 +1326,7 @@ function drawStepSheet() {
     cats.append(h("button", { class: "cat" + (proxy.action.type === c.id ? " sel" : ""), onclick: () => { setCat(proxy, c.id); sync(); drawStepSheet(); } }, h("span", {}, c.icon), c.name));
   body.append(h("div", { class: "section" }, h("label", {}, editingStep.logic ? "Qué hace" : "Qué hace este paso"), cats, h("div", { class: "detail" }, actionDetail(proxy))));
   body.append(h("button", { class: "btn", onclick: () => testAction(proxy.action) }, "▶︎  Probar este paso"));
+  sync(); // al dibujarlo se le puede haber dado su atajo de reserva para OBS
 }
 
 // Atajo: se graba pulsando las teclas, como en los ajustes de iOS/macOS.
@@ -1288,9 +1342,12 @@ function keyName(e) {
   if (/^Digit\d$/.test(e.code)) return e.code.slice(5);
   return e.key.length === 1 ? e.key.toLowerCase() : null;
 }
-function caps(combo) { return combo ? combo.split("+").map(p => h("kbd", {}, PRETTY[p] || p.toUpperCase())) : []; }
+// «ctrl++» es Ctrl y la tecla +.
+const parts = combo => !combo ? [] : /(^|\+)\+$/.test(combo) ? [...combo.slice(0, -1).split("+").filter(Boolean), "+"] : combo.split("+");
+function caps(combo) { return parts(combo).map(p => h("kbd", {}, PRETTY[p] || p.toUpperCase())); }
 function hotkeyDetail(k) {
-  const a = k.action, macAuto = a.mac === undefined || a.mac === (a.keys || "").replace(/\bctrl\b/g, "cmd");
+  const a = k.action, macAuto = a.mac === undefined || a.mac === (a.keys || "").replace(/\bctrl\b/g, "cmd"), macSame = a.mac === a.keys;
+  const setKeys = v => { k.action.keys = v; if (macAuto) k.action.mac = v.replace(/\bctrl\b/g, "cmd"); else if (macSame) k.action.mac = v; };
   const box = h("div", { class: "capture", tabindex: 0, id: "f-capture" }, a.keys ? caps(a.keys) : "Haz clic aquí y pulsa la combinación");
   box.addEventListener("focus", () => { if (!a.keys) box.textContent = "Pulsa la combinación ahora…"; });
   box.addEventListener("keydown", e => {
@@ -1300,24 +1357,23 @@ function hotkeyDetail(k) {
     if (!n || ["ctrl", "alt", "shift", "cmd", "alt_gr"].includes(n)) { box.replaceChildren(...caps(mods.join("+")), " …"); return; }
     const combo = [...mods, n].join("+");
     upd(() => {
-      k.action.keys = combo;
-      if (macAuto) k.action.mac = combo.replace(/\bctrl\b/g, "cmd"); else if (!k.action.mac) delete k.action.mac;
-      if (!k.label || k.label === "Atajo") k.label = combo.split("+").map(p => PRETTY[p] || p.toUpperCase()).join(" ");
+      setKeys(combo);
+      if (!k.label || k.label === "Atajo") k.label = parts(combo).map(p => PRETTY[p] || p.toUpperCase()).join(" ");
     });
     $("#f-capture") && $("#f-capture").focus();
   });
   const tog = h("input", { type: "checkbox", class: "toggle", checked: macAuto, onchange: e => upd(() => {
     if (e.target.checked) k.action.mac = (k.action.keys || "").replace(/\bctrl\b/g, "cmd"); else k.action.mac = k.action.keys;
   }) });
-  const typed = h("input", { id: "f-keys", type: "text", placeholder: "ctrl+shift+m", value: a.keys || "", autocapitalize: "off",
-    oninput: e => upd(() => { const v = e.target.value.toLowerCase().replace(/\s+/g, ""); k.action.keys = v; if (macAuto) k.action.mac = v.replace(/\bctrl\b/g, "cmd"); }, "keys") });
+  const field = h("input", { id: "f-keys", type: "text", placeholder: "ctrl+shift+m", value: a.keys || "", autocapitalize: "off",
+    oninput: e => typed(() => setKeys(e.target.value.toLowerCase().replace(/\s+/g, "")), "keys") });
   if (PHONE) box.style.display = "none";
   return h("div", {}, box,
-    h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" }, h("span", {}, PHONE ? "Combinación" : "O escríbela"), typed)),
+    h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" }, h("span", {}, PHONE ? "Combinación" : "O escríbela"), field)),
     h("p", { class: "note" }, "Teclas unidas con +: ctrl, shift, alt, cmd, enter, esc, tab, space, f1…f24, up, down…"),
     h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" }, h("span", { class: "grow" }, "En Mac, usar ⌘ en lugar de Ctrl"), tog)),
     h("p", { class: "note" }, "Así, la misma tecla sirve en Windows/Linux y en Mac (por ejemplo, Ctrl+C y ⌘C)."),
-    h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" }, h("span", { class: "grow" }, "Mantener mientras pulsas (p. ej. pulsar para hablar en Discord)"),
+    editingStep ? null : h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" }, h("span", { class: "grow" }, "Mantener mientras pulsas (p. ej. pulsar para hablar en Discord)"),
       h("input", { type: "checkbox", class: "toggle", checked: !!a.hold, onchange: e => upd(() => { if (e.target.checked) k.action.hold = true; else delete k.action.hold; }) }))));
 }
 
@@ -1326,15 +1382,20 @@ async function loadObs() {
   obsCache = r.error ? { ok: false, error: r.error } : { ok: true, scenes: r.scenes, inputs: r.inputs, filters: r.filters || {} };
   return obsCache;
 }
+let testing = 0;
 async function testAction(a) {
   toast("Probando…");
+  // Lo que pulsa el móvil llega a este mismo navegador: que no borre la tecla que se edita ni vuelva a pulsar «Probar».
+  testing = Infinity; if (document.activeElement) document.activeElement.blur();
   const r = await api("POST", "/api/test", a).catch(() => ({ error: "el móvil no responde" }));
+  testing = Date.now() + 1500;
   toast(r.ok ? "Hecho ✓" : "⚠️ " + r.error);
 }
 
 // ------------------------------------------------------------------ Páginas y ajustes
 function addPage() {
-  change(() => { cfg.pages.push({ name: `Página ${cfg.pages.length + 1}`, keys: [] }); page = cfg.pages.length - 1; });
+  let n = cfg.pages.filter(p => !p.folder).length + 1; while (cfg.pages.some(p => p.name === `Página ${n}`)) n++;
+  change(() => { cfg.pages.push({ name: `Página ${n}`, keys: [] }); page = cfg.pages.length - 1; });
   toast("Página creada · Doble clic en su nombre para renombrarla");
 }
 function remapGrid(nc, nr) {
@@ -1344,12 +1405,13 @@ function remapGrid(nc, nr) {
   const rc = k => k.orig_r !== undefined ? [k.orig_r, k.orig_c] : [Math.floor(k.pos / oc), k.pos % oc];
   const fits = (r, c, w, h) => c + w <= nc && r + h <= nr;
   // 1) Recoge todas las teclas de cada página «de verdad», incluidas las que se fueron a páginas extra.
+  // (Si la página de origen ya no está, la extra pasa a ser una página como las demás.)
+  for (const p of cfg.pages) if (p.overflow_of && !cfg.pages.some(x => !x.overflow_of && x.name === p.overflow_of)) delete p.overflow_of;
   const homes = cfg.pages.filter(p => !p.overflow_of);
   const pool = new Map(homes.map(p => [p, []]));
   for (const p of cfg.pages) for (const k of p.keys) {
-    const home = p.overflow_of ? homes.find(x => x.name === p.overflow_of) || p : p;
+    const home = p.overflow_of ? homes.find(x => x.name === p.overflow_of) : p;
     const [r, c] = rc(k);
-    if (!pool.has(home)) pool.set(home, []);
     pool.get(home).push({ k, r, c, w: k.orig_w || k.w || 1, h: k.orig_h || k.h || 1 });
   }
   // 2) Coloca cada página: primero las teclas en su sitio original, luego las demás en huecos libres.
@@ -1377,20 +1439,23 @@ function remapGrid(nc, nr) {
     for (let i = 0, n = 2; i < extra.length; i += nc * nr, n++) {
       const chunk = extra.slice(i, i + nc * nr); chunk.forEach((k, j) => { k.pos = j; });
       extraPages.push({ name: `${p.name || "Página"} ${n}`, overflow_of: p.name, keys: chunk });
-      report.push(`${chunk.length} de «${p.name}» → «${p.name} ${n}»`);
+      report.push(`${chunk.length} de «${p.name}»`);
     }
   }
-  // 3) Quita las páginas extra antiguas (sus teclas ya se han recolocado) y añade las nuevas.
-  for (let i = cfg.pages.length - 1; i >= 0; i--) if (cfg.pages[i].overflow_of) { cfg.pages[i].keys = []; removePage(i); }
-  cfg.pages.push(...extraPages);
+  // 3) Las páginas extra que ya había se aprovechan (puede haber teclas que lleven a ellas); las que sobran se quitan.
+  const old = cfg.pages.filter(p => p.overflow_of);
+  for (const x of extraPages) {
+    const i = old.findIndex(p => p.overflow_of === x.overflow_of);
+    if (i < 0) cfg.pages.push(x); else old.splice(i, 1)[0].keys = x.keys;
+  }
+  for (const p of old) { p.keys = []; removePage(cfg.pages.indexOf(p)); }
   cfg.cols = nc; cfg.rows = nr;
-  if (page >= cfg.pages.length) page = 0;
   return report;
 }
 function resizeGrid(nc, nr) {
   let report = [];
   change(() => { report = remapGrid(nc, nr); });
-  if (report.length) { toast("No cabían todas: " + report.join(" · ") + ". Volverán a su sitio si amplías."); importantUntil = Date.now() + 5000; }
+  if (report.length) { toast("No cabían todas: " + report.join(" · ") + " están en una página extra. Volverán a su sitio si amplías."); importantUntil = Date.now() + 5000; }
 }
 function openSettings() {
   sheetMode = "settings"; editing = null; render();
@@ -1470,7 +1535,7 @@ async function scanObsQr(o) {
         stop();
         let pw = m[3]; try { pw = decodeURIComponent(pw); } catch (e) {}
         // Por el cable, «localhost» es el ordenador al otro lado: la IP del QR (la del wifi) no hace falta.
-        change(() => { o.port = +m[2] || 4455; o.password = pw; if (!PHONE || hubOn) o.host = m[1]; });
+        change(() => { o.port = +m[2] || 4455; o.password = pw; if (!PHONE) o.host = m[1]; });
         drawSettings(true);
         obsCache = null;
         loadObs().then(r => toast(r.ok ? `OBS conectado ✓ · ${r.scenes.length} escenas` : "Datos de OBS guardados ✓ (" + r.error + ")"));
@@ -1490,10 +1555,11 @@ function drawSettings(keepScroll) {
     h("div", { class: "stepper" }, h("button", { disabled: v <= min, onclick: () => { set(v - 1); drawSettings(true); } }, "−"),
       h("button", { disabled: v >= max, onclick: () => { set(v + 1); drawSettings(true); } }, "+")));
   const total = cfg.pages.reduce((n, q) => n + q.keys.length, 0);
+  const extras = cfg.pages.filter(q => q.overflow_of && q.overflow_of === p.name); // sus páginas extra (lo que no cabía) van con su nombre
   body.append(h("div", { class: "section" }, h("label", {}, "Página actual"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", {}, "Nombre"), h("input", { id: "s-name", type: "text", value: p.name || "", maxlength: 24,
-      oninput: e => { change(() => { p.name = e.target.value; }, "pname"); } })))));
-  if (PHONE && !hubOn && !p.folder && (agentOn || (p.perfil || []).length)) body.append(profileSection(p));
+      oninput: e => change(() => { for (const q of [p, ...extras]) q[q === p ? "name" : "overflow_of"] = e.target.value; }, "pname") })))));
+  if (PHONE && !p.folder && (agentOn || (p.perfil || []).length)) body.append(profileSection(p));
   body.append(h("div", { class: "section" }, h("label", {}, "Cuadrícula (todas las páginas)"), h("div", { class: "card" },
     size("Columnas", cols(), 2, 10, n => resizeGrid(n, rows())),
     size("Filas", rows(), 1, 6, n => resizeGrid(cols(), n))),
@@ -1541,18 +1607,18 @@ function drawSettings(keepScroll) {
   body.append(h("div", { class: "section" }, h("label", {}, "OBS"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", {}, "Equipo"), h("input", { id: "s-host", type: "text", value: o.host || "localhost", oninput: e => change(() => { o.host = e.target.value; }, "oh") })),
     h("div", { class: "row" }, h("span", {}, "Puerto"), h("input", { id: "s-port", type: "number", value: o.port || 4455, oninput: e => change(() => { o.port = +e.target.value || 4455; }, "op") })),
-    h("div", { class: "row" }, h("span", {}, "Contraseña"), h("input", { id: "s-pass", type: showPass ? "text" : "password", placeholder: PHONE && !hubOn ? "La de OBS" : "Automática", value: o.password || "",
+    h("div", { class: "row" }, h("span", {}, "Contraseña"), h("input", { id: "s-pass", type: showPass ? "text" : "password", placeholder: PHONE ? "La de OBS" : "Automática", value: o.password || "",
       oninput: e => change(() => { o.password = e.target.value; }, "ow") }),
       h("button", { class: "mini", title: showPass ? "Ocultar" : "Mostrar", onclick: () => { showPass = !showPass; drawSettings(true); } }, showPass ? "🙈" : "👁"))),
     PHONE && !REMOTE ? h("button", { class: "btn", style: "margin-top:10px", onclick: () => scanObsQr(o) }, "📷 Escanear el QR de conexión de OBS") : "",
-    h("p", { class: "note" }, PHONE && !hubOn
+    h("p", { class: "note" }, PHONE
       ? (obsLive ? "✓ Conectado a OBS por el cable. " : "") + "Con el cable, el móvil busca OBS en el ordenador conectado (da igual lo que ponga en «Equipo»; lo normal es «localhost»). Contraseña: en OBS → Herramientas → Ajustes del servidor WebSocket → «Mostrar información de conexión» (o desactiva «Activar autenticación»)."
       : "Déjala en blanco: SDM la lee de tu OBS. Solo hace falta si OBS está en otro equipo."),
     h("button", { class: "btn", style: "margin-top:10px", onclick: async () => { obsCache = null; const r = await loadObs();
       toast(r.ok ? `OBS conectado ✓ · ${r.scenes.length} escenas` : "⚠️ " + r.error); } }, "Comprobar conexión con OBS"),
     obsOn ? h("button", { class: "btn primary", style: "margin-top:8px", onclick: obsPage }, "✨ Crear una página con mi OBS") : null,
     obsOn ? h("p", { class: "note" }, "Lee tus escenas y audios y monta una página lista para emitir: directo, grabar, micro, una tecla por escena, captura y parar sonidos.") : null));
-  if (PHONE && !hubOn) body.append(h("div", { class: "section" }, h("label", {}, "App del ordenador (opcional)"), h("div", { class: "card" },
+  if (PHONE) body.append(h("div", { class: "section" }, h("label", {}, "App del ordenador (opcional)"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", { class: "grow" }, agentOn ? `✓ SDM Escritorio conectado (${OS_NAME[agentInfo.os] || "ordenador"}, v${agentInfo.version || "?"}${agentInfo.build ? " · compilación " + agentInfo.build : ""})` : "SDM Escritorio no está conectado"))),
     h("p", { class: "note" }, "Añade lo que el móvil no puede hacer solo: abrir aplicaciones al instante, sonidos por los auriculares sin OBS, páginas que cambian solas según la app que uses y el micrófono del ordenador. " +
       "Consume muy poco (unos MB) y no hace falta para lo demás."),
@@ -1565,7 +1631,7 @@ function drawSettings(keepScroll) {
         const obj = JSON.parse(await f.text());
         if (!Array.isArray(obj.pages) || !obj.pages.length) throw new Error("no es una copia de SDM");
         if (!confirm(`¿Sustituir tu configuración por la de «${f.name}» (${obj.pages.length} páginas)? Se puede deshacer con Ctrl+Z.`)) return;
-        change(() => { cfg = obj; page = 0; }); closeSheet(true); toast("Copia restaurada ✓");
+        change(() => { cfg = normalize(obj); page = firstMain(); }); closeSheet(true); toast("Copia restaurada ✓");
       } catch (err) { toast("⚠️ No se pudo leer: " + err.message); }
     } });
     body.append(h("div", { class: "section" }, h("label", {}, "Copia de seguridad"),
@@ -1577,13 +1643,13 @@ function drawSettings(keepScroll) {
       h("button", { class: "btn", onclick: () => restore.click() }, "⬆︎ Restaurar una copia…"), restore,
       h("p", { class: "note" }, "Guarda en un archivo todas tus páginas, teclas, iconos y ajustes. Los sonidos se quedan en el móvil.")));
   }
-  if (PHONE && !hubOn) body.append(h("div", { class: "section" }, h("label", {}, "Móvil"),
+  if (PHONE) body.append(h("div", { class: "section" }, h("label", {}, "Móvil"),
     h("button", { class: "btn", onclick: () => { if (confirm("¿Reiniciar el móvil? SDM vuelve a abrirse solo.")) api("POST", "/api/update", { action: "reboot" }); } }, "🔄 Reiniciar el móvil"),
     h("button", { class: "btn danger", onclick: () => { if (confirm("¿Apagar el móvil?")) api("POST", "/api/update", { action: "poweroff" }); } }, "⏻ Apagar el móvil"),
     h("p", { class: "note" }, "También desde el panel: mantén pulsado ⚙︎ Editar 10 segundos.")));
-  if (cfg.pages.length > 1) body.append(h("button", { class: "btn danger", onclick: () => {
+  if (p.folder || cfg.pages.filter(q => !q.folder).length > 1) body.append(h("button", { class: "btn danger", onclick: () => {
     if (!confirm(`¿Eliminar la página «${p.name}» y sus ${p.keys.length} teclas?`)) return;
-    change(() => { removePage(page); page = 0; }); closeSheet(true); toast("Página eliminada · Ctrl+Z para recuperarla");
+    change(() => removePage(page)); closeSheet(true); toast("Página eliminada · Ctrl+Z para recuperarla");
   } }, "Eliminar esta página"));
   const ver = h("div", { class: "card" },
     h("div", { class: "row" }, h("span", { class: "grow" }, "SDM Panel instalado en el móvil"), h("span", { class: "val" }, appVer || "—")));
@@ -1608,7 +1674,7 @@ function drawSettings(keepScroll) {
   if (keepScroll) { body.scrollTop = scroll; if (fid) { const f = document.getElementById(fid); f && f.focus(); } }
 }
 $("#settingsBtn").onclick = openSettings;
-$("#doneBtn").onclick = () => { if (window.SDM) SDM.close(); else history.back(); };
+if (window.SDM) $("#doneBtn").onclick = () => SDM.close(); else $("#doneBtn").remove(); // en el ordenador no hay a dónde volver
 // Botón «Atrás» del móvil: cierra la hoja, luego la carpeta; si no hay nada abierto, sale del editor.
 window.sdmBack = () => {
   if ($("#sheet").classList.contains("open")) { if (editingStep) $("#sheetLeft").click(); else closeSheet(); return true; }
@@ -1619,6 +1685,7 @@ $("#undo").onclick = undo; $("#redo").onclick = redo;
 
 // ------------------------------------------------------------------ Teclado y avisos
 document.addEventListener("keydown", e => {
+  if (Date.now() < testing) return;
   const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.id === "f-capture";
   if (e.key === "Escape" && $("#sheet").classList.contains("open")) { closeSheet(); return; }
   if (typing) return;
@@ -1632,8 +1699,8 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), Math.max(1800, msg.length * 60));
 }
 
-load().catch(() => { cfg = defaults(); render(); toast("⚠️ El móvil no responde. Enchúfalo y recarga la página."); });
-status(); setInterval(status, 2000);
+async function poll() { await status().catch(() => {}); setTimeout(poll, 2000); }
+load().catch(() => { cfg = defaults(); document.body.classList.add("waiting"); render(); toast("⚠️ El móvil no responde. Enchúfalo: el editor sigue solo."); }).then(poll);
 </script>
 </body>
 </html>

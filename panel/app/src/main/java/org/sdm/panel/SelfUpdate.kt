@@ -5,11 +5,13 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
@@ -30,7 +32,9 @@ object SelfUpdate {
      */
     @Volatile var state = ""
         private set
-    @Volatile private var busy = false
+    /** Buscando o instalando: una cosa a la vez. */
+    private val busy = AtomicBoolean()
+    private val installing = AtomicBoolean()
     @Volatile private var lastCheck = 0L
     /** Se llama (en otro hilo) cuando hay una versión más nueva que la instalada. */
     var onAvailable: ((Long) -> Unit)? = null
@@ -44,9 +48,10 @@ object SelfUpdate {
 
     /** Busca versión nueva. Las automáticas, como mucho una vez cada 30 min. */
     fun check(ctx: Context, manual: Boolean = false) {
-        if (busy || (!manual && System.currentTimeMillis() - lastCheck < 30 * 60_000)) return
-        busy = true
-        lastCheck = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
+        if (!manual && lastCheck != 0L && now - lastCheck < 30 * 60_000) return
+        if (!busy.compareAndSet(false, true)) return
+        lastCheck = now
         state = "buscando"
         thread(name = "sdm-update") {
             try {
@@ -60,17 +65,18 @@ object SelfUpdate {
                 state = e.message ?: e.toString()
                 Diag.log("Actualizaciones: $state")
                 if (state.startsWith("sin internet") || state.startsWith("sin red")) onNoWifi?.invoke()
-            } finally { busy = false }
+            } finally { busy.set(false) }
         }
     }
 
     /** Descarga la última versión y la instala (la app se cierra y vuelve a abrirse sola). */
     fun install(ctx: Context) {
-        if (busy) return
-        busy = true
+        if (!installing.compareAndSet(false, true)) return
         state = "preparando"
         thread(name = "sdm-update") {
+            waitTurn() // puede estar buscando versiones en ese momento
             try {
+                state = "preparando"
                 val f = File(ctx.cacheDir, "sdm-update.apk")
                 withWifi(ctx, "descargando") {
                     f.writeBytes(get(BASE + "sdm-panel.apk") { pct -> state = "descargando $pct %" })
@@ -92,17 +98,19 @@ object SelfUpdate {
             } catch (e: Exception) {
                 state = e.message ?: e.toString()
                 Diag.log("Actualizaciones: $state")
-            } finally { busy = false }
+            } finally { busy.set(false); installing.set(false) }
         }
     }
+
+    /** Espera a que termine lo que se esté haciendo y ocupa su sitio. */
+    private fun waitTurn() { while (!busy.compareAndSet(false, true)) Thread.sleep(200) }
 
     /**
      * Guarda una red wifi en Android (como si la añadieras en Ajustes) y busca actualización con ella.
      * La contraseña no se guarda en la configuración de SDM: solo la guarda Android.
      */
     fun addWifi(ctx: Context, ssid: String, pass: String, security: String = "") {
-        if (busy || ssid.isBlank()) return
-        busy = true
+        if (ssid.isBlank()) return
         state = "conectando al wifi"
         thread(name = "sdm-wifi") {
             try {
@@ -115,8 +123,10 @@ object SelfUpdate {
                 state = e.message ?: e.toString()
             } finally {
                 releaseWifi()
-                busy = false
             }
+            // Si estaba buscando sin red (hasta 40 s), se deja que acabe: su error ya no vale.
+            waitTurn()
+            busy.set(false)
             check(ctx, manual = true)
         }
     }

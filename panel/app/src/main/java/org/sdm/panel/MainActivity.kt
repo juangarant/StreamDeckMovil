@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -60,23 +61,18 @@ class MainActivity : Activity() {
                 .putExtra("pagina", view.page).putExtra("carpeta", view.folder ?: -1))
         }
         view.onKioskMenu = { kioskMenu() }
-        view.onActivity = { lastTouch = System.currentTimeMillis() }
+        view.onActivity = { lastTouch = SystemClock.elapsedRealtime() }
         view.onWake = { wake() }
         view.thumbs = Obs.thumbs
         Obs.onThumb = { view.postInvalidateOnAnimation() }
         view.levels = Obs.levels
         // Varias acciones por tecla: doble toque y mantener pulsado (el temporizador se reinicia manteniéndolo).
-        view.logicOf = { _, k ->
-            val a = k.action
-            if (a == null || a.optString("type") == "folder") 0
-            else (if (a.optJSONObject("doble") != null) 1 else 0) or
-                (if (a.optJSONObject("mantener") != null || a.optString("type") == "timer") 2 else 0)
-        }
+        view.logicOf = { _, k -> Local.logic(k.action) }
         view.onLogic = { p, k, which ->
             val a = k.action
             val act = when (which) {
                 "double" -> a?.optJSONObject("doble")
-                "hold" -> a?.optJSONObject("mantener") ?: if (a?.optString("type") == "timer") JSONObject().put("type", "timer_reset") else null
+                "hold" -> a?.optJSONObject("mantener") ?: if (a?.optString("type") == "timer") JSONObject().put("type", "timer_reset").put("id", a.optString("id")) else null
                 else -> a
             }
             if (act != null) runAction(k, p, act)
@@ -204,13 +200,13 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------- salvapantallas
-    private var lastTouch = System.currentTimeMillis()
+    private var lastTouch = SystemClock.elapsedRealtime()
 
     /** Minutos sin tocar hasta el salvapantallas (Ajustes → Pantalla; 0 = nunca). No salta grabando ni en directo. */
     private fun checkSleep() {
         val mins = cfg().optInt("salvapantallas", 10)
         if (mins <= 0 || view.sleeping || Obs.timers.isNotEmpty()) return
-        if (System.currentTimeMillis() - lastTouch < mins * 60_000L) return
+        if (SystemClock.elapsedRealtime() - lastTouch < mins * 60_000L) return
         view.sleeping = true
         val lp = window.attributes
         lp.screenBrightness = 0.01f
@@ -218,7 +214,7 @@ class MainActivity : Activity() {
     }
 
     private fun wake() {
-        lastTouch = System.currentTimeMillis()
+        lastTouch = SystemClock.elapsedRealtime()
         if (!view.sleeping) return
         view.sleeping = false
         deck?.let { applyBrightness(it) }
@@ -234,15 +230,13 @@ class MainActivity : Activity() {
      * Configuración ya leída. Se lee una sola vez cada vez que cambia: antes se volvía a leer entera
      * (con todas las imágenes) cada segundo y en cada pulsación, y eso daba tirones.
      */
-    @Volatile private var cfgCache: JSONObject? = null
-    @Volatile private var cfgRaw: String? = null
+    @Volatile private var cfgRead: Pair<String, JSONObject>? = null
     private fun cfg(): JSONObject {
         val raw = deck?.raw ?: return JSONObject()
-        val c = cfgCache
-        if (c != null && cfgRaw === raw) return c
-        val n = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
-        cfgCache = n; cfgRaw = raw
-        return n
+        cfgRead?.let { if (it.first === raw) return it.second }
+        val c = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+        cfgRead = raw to c
+        return c
     }
 
     /** Ejecuta una acción completa (pulsar y soltar): para las teclas con doble toque o mantener. */
@@ -254,8 +248,7 @@ class MainActivity : Activity() {
             }
             return
         }
-        runLocal(k, p, "down", a)
-        runLocal(k, p, "up", a)
+        runLocal(k, p, "down", Local.tap(a))
     }
 
     private fun runLocal(k: Key, p: Int, phase: String, action: JSONObject? = null) {
@@ -268,8 +261,8 @@ class MainActivity : Activity() {
         local.run(a, cfg(), phase, "$p:${k.pos}") { err ->
             main.post {
                 refreshStates()
-                val now = System.currentTimeMillis()
-                if (err != null && now - lastToast > 4000) {
+                val now = SystemClock.elapsedRealtime()
+                if (err != null && (lastToast == 0L || now - lastToast > 4000)) {
                     lastToast = now
                     android.widget.Toast.makeText(this, err, android.widget.Toast.LENGTH_LONG).show()
                 }
@@ -277,13 +270,17 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun applyDeck(d: Deck) {
+    /** Guarda y aplica una configuración nueva. De una en una: el editor puede mandar otra antes de acabar con esta. */
+    @Synchronized private fun applyDeck(d: Deck) {
         Store.save(this, d)
+        // Si cambian las páginas, la de «volver al dejar la app» puede ser ya otra.
+        val moved = deck?.pages?.map { it.name } != d.pages.map { it.name }
         deck = d
         Obs.deckCfg = cfg()
+        Obs.poke() // las teclas nuevas de OBS enseñan ya su estado
         updateWatch()
         thread(isDaemon = true) { AgentLink.sendSounds() }
-        main.post { view.deck = d; applyBrightness(d); applyBar(); refreshStates() }
+        main.post { view.deck = d; if (moved) profileReturn = -1; applyBrightness(d); applyBar(); refreshStates() }
     }
 
     private fun editorApi() = object : EditorServer.Api {
@@ -346,7 +343,7 @@ class MainActivity : Activity() {
 
     private var askedWifi = false
     private fun askWifi() {
-        if (askedWifi || isFinishing) return
+        if (askedWifi || isFinishing || isDestroyed) return
         askedWifi = true
         android.app.AlertDialog.Builder(this)
             .setTitle("Elige tu wifi")
@@ -404,7 +401,7 @@ class MainActivity : Activity() {
     /** Aviso en pantalla cuando hay versión nueva (una vez por versión). */
     private var offered = 0L
     private fun offerUpdate(v: Long) {
-        if (v == offered) return
+        if (v == offered || isFinishing || isDestroyed) return
         offered = v
         android.app.AlertDialog.Builder(this)
             .setTitle("Hay una versión nueva")

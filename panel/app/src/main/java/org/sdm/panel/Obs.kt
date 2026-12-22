@@ -1,5 +1,6 @@
 package org.sdm.panel
 
+import android.os.SystemClock
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -154,16 +155,18 @@ object Obs {
         @Volatile private var downUntil = 0L
 
         fun request(cfg: JSONObject, type: String, data: JSONObject?, quick: Boolean): JSONObject {
-            if (quick && System.currentTimeMillis() < downUntil) throw IllegalStateException(problem.ifEmpty { "OBS no disponible" })
+            if (quick && SystemClock.elapsedRealtime() < downUntil) throw IllegalStateException(problem.ifEmpty { "OBS no disponible" })
             synchronized(lock) {
                 for (attempt in 1..2) {
                     val fresh = conn == null // recién abierta: si falla, reintentar sería esperar dos veces
+                    var sent = false
                     try {
                         if (conn == null) { conn = open(cfg, 0); connected = true; problem = "" }
                         val c = conn!!
                         val id = UUID.randomUUID().toString()
                         c.send(JSONObject().put("op", 6).put("d", JSONObject().put("requestType", type).put("requestId", id)
                             .put("requestData", data ?: JSONObject())))
+                        sent = true
                         while (true) {
                             val m = JSONObject(c.recv())
                             if (m.optInt("op") != 7) continue
@@ -179,10 +182,14 @@ object Obs {
                         throw e
                     } catch (e: Exception) {
                         close()
+                        // OBS la tiene, pero no ha contestado a tiempo (abriendo una escena pesada…). Mandarla otra vez, o
+                        // probar con su atajo, desharía lo que ha hecho: cortaría el directo que acaba de empezar.
+                        if (sent && e is java.net.SocketTimeoutException && ONCE.containsMatchIn(type))
+                            throw ObsError("OBS tarda en contestar: mira si ya lo ha hecho antes de volver a pulsar")
                         if (fresh || attempt == 2) {
                             problem = e.message ?: e.toString()
-                            downUntil = System.currentTimeMillis() + 2000
-                            throw IllegalStateException("OBS no responde por el cable ($problem)")
+                            downUntil = SystemClock.elapsedRealtime() + 2000
+                            throw IllegalStateException(if (problem.startsWith("OBS")) problem else "OBS no responde por el cable ($problem)")
                         }
                     }
                 }
@@ -194,7 +201,11 @@ object Obs {
         fun reset() { synchronized(lock) { close(); downUntil = 0 } }
     }
 
+    /** OBS ha recibido la petición: no hay que repetirla de otra manera (con su atajo). */
     class ObsError(msg: String) : Exception(msg)
+
+    /** Peticiones que, repetidas, no dan lo mismo. */
+    private val ONCE = Regex("^(Toggle|Trigger|Save|Split|Create)")
 
     private fun toggleSource(cl: Client, cfg: JSONObject, source: String): JSONObject {
         val scene = cl.request(cfg, "GetCurrentProgramScene", null, false).optString("currentProgramSceneName")
@@ -248,13 +259,15 @@ object Obs {
             val ident = JSONObject().put("rpcVersion", 1).put("eventSubscriptions", subs)
             hello.optJSONObject("authentication")?.let { a ->
                 val pw = cfg.optJSONObject("obs")?.optString("password").orEmpty()
-                if (pw.isEmpty()) throw ObsError("OBS pide contraseña: escríbela en Editar → Ajustes → OBS")
+                if (pw.isEmpty()) { refused = true; throw IllegalStateException("OBS pide contraseña: escríbela en Editar → Ajustes → OBS") }
                 val secret = b64(sha256(pw + a.getString("salt")))
                 ident.put("authentication", b64(sha256(secret + a.getString("challenge"))))
             }
             c.send(JSONObject().put("op", 1).put("d", ident))
-            val r = JSONObject(c.recv())
-            if (r.optInt("op") != 2) throw ObsError("OBS rechazó la conexión: ¿contraseña correcta?")
+            // Si la contraseña no es la suya, OBS cuelga.
+            val op = try { JSONObject(c.recv()).optInt("op") } catch (_: IllegalStateException) { 0 }
+            if (op != 2) { refused = true; throw IllegalStateException("OBS no acepta la contraseña: revísala en Editar → Ajustes → OBS") }
+            refused = false
         } catch (e: Exception) { c.close(); throw e }
         if (subs == 0) Diag.log("OBS conectado en $host:$port")
         return c
@@ -262,6 +275,8 @@ object Obs {
 
     /** Se llega a OBS a través de SDM Escritorio (el firewall no deja ir directamente). */
     @Volatile private var viaAgent = false
+    /** La contraseña no vale: hasta que se cambie, se prueba solo de vez en cuando (OBS avisa de cada intento). */
+    @Volatile private var refused = false
 
     private fun sha256(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray())
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
@@ -360,11 +375,11 @@ object Obs {
                 try {
                     c = open(cfg, 1 shl 16) // InputVolumeMeters
                     c.sock.soTimeout = 5000
-                    var checked = System.currentTimeMillis()
+                    var checked = SystemClock.elapsedRealtime()
                     while (true) {
                         // Cada 2 s: ¿sigue haciendo falta? (sin teclas de micro, sin cable o sin OBS, se cierra)
-                        if (System.currentTimeMillis() - checked > 2000) {
-                            checked = System.currentTimeMillis()
+                        if (SystemClock.elapsedRealtime() - checked > 2000) {
+                            checked = SystemClock.elapsedRealtime()
                             val now = deckCfg
                             if (now == null || !HidOut.netUp || !connected || !hasMeterKeys(now)) break
                         }
@@ -382,7 +397,7 @@ object Obs {
                             val db = if (peak <= 0.000001) -60.0 else 20 * Math.log10(peak)
                             levels[inp.optString("inputName")] = ((db + 60) / 60).coerceIn(0.0, 1.0).toFloat()
                         }
-                        levelsAt = System.currentTimeMillis()
+                        levelsAt = SystemClock.elapsedRealtime()
                     }
                 } catch (_: Exception) {
                     levels.clear()
@@ -430,12 +445,12 @@ object Obs {
         return JSONObject().put("scenes", sn).put("inputs", inn).put("filters", filters)
     }
 
-    /** Estados en vivo (grabando, en directo, silenciado…) por tecla, . */
+    /** Estados en vivo (grabando, en directo, silenciado…) de cada tecla («página:posición»). */
     val states = ConcurrentHashMap<String, KeyState>()
 
     /**
      * Contadores de tiempo (grabando / en directo): el móvil los cuenta con su propio reloj a partir del
-     * tiempo que dio OBS, así el número avanza segundo a segundo sin saltos ni retraso.
+     * tiempo que dio OBS, así el número avanza segundo a segundo sin saltos ni retraso ([at]: SystemClock.elapsedRealtime).
      */
     class Timer(val prefix: String, val baseMs: Long, val at: Long, val paused: Boolean) {
         fun label(now: Long): String {
@@ -460,7 +475,7 @@ object Obs {
     private var kbps = 0
 
     private fun computeBar(cfg: JSONObject) {
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         val stats = try { bg.request(cfg, "GetStats", null, true) } catch (e: ObsError) { JSONObject() }
         val st = try { bg.request(cfg, "GetStreamStatus", null, true) } catch (e: ObsError) { JSONObject() }
         val rc = try { bg.request(cfg, "GetRecordStatus", null, true) } catch (e: ObsError) { JSONObject() }
@@ -527,7 +542,6 @@ object Obs {
     @Volatile private var poller: Thread? = null
     @Volatile var deckCfg: JSONObject? = null
 
-    /** Arranca (una vez) el hilo que pregunta a OBS los estados cada ~0,7 s. */
     /** Miniatura en vivo de cada escena (por nombre), para las teclas de escena. */
     val thumbs = ConcurrentHashMap<String, android.graphics.Bitmap>()
     /** Cambia cada vez que llegan miniaturas nuevas (para redibujar). */
@@ -566,20 +580,21 @@ object Obs {
                     Thread.sleep(400); continue
                 }
                 for (n in names) {
-                    val t0 = System.currentTimeMillis()
+                    val t0 = SystemClock.elapsedRealtime()
                     try {
                         val r = th.request(cfg, "GetSourceScreenshot", JSONObject().put("sourceName", n).put("imageFormat", "jpg")
                             .put("imageWidth", 240).put("imageCompressionQuality", 60), true)
                         val b = Base64.decode(r.optString("imageData").substringAfter(","), Base64.DEFAULT)
                         android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)?.let { thumbs[n] = it; thumbsStamp++; onThumb?.invoke() }
                     } catch (_: ObsError) { thumbs.remove(n) } catch (_: Exception) { Thread.sleep(1000); break }
-                    val wait = 80 - (System.currentTimeMillis() - t0)
+                    val wait = 80 - (SystemClock.elapsedRealtime() - t0)
                     if (wait > 0) Thread.sleep(wait)
                 }
             }
         }
     }
 
+    /** Arranca (una vez) los hilos que tienen al día los estados, los niveles y las miniaturas. */
     fun startPolling() {
         startMeters()
         startThumbs()
@@ -591,7 +606,7 @@ object Obs {
             var asked = true
             while (true) {
                 val cfg = deckCfg
-                val now = android.os.SystemClock.elapsedRealtime()
+                val now = SystemClock.elapsedRealtime()
                 try {
                     if (cfg == null || !HidOut.netUp) forget()
                     else {
@@ -607,12 +622,12 @@ object Obs {
                 } catch (_: Exception) { forget() }
                 if (cfg != null && bg.connected && !main.connected) warm(cfg)
                 synchronized(wake) {
-                    if (!poked) wake.wait(if (!connected) 3000 else if (eventsOn) 1000 else 750)
+                    if (!poked) wake.wait(if (!connected) (if (refused) 20_000 else 3000) else if (eventsOn) 1000 else 750)
                     asked = poked
                     poked = false
                 }
                 // OBS manda los avisos a ráfagas: como mucho unas 15 vueltas por segundo.
-                val spent = android.os.SystemClock.elapsedRealtime() - now
+                val spent = SystemClock.elapsedRealtime() - now
                 if (asked && spent < 60) Thread.sleep(60 - spent)
             }
         }
@@ -666,12 +681,12 @@ object Obs {
                 val d = a.optJSONObject("data") ?: JSONObject()
                 when (a.optString("request")) {
                     "ToggleStream" -> q("GetStreamStatus")?.takeIf { it.optBoolean("outputActive") }?.let {
-                        tm[id] = Timer("EN DIRECTO\n", it.optLong("outputDuration"), System.currentTimeMillis(), false)
+                        tm[id] = Timer("EN DIRECTO\n", it.optLong("outputDuration"), SystemClock.elapsedRealtime(), false)
                         out[id] = KeyState(true, null, null)
                     }
                     "ToggleRecord" -> q("GetRecordStatus")?.takeIf { it.optBoolean("outputActive") }?.let {
                         val paused = it.optBoolean("outputPaused")
-                        tm[id] = Timer(if (paused) "⏸ " else "● ", it.optLong("outputDuration"), System.currentTimeMillis(), paused)
+                        tm[id] = Timer(if (paused) "⏸ " else "● ", it.optLong("outputDuration"), SystemClock.elapsedRealtime(), paused)
                         out[id] = KeyState(true, null, null)
                     }
                     "ToggleRecordPause" -> if (q("GetRecordStatus")?.optBoolean("outputPaused") == true) out[id] = KeyState(true, "En pausa", null)

@@ -76,7 +76,8 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String,
                 }
                 pages.add(Page(p.optString("name", "Página ${i + 1}"), keys, p.optBoolean("folder", false)))
             }
-            if (pages.none { !it.isFolder }) pages.add(0, Page("Inicio", emptyList(), false))
+            // Al final, como el editor: las teclas de carpeta dicen el número de su página, y así no cambia.
+            if (pages.none { !it.isFolder }) pages.add(Page("Inicio", emptyList(), false))
             val bright = o.optDouble("brightness", -1.0).toFloat()
             return Deck(cols, rows, pages, o.toString(), if (bright in 0.05f..1f) bright else -1f)
         }
@@ -106,7 +107,7 @@ object Store {
         return Deck.parse(ctx.assets.open("layout_default.json").bufferedReader().use { it.readText() })
     }
 
-    /** Escritura atómica: si se corta la luz a mitad, queda la versión anterior intacta. */
+    /** Escritura atómica: si se corta la luz a mitad, queda la versión anterior intacta. Si no se puede, lanza el error (el editor avisa). */
     fun save(ctx: Context, deck: Deck) {
         val dir = ctx.filesDir
         val cur = File(dir, NAME)
@@ -116,6 +117,6 @@ object Store {
             it.fd.sync()
         }
         if (cur.exists()) cur.copyTo(File(dir, "$NAME.prev"), overwrite = true)
-        tmp.renameTo(cur)
+        if (!tmp.renameTo(cur)) throw java.io.IOException("no se puede escribir en el móvil")
     }
 }
