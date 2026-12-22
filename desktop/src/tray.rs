@@ -21,6 +21,14 @@ fn open_log() {
     let _ = crate::system::open_path(&crate::install::data_dir().join("sdm.log").display().to_string());
 }
 
+/// Texto al pasar el ratón por el icono.
+#[allow(dead_code)]
+fn tip(on: bool) -> String {
+    let base = if on { "SDM · móvil conectado" } else { "SDM · esperando al móvil" };
+    if crate::update::available() > 0 { format!("{base} · hay una actualización") } else { base.into() }
+}
+
+#[allow(dead_code)]
 fn open_update_page() {
     let _ = crate::system::open_url(crate::update::PAGE);
 }
@@ -57,6 +65,34 @@ pub fn run() -> ! {
     }
 }
 
+/// Estado que se dibuja: 1 = gris, 2 = color; +2 si hay una actualización.
+#[allow(dead_code)]
+fn state() -> u8 {
+    1 + connected() as u8 + if crate::update::available() > 0 { 2 } else { 0 }
+}
+
+/// Píxeles del icono con un punto naranja arriba a la derecha si hay una actualización.
+#[allow(dead_code)]
+fn icon_rgba(on: bool, upd: bool, size: u32) -> Vec<u8> {
+    let mut px = pixels(on, size).to_vec();
+    if upd {
+        let s = size as f32;
+        let (cx, cy, r) = (s * 0.8, s * 0.2, s * 0.16);
+        for y in 0..size {
+            for x in 0..size {
+                let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+                let i = ((y * size + x) * 4) as usize;
+                if d <= r {
+                    px[i..i + 4].copy_from_slice(&[0xFF, 0x8A, 0x00, 0xFF]); // naranja
+                } else if d <= r + s * 0.05 {
+                    px[i..i + 4].copy_from_slice(&[0x16, 0x18, 0x1D, 0xFF]); // borde oscuro
+                }
+            }
+        }
+    }
+    px
+}
+
 /// Píxeles RGBA del icono (32 o 64 px), en color o en gris.
 #[allow(dead_code)]
 fn pixels(on: bool, size: u32) -> &'static [u8] {
@@ -84,8 +120,18 @@ mod imp {
     const ID_LOG: usize = 2;
     const ID_QUIT: usize = 3;
 
-    static ICON_ON: AtomicIsize = AtomicIsize::new(0);
-    static ICON_OFF: AtomicIsize = AtomicIsize::new(0);
+    /// Iconos ya creados por estado (1..=4).
+    static ICONS: [AtomicIsize; 5] = [const { AtomicIsize::new(0) }; 5];
+    fn icon_for(st: u8) -> isize {
+        let i = st as usize;
+        let h = ICONS[i].load(Ordering::Relaxed);
+        if h != 0 {
+            return h;
+        }
+        let h = make_icon(st % 2 == 0, st > 2);
+        ICONS[i].store(h, Ordering::Relaxed);
+        h
+    }
     static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
     static HWND_TRAY: AtomicIsize = AtomicIsize::new(0);
     const ID_UPDATE: usize = 4;
@@ -117,9 +163,8 @@ mod imp {
     static SHOWN: AtomicU8 = AtomicU8::new(0);
 
     /// Icono a partir de los píxeles RGBA (Windows los quiere en BGRA).
-    fn make_icon(on: bool) -> isize {
-        let rgba = super::pixels(on, 32);
-        let mut bgra = rgba.to_vec();
+    fn make_icon(on: bool, upd: bool) -> isize {
+        let mut bgra = super::icon_rgba(on, upd, 32);
         for p in bgra.chunks_exact_mut(4) {
             p.swap(0, 2);
         }
@@ -128,22 +173,23 @@ mod imp {
     }
 
     fn notify(hwnd: HWND, action: windows::Win32::UI::Shell::NOTIFY_ICON_MESSAGE) {
-        let on = super::connected();
+        let st = super::state();
+        let on = st % 2 == 0;
         let mut nid = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: hwnd,
             uID: 1,
             uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
             uCallbackMessage: WM_TRAY,
-            hIcon: HICON((if on { ICON_ON.load(Ordering::Relaxed) } else { ICON_OFF.load(Ordering::Relaxed) }) as _),
+            hIcon: HICON(icon_for(st) as _),
             ..Default::default()
         };
-        let tip: Vec<u16> = (if on { "SDM · móvil conectado" } else { "SDM · esperando al móvil" }).encode_utf16().collect();
+        let tip: Vec<u16> = super::tip(on).encode_utf16().take(127).collect();
         nid.szTip[..tip.len()].copy_from_slice(&tip);
         unsafe {
             let _ = Shell_NotifyIconW(action, &nid);
         }
-        SHOWN.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+        SHOWN.store(st, Ordering::Relaxed);
     }
 
     fn menu(hwnd: HWND) {
@@ -157,7 +203,7 @@ mod imp {
             let _ = AppendMenuW(m, if on { MF_STRING } else { MF_STRING | MF_GRAYED }, ID_EDITOR, w!("Abrir el editor"));
             let _ = AppendMenuW(m, MF_STRING, ID_LOG, w!("Ver el registro"));
             if crate::update::available() > 0 {
-                let _ = AppendMenuW(m, MF_STRING, ID_UPDATE, w!("⬆ Hay una versión nueva: descargar"));
+                let _ = AppendMenuW(m, MF_STRING, ID_UPDATE, w!("⬆ Actualizar ahora"));
             }
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(m, MF_STRING, ID_QUIT, w!("Salir de SDM"));
@@ -170,7 +216,7 @@ mod imp {
             match cmd.0 as usize {
                 ID_EDITOR => super::open_editor(),
                 ID_LOG => super::open_log(),
-                ID_UPDATE => super::open_update_page(),
+                ID_UPDATE => crate::update::apply_now(),
                 ID_QUIT => {
                     notify(hwnd, NIM_DELETE);
                     crate::log::line("Cerrada desde el icono");
@@ -198,8 +244,7 @@ mod imp {
         }
         if msg == WM_TIMER {
             // Cada segundo: si ha cambiado el estado del móvil, se cambia el icono.
-            let want = if super::connected() { 2 } else { 1 };
-            if SHOWN.load(Ordering::Relaxed) != want {
+            if SHOWN.load(Ordering::Relaxed) != super::state() {
                 notify(hwnd, NIM_MODIFY);
             }
             return LRESULT(0);
@@ -223,8 +268,6 @@ mod imp {
             };
             TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
             HWND_TRAY.store(hwnd.0 as isize, Ordering::Relaxed);
-            ICON_ON.store(make_icon(true), Ordering::Relaxed);
-            ICON_OFF.store(make_icon(false), Ordering::Relaxed);
             notify(hwnd, NIM_ADD);
             SetTimer(Some(hwnd), 1, 1000, None);
             let mut msg = MSG::default();
@@ -294,8 +337,8 @@ mod imp {
                 it.setHidden(crate::update::available() == 0);
             }
         });
-        let on = super::connected();
-        let want = if on { 2 } else { 1 };
+        let want = super::state();
+        let on = want % 2 == 0;
         if SHOWN.with(|s| s.get()) == want {
             return;
         }
@@ -304,7 +347,8 @@ mod imp {
         ITEM.with(|i| {
             if let Some(item) = i.borrow().as_ref() {
                 if let Some(button) = item.button(mtm) {
-                    button.setTitle(&NSString::from_str(if on { "◉ SDM" } else { "○ SDM" }));
+                    let t = format!("{} SDM{}", if on { "◉" } else { "○" }, if want > 2 { " ⬆" } else { "" });
+                    button.setTitle(&NSString::from_str(&t));
                 }
             }
         });
@@ -365,8 +409,8 @@ mod imp {
     }
 
     /// ksni quiere ARGB (orden de red); los píxeles están en RGBA.
-    fn argb(on: bool, size: u32) -> ksni::Icon {
-        let mut data = super::pixels(on, size).to_vec();
+    fn argb(on: bool, upd: bool, size: u32) -> ksni::Icon {
+        let mut data = super::icon_rgba(on, upd, size);
         for p in data.chunks_exact_mut(4) {
             p.rotate_right(1);
         }
@@ -381,11 +425,12 @@ mod imp {
             "SDM".into()
         }
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-            vec![argb(self.on, 32), argb(self.on, 64)]
+            let upd = crate::update::available() > 0;
+            vec![argb(self.on, upd, 32), argb(self.on, upd, 64)]
         }
         fn tool_tip(&self) -> ksni::ToolTip {
             ksni::ToolTip {
-                title: if self.on { "SDM · móvil conectado".into() } else { "SDM · esperando al móvil".into() },
+                title: super::tip(self.on),
                 ..Default::default()
             }
         }
@@ -402,9 +447,9 @@ mod imp {
                 StandardItem { label: "Abrir el editor".into(), enabled: self.on, activate: Box::new(|_| super::open_editor()), ..Default::default() }.into(),
                 StandardItem { label: "Ver el registro".into(), activate: Box::new(|_| super::open_log()), ..Default::default() }.into(),
                 StandardItem {
-                    label: "⬆ Hay una versión nueva: descargar".into(),
+                    label: "⬆ Actualizar ahora".into(),
                     visible: crate::update::available() > 0,
-                    activate: Box::new(|_| super::open_update_page()),
+                    activate: Box::new(|_| crate::update::apply_now()),
                     ..Default::default()
                 }
                 .into(),

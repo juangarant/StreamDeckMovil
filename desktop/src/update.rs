@@ -18,6 +18,19 @@ pub fn available() -> u32 {
     AVAILABLE.load(Ordering::Relaxed)
 }
 
+static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// «Actualizar ahora» del menú del icono (Windows y Linux).
+#[allow(dead_code)]
+pub fn apply_now() {
+    std::thread::spawn(|| {
+        if let Err(e) = apply() {
+            crate::log::line(&format!("Actualización: {e}"));
+            crate::tray::notify("No se ha podido actualizar SDM Escritorio", &format!("{e}. Lo vuelvo a intentar más tarde."));
+        }
+    });
+}
+
 const BASE: &str = "https://github.com/juangarant/StreamDeckMovil/releases/download/desktop-dev/";
 
 /// Número de compilación (lo pone GitHub al compilar; 0 = compilada a mano: no se actualiza).
@@ -35,16 +48,28 @@ pub fn start() {
     }
     let _ = std::thread::Builder::new().name("sdm-actualizar".into()).spawn(|| {
         std::thread::sleep(Duration::from_secs(60));
+        let mut next = 0u64; // segundos hasta la próxima consulta
         loop {
-            // Si falla (sin internet, GitHub publicando…), se reintenta a los 10 minutos.
-            let wait = match check() {
-                Ok(()) => 3 * 3600,
-                Err(e) => {
-                    crate::log::line(&format!("Actualización: {e} (reintento en 10 min)"));
-                    600
+            if next == 0 {
+                // Si falla (sin internet, GitHub publicando…), se reintenta a los 10 minutos.
+                next = match check() {
+                    Ok(()) => 3 * 3600,
+                    Err(e) => {
+                        crate::log::line(&format!("Actualización: {e} (reintento en 10 min)"));
+                        600
+                    }
+                };
+            }
+            // Hay versión nueva: se instala sola en cuanto el móvil no está conectado (nunca a mitad
+            // de un directo). Mientras, el icono lo señala y el menú ofrece «Actualizar ahora».
+            if available() > 0 && !cfg!(target_os = "macos") && !crate::link::is_connected() {
+                if let Err(e) = apply() {
+                    crate::log::line(&format!("Actualización: {e}"));
+                    next = next.min(600);
                 }
-            };
-            std::thread::sleep(Duration::from_secs(wait));
+            }
+            std::thread::sleep(Duration::from_secs(60));
+            next = next.saturating_sub(60);
         }
     });
 }
@@ -84,15 +109,32 @@ fn check() -> Result<(), String> {
     if latest <= build() {
         return Ok(());
     }
-    crate::log::line(&format!("Actualización: hay una versión nueva ({} → {latest})", build()));
     let first = AVAILABLE.swap(latest, Ordering::Relaxed) != latest;
-    if cfg!(target_os = "macos") {
-        // En Mac se actualiza descargando la app de nuevo: se avisa (una vez por versión).
-        if first {
-            crate::tray::notify("Hay una versión nueva de SDM Escritorio", "Descárgala desde el menú del icono (arriba, en la barra de menús).");
-        }
+    if !first {
         return Ok(());
     }
+    crate::log::line(&format!("Actualización: hay una versión nueva ({} → {latest})", build()));
+    if cfg!(target_os = "macos") {
+        // En Mac se actualiza descargando la app de nuevo.
+        crate::tray::notify("Hay una versión nueva de SDM Escritorio", "Descárgala desde el menú del icono (arriba, en la barra de menús).");
+    } else if crate::link::is_connected() {
+        crate::tray::notify("Hay una versión nueva de SDM Escritorio", "Se instalará sola al desenchufar el móvil. Si quieres ya: menú del icono → «Actualizar ahora».");
+    }
+    Ok(())
+}
+
+/// Descarga e instala la versión nueva y reinicia la app (Windows y Linux).
+fn apply() -> Result<(), String> {
+    let latest = available();
+    if latest == 0 || cfg!(target_os = "macos") || BUSY.swap(true, Ordering::Relaxed) {
+        return Ok(());
+    }
+    let r = install(latest);
+    BUSY.store(false, Ordering::Relaxed);
+    r
+}
+
+fn install(latest: u32) -> Result<(), String> {
     let asset = if cfg!(windows) { "sdm-escritorio-windows.exe" } else { "sdm-escritorio-linux" };
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let new = exe.with_extension("new");
