@@ -82,10 +82,10 @@ X
 if [ "${1:-}" = permiso ]; then
   swiftc -O -o $L/dedo ../tools/lab/dedo.swift || exit 1
   echo "— Se pulsa «No permitir»"; open $A; sleep 7; pkill -x osascript; osascript -e 'tell application "System Events" to tell process "UserNotificationCenter" to click (first button of window 1 whose name is "Don’t Allow" or name is "Don'"'"'t Allow" or name is "No permitir")'
-  for i in $(seq 1 30); do grep -q "falta el permiso" "$D/sdm.log" && break; sleep 1; done; echo "  avisa tras $i s"; sleep 1; menu ""; sleep 1; foto menu; osascript -e 'tell application "System Events" to key code 53'; sleep 1; menu "Darle permiso"; sleep 6; foto ajustes
+  for i in $(seq 1 30); do grep -q "falta el permiso" "$D/sdm.log" && break; sleep 1; done; echo "  avisa tras $i s"; sleep 1; menu ""; sleep 1; foto menu; osascript -e 'tell application "System Events" to key code 53'; sleep 1; menu "Dar permiso"; sleep 6; foto ajustes
   echo "— Se busca «Red local» y se activa"; leer() { screencapture -x $L/p.png; $L/dedo leer $L/p.png; }
   for i in 1 2 3 4 5 6; do p=$(leer | grep -i "Red local$" | tail -1); [ -n "$p" ] && break; $L/dedo bajar 717 512 200; sleep 1; done; echo "  $p"; $L/dedo pulsar ${p%% Red*}; sleep 4; foto red-local
-  leer | sed 's/^/     /' | tail -25; y=$(leer | awk '$1 > 420 && $3 == "SDM" {print $2; exit}'); echo "  SDM en $y"; $L/dedo pulsar 948 $y; date -u +"  pulsado a las %T"
+  leer | sed 's/^/     /' | tail -25; y=$(leer | awk '$1 > 420 && $2 > 100 && $3 == "SDM" {print $2; exit}'); echo "  SDM en $y"; $L/dedo pulsar 948 $y; date -u +"  pulsado a las %T"
   espera '"build":1' 30 0 "conecta al dar el permiso"; foto activado; menu ""; sleep 1; foto menu2; echo "######## registro"; cat "$D/sdm.log"; exit 0
 fi
 P2="$D/versiones/2/SDM"; programa() { pgrep -x SDM | tail -1; }
