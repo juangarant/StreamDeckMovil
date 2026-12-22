@@ -197,14 +197,11 @@ fn list_os() -> Vec<(String, String)> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for d in dirs {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.extension().map(|x| x != "desktop").unwrap_or(true) {
-                continue;
-            }
-            // El mismo lanzador en varias carpetas: vale el primero (el del usuario manda).
-            let file = p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut files = Vec::new();
+        desktop_files(&d, 6, &mut files);
+        for p in files {
+            // El mismo lanzador en varias carpetas: vale el primero (el del usuario manda). «kde/a» y «kde-a» son el mismo.
+            let file = p.strip_prefix(&d).unwrap_or(&p).to_string_lossy().replace('/', "-");
             if !seen.insert(file) {
                 continue;
             }
@@ -216,9 +213,27 @@ fn list_os() -> Vec<(String, String)> {
     out
 }
 
+/// Lanzadores de una carpeta y de sus subcarpetas (Wine pone ahí los suyos), sin seguir enlaces a otras carpetas.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn desktop_files(dir: &std::path::Path, depth: u32, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            if depth > 1 {
+                desktop_files(&p, depth - 1, out);
+            }
+        } else if p.extension().is_some_and(|x| x == "desktop") {
+            out.push(p);
+        }
+    }
+}
+
 /// Nombre visible de un .desktop (en el idioma del sistema), o None si no es una app que se vea.
 #[cfg(all(unix, not(target_os = "macos")))]
 fn desktop_name(p: &std::path::Path, full: &str, short: &str) -> Option<String> {
+    // Solo archivos normales: leer otra cosa (una tubería, por ejemplo) podría esperar para siempre.
+    std::fs::metadata(p).ok().filter(|m| m.is_file() && m.len() < 1024 * 1024)?;
     let text = std::fs::read_to_string(p).ok()?;
     let mut in_entry = false;
     let (mut name, mut name_full, mut name_short) = (None, None, None);
@@ -261,4 +276,32 @@ fn launch_os(id: &str) -> Result<(), String> {
     let mut c = crate::system::tool("gtk-launch");
     c.arg(base);
     crate::system::spawn_detached(c)
+}
+
+#[cfg(all(test, unix, not(target_os = "macos")))]
+mod tests {
+    use super::{desktop_files, desktop_name};
+    use std::fs;
+
+    /// Subcarpetas (Wine), enlaces en bucle, y cosas que se llaman .desktop y no son un archivo: ninguna puede dejarla esperando.
+    #[test]
+    fn lanzadores() {
+        let d = std::env::temp_dir().join(format!("sdm-lanzadores-{}", std::process::id()));
+        fs::create_dir_all(d.join("wine/Programs/Juego")).unwrap();
+        fs::create_dir_all(d.join("carpeta.desktop")).unwrap();
+        fs::write(d.join("a.desktop"), "[Desktop Entry]\nType=Application\nName=Calculator\nName[es]=Calculadora\n[Desktop Action x]\nName=Otra\n").unwrap();
+        fs::write(d.join("wine/Programs/Juego/j.desktop"), "[Desktop Entry]\r\nType = Application\r\nName = Juego\r\n").unwrap();
+        fs::write(d.join("oculta.desktop"), "[Desktop Entry]\nType=Application\nName=X\nNoDisplay=true\n").unwrap();
+        fs::write(d.join("rota.desktop"), [0xff, 0xfe, 0, 1]).unwrap();
+        std::os::unix::fs::symlink(&d, d.join("wine/bucle")).unwrap();
+        std::os::unix::fs::symlink("/no/existe", d.join("suelto.desktop")).unwrap();
+        let pipe = std::ffi::CString::new(d.join("tubo.desktop").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+        let mut files = Vec::new();
+        desktop_files(&d, 6, &mut files);
+        let mut names: Vec<_> = files.iter().filter_map(|p| desktop_name(p, "es_ES", "es")).collect();
+        names.sort();
+        fs::remove_dir_all(&d).unwrap();
+        assert_eq!(names, ["Calculadora", "Juego"]);
+    }
 }
