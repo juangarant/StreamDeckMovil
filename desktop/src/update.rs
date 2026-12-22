@@ -67,6 +67,7 @@ pub fn start() {
         }
         let mut next = 0u64; // segundos hasta la próxima consulta
         let mut since = 0u64; // segundos desde la última
+        let mut hold = 0u64; // tras una instalación fallida, segundos hasta volver a intentarlo
         let mut manual = false;
         let mut was_connected = crate::link::is_connected();
         loop {
@@ -88,15 +89,16 @@ pub fn start() {
             }
             // Hay versión nueva: se instala sola en cuanto el móvil no está conectado (nunca a mitad
             // de un directo). Mientras, el icono lo señala y el menú ofrece «Actualizar ahora».
-            if available() > 0 && !cfg!(target_os = "macos") && !crate::link::is_connected() {
+            if available() > 0 && hold == 0 && !cfg!(target_os = "macos") && !crate::link::is_connected() {
                 if let Err(e) = apply() {
                     crate::log::line(&format!("Actualización: {e}"));
-                    next = next.min(600);
+                    hold = 600;
                 }
             }
             manual = rx.recv_timeout(Duration::from_secs(60)).is_ok();
             let step = if manual { 0 } else { 60 };
             next = next.saturating_sub(step);
+            hold = hold.saturating_sub(step);
             since += step;
         }
     });

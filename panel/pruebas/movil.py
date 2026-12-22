@@ -38,7 +38,7 @@ if OLD:
     before = sh(f"dumpsys package {PKG} | grep versionCode")
 r = adb("install", "-r", NEW); check("Success" in r, "la nueva se instala encima", r)
 print("  ", sh(f"dumpsys package {PKG} | grep -E 'versionCode|versionName'"))
-t = start(); m = re.search(r"TotalTime: (\d+)", t); check(ready(), "arranca", f"{m and m[1]} ms"); time.sleep(4)
+t = start(); m = re.search(r"(?:Total|Wait)Time: (\d+)", t); check(ready(), "arranca", f"{m and m[1]} ms"); time.sleep(4)
 s, d, h = http_("GET", "/api/config"); check(s == 200 and (not OLD or json.loads(d).get("marca") == "conservar"), "conserva la configuración")
 if not OLD: http_("PUT", "/api/config", json.dumps(cfg)); time.sleep(2)
 st = json.loads(http_("GET", "/api/status")[1]); print("  ", {k: st.get(k) for k in ("app_version", "hid", "net", "obs")})
@@ -53,6 +53,7 @@ def tap(x, y): sh(f"input tap {x} {y}")
 for x in (300, 700, 1100, 1500): tap(x, 250); time.sleep(0.25)
 time.sleep(1); shot("panel-pulsado.png"); check(pid() == P0, "pulsar teclas no la cierra")
 sh(f"dumpsys gfxinfo {PKG} reset"); time.sleep(12); g = sh(f"dumpsys gfxinfo {PKG}"); n = int((re.search(r"Total frames rendered: (\d+)", g) or [0, 999])[1]); check(n <= 6, "en reposo no redibuja sin parar", f"{n} fotogramas en 12 s")
+print("  ", adb("root")); time.sleep(3); adb("wait-for-device"); adb("forward", "tcp:17880", "tcp:7880")  # para leer lo que gasta
 def cpu(): f = sh(f"cat /proc/{pid()}/stat").rsplit(")", 1)[1].split(); return (int(f[11]) + int(f[12])) / 100
 c0 = cpu(); time.sleep(20); c = (cpu() - c0) / 20 * 100; check(c < 6, "procesador en reposo (%)", f"{c:.1f}")
 sh(f"dumpsys gfxinfo {PKG} reset")
@@ -61,7 +62,7 @@ g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez al cambiar de página:", "
 
 print("— Editor en el móvil"); tap(200, 1050); time.sleep(6); shot("editor.png"); f = sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"); check("EditorActivity" in f, "se abre", f[:120]); sh("input keyevent 4"); time.sleep(2); check("MainActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "y vuelve al panel")
 
-print("— Programas con root"); print("  ", adb("root")); time.sleep(4); adb("wait-for-device"); apk = sh(f"pm path {PKG}").replace("package:", "")
+print("— Programas con root"); apk = sh(f"pm path {PKG}").replace("package:", "")
 sh("rm -f /data/local/tmp/k /data/local/tmp/m; touch /data/local/tmp/k /data/local/tmp/m")
 r = subprocess.run(["adb", "shell", f"CLASSPATH={apk} app_process /system/bin {PKG}.RootHid /data/local/tmp/k /data/local/tmp/m"], input=b"kbd 0800060000000000\ns 30\nkbd 0000000000000000\nmedia e900\nbasura\nkbd zz\n", capture_output=True, timeout=30)
 out = r.stdout.decode(); k = sh("xxd -p /data/local/tmp/k || od -An -tx1 /data/local/tmp/k").replace(" ", ""); check("READY" in out, "el escritor del teclado arranca", out.split("\n")[0]); check(out.count("__OK__") >= 2, "escribe las pulsaciones", (out.replace("\n", " ")[:120], k))
