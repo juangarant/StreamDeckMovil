@@ -42,6 +42,18 @@ pub fn send(v: &Value) {
     }
 }
 
+/// El ordenador acaba de despertar: la conexión de antes de dormirse seguramente ya no vale, y darse cuenta
+/// sola le llevaría hasta 25 s. Se cierra y se vuelve a conectar enseguida.
+#[cfg_attr(all(unix, not(target_os = "macos")), allow(dead_code))]
+pub fn woke_up() {
+    crate::log::line("El ordenador ha despertado");
+    if let Ok(g) = OUT.lock() {
+        if let Some(s) = g.as_ref() {
+            let _ = s.shutdown(Shutdown::Both);
+        }
+    }
+}
+
 pub fn run_forever() -> ! {
     let mut fails = 0u32;
     loop {

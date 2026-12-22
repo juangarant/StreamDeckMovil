@@ -260,6 +260,10 @@ mod imp {
             }
             return LRESULT(0);
         }
+        if msg == WM_POWERBROADCAST && wp.0 as u32 == PBT_APMRESUMEAUTOMATIC {
+            crate::link::woke_up();
+            return LRESULT(1);
+        }
         if msg == WM_CHANGED {
             if SHOWN.load(Ordering::Relaxed) != super::state() {
                 notify(hwnd, NIM_MODIFY);
@@ -324,7 +328,7 @@ mod imp {
     use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
         NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSWorkspace,
-        NSWorkspaceDidActivateApplicationNotification,
+        NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
     };
     use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
     use std::cell::{Cell, RefCell};
@@ -366,6 +370,10 @@ mod imp {
             fn salir(&self, _sender: Option<&AnyObject>) {
                 crate::log::line("Cerrada desde el icono");
                 std::process::exit(0);
+            }
+            #[unsafe(method(despierta:))]
+            fn despierta(&self, _aviso: Option<&AnyObject>) {
+                crate::link::woke_up();
             }
             #[unsafe(method(appActiva:))]
             fn app_activa(&self, _aviso: Option<&AnyObject>) {
@@ -457,14 +465,11 @@ mod imp {
         STATUS.with(|s| *s.borrow_mut() = Some(status));
         READY.store(true, Ordering::Release);
         refresh();
-        // macOS avisa cada vez que cambia la app de delante (perfiles automáticos).
+        // macOS avisa cada vez que cambia la app de delante (perfiles automáticos) y al despertar.
         unsafe {
-            NSWorkspace::sharedWorkspace().notificationCenter().addObserver_selector_name_object(
-                &target,
-                sel!(appActiva:),
-                Some(NSWorkspaceDidActivateApplicationNotification),
-                None,
-            );
+            let center = NSWorkspace::sharedWorkspace().notificationCenter();
+            center.addObserver_selector_name_object(&target, sel!(appActiva:), Some(NSWorkspaceDidActivateApplicationNotification), None);
+            center.addObserver_selector_name_object(&target, sel!(despierta:), Some(NSWorkspaceDidWakeNotification), None);
         }
         crate::active::check();
         // Sin esto, macOS «duerme» las apps sin ventanas (App Nap) y las teclas responderían tarde.

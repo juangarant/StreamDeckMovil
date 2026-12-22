@@ -265,6 +265,11 @@ except OSError: pass
 try: ph.accept(10); check(True, "corta una línea desmesurada y vuelve a conectar")
 except Exception as e: check(False, "corta una línea desmesurada y vuelve a conectar", e)
 check(usage(pids()[0])[1] < mem + 30, "sin que crezca la memoria")
+if SYS == "windows":  # el aviso que manda Windows al despertar
+    sh("powershell", "-NoProfile", "-Command", "Add-Type -Name W -Namespace U -MemberDefinition '[DllImport(\"user32.dll\")]public static extern IntPtr FindWindow(string c,string n);[DllImport(\"user32.dll\")]public static extern IntPtr SendMessage(IntPtr h,uint m,IntPtr w,IntPtr l);'; [void][U.W]::SendMessage([U.W]::FindWindow('SDMBandeja','SDM'),0x218,[IntPtr]0x12,[IntPtr]::Zero)")
+    t = time.perf_counter()
+    try: ph.accept(8); check("ha despertado" in logtext(), "al despertar el ordenador, reconecta enseguida", f"{time.perf_counter() - t:.1f} s")
+    except Exception as e: check(False, "al despertar el ordenador, reconecta enseguida", e)
 before = pids(); start(); ph.accept(20); time.sleep(1.5); after = pids(); check(len(after) == 1 and after != before, "abrirla otra vez sustituye a la anterior", [before, after])
 hang(ph.c); ph.srv.close(); time.sleep(1)
 s, d, _ = web(); check(s == 503 and "Enchufa" in d.decode(), "sin móvil, el editor lo dice")
