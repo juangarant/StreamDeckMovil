@@ -71,6 +71,12 @@ class Phone:
     def __init__(self):
         self.srv = socket.socket(); self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.srv.bind((PHONE, 7881)); self.srv.listen(4); self.c = None; self.id = 0
+        threading.Thread(target=self.beat, daemon=True).start()
+    def beat(self):  # el móvil de verdad manda un «ping» cada 10 s
+        while True:
+            time.sleep(8)
+            try: self.send(t="ping")
+            except Exception: pass
     def accept(self, timeout=20):
         self.srv.settimeout(timeout); c, _ = self.srv.accept(); c.settimeout(20); c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.c, self.f, self.waiting, self.active, self.pongs = c, c.makefile("rb"), {}, [], threading.Semaphore(0)
@@ -131,7 +137,10 @@ def start(*args):
 
 APP = Path(EXE).resolve()
 print(f"== {platform.platform()} · {APP}")
-threading.Thread(target=ThreadingHTTPServer((PHONE, 7880), Web).serve_forever, daemon=True).start()
+class Server(ThreadingHTTPServer):
+    daemon_threads = True; request_queue_size = 256
+    def handle_error(self, *a): pass  # conexiones cortadas a propósito
+threading.Thread(target=Server((PHONE, 7880), Web).serve_forever, daemon=True).start()
 ph = Phone()
 
 print("— Instalar y conectar")
@@ -161,6 +170,7 @@ else: check((Path.home() / ".config/autostart/sdm-escritorio.desktop").exists(),
 print("— Rapidez")
 rtt = []
 for _ in range(300):
+    while ph.pongs.acquire(blocking=False): pass
     t = time.perf_counter(); ph.send(t="ping"); ph.pongs.acquire(timeout=5); rtt.append((time.perf_counter() - t) * 1000)
 rtt.sort(); measure("ida y vuelta de un mensaje, mediana (ms)", f"{rtt[150]:.2f}", 5); measure("ida y vuelta, el 1 % peor (ms)", f"{rtt[297]:.2f}", 40)
 r, ms = ph.ask(t="apps"); apps = r.get("apps", [])
@@ -204,9 +214,9 @@ ph.send(t="sounds", files=[f1, f2])
 for _ in range(100):
     if len([h for h in Web.hits if "sonidos" in h]) >= 2: break
     time.sleep(0.05)
-time.sleep(0.4); check(sorted(h for h in Web.hits if "sonidos" in h) == ["/sonidos/dos%20%C3%B1.wav", "/sonidos/uno.wav"], "copia los sonidos al conectar", Web.hits)
+time.sleep(2.5); check(sorted(h for h in Web.hits if "sonidos" in h) == ["/sonidos/dos%20%C3%B1.wav", "/sonidos/uno.wav"], "copia los sonidos al conectar", Web.hits)
 Web.hits.clear(); r, ms = ph.ask(t="sound", volume=0.2, **f1); audio = r.get("ok") is True
-check(audio or SYS != "mac", "suena", r); check(not Web.hits, "sin volver a pedirlo al móvil", Web.hits); measure("primer sonido: abrir la salida de audio y empezar (ms)", f"{ms:.0f}")
+check(audio or SYS != "mac", "suena", r); check(not Web.hits, "sin volver a pedirlo al móvil", Web.hits); measure("primer sonido tras conectar (ms)", f"{ms:.0f}")
 if audio:
     many = sorted(ph.ask(t="sound", volume=0.05, **f2)[1] for _ in range(12)); measure("siguientes sonidos, mediana (ms)", f"{many[6]:.1f}", 30)
 else: check("error" in r, "si no hay salida de audio lo dice (y el móvil prueba por OBS)", r)
@@ -241,17 +251,24 @@ print("— Gasto en reposo")
 time.sleep(22); p = pids()[0]; c0, _ = usage(p); time.sleep(15); c1, mem = usage(p)
 measure("procesador en reposo, conectada (%)", f"{(c1 - c0) / 15 * 100:.2f}", 0.7); measure("memoria propia (MB)", f"{mem:.0f}", 90 if SYS == "mac" else 40)
 
+check("Desconectado" not in logtext(), "no se ha soltado en todo este rato")
+if audio: measure("sonido tras un rato en silencio (ms)", f"{ph.ask(t='sound', volume=0.05, **f1)[1]:.0f}")
+
 print("— Reconexión y cierre")
-old = ph.c; t = time.perf_counter(); old.shutdown(socket.SHUT_RDWR); old.close(); ph.accept(10); measure("vuelve a conectar tras un corte (ms)", f"{(time.perf_counter() - t) * 1000:.0f}", 4000)
+def hang(c):
+    try: c.shutdown(socket.SHUT_RDWR)
+    except OSError: pass
+    c.close()
+t = time.perf_counter(); hang(ph.c); ph.accept(10); measure("vuelve a conectar tras un corte (ms)", f"{(time.perf_counter() - t) * 1000:.0f}", 4000)
 try: ph.c.sendall(b"x" * 3_000_000)
 except OSError: pass
 try: ph.accept(10); check(True, "corta una línea desmesurada y vuelve a conectar")
 except Exception as e: check(False, "corta una línea desmesurada y vuelve a conectar", e)
 check(usage(pids()[0])[1] < mem + 30, "sin que crezca la memoria")
 before = pids(); start(); ph.accept(20); time.sleep(1.5); after = pids(); check(len(after) == 1 and after != before, "abrirla otra vez sustituye a la anterior", [before, after])
-ph.c.shutdown(socket.SHUT_RDWR); ph.c.close(); ph.srv.close(); time.sleep(1)
+hang(ph.c); ph.srv.close(); time.sleep(1)
 s, d, _ = web(); check(s == 503 and "Enchufa" in d.decode(), "sin móvil, el editor lo dice")
-start("--desinstalar"); time.sleep(5)
+start("--desinstalar", "--silencio"); time.sleep(6)
 check(not pids(), "al desinstalar se cierra", pids())
 if SYS == "windows": check("SDM" not in sh("reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run") and not APP.exists(), "y no deja rastro")
 elif SYS == "mac": check(not pl.exists(), "y no deja el arranque")

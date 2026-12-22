@@ -20,6 +20,8 @@ type Answer = Sender<Result<(), String>>;
 
 enum Cmd {
     Play(PathBuf, f32, Answer),
+    /// Abrir la salida de audio sin que suene nada (la primera vez puede tardar un segundo en Mac).
+    Warm,
     Stop,
 }
 
@@ -86,6 +88,11 @@ pub fn prepare(files: &[Value]) {
         }
         if !crate::link::is_connected() {
             return;
+        }
+    }
+    if !keep.is_empty() {
+        if let Some(t) = tx() {
+            let _ = t.send(Cmd::Warm);
         }
     }
     let Ok(rd) = std::fs::read_dir(cache_dir()) else { return };
@@ -205,6 +212,12 @@ fn run(rx: Receiver<Cmd>) {
                 }
                 last = Instant::now();
                 let _ = answer.send(r);
+            }
+            Ok(Cmd::Warm) => {
+                if out.is_none() {
+                    out = open().ok();
+                    last = Instant::now();
+                }
             }
             Ok(Cmd::Stop) => {
                 for p in players.drain(..) {

@@ -223,23 +223,28 @@ fn xml(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-pub fn uninstall() {
+/// Quita la app. `quiet`: sin aviso al final.
+pub fn uninstall(quiet: bool) {
     #[cfg(windows)]
     {
         win::remove_autostart();
         if let Some(lnk) = win::start_menu_link() {
             let _ = fs::remove_file(lnk);
         }
+        if !quiet {
+            message("SDM se ha desinstalado.");
+        }
         // El propio .exe no se puede borrar mientras se ejecuta: cmd espera un poco y lo borra.
         if let Some(t) = installed_exe() {
             let _ = crate::system::tool("cmd").args(["/D", "/C", "ping", "127.0.0.1", "-n", "3", ">", "nul", "&", "del", "/f", "/q"]).arg(&t).spawn();
         }
-        message("SDM se ha desinstalado.");
     }
     #[cfg(target_os = "macos")]
     {
         let _ = fs::remove_file(home().join("Library/LaunchAgents/org.sdm.escritorio.plist"));
-        dialog("SDM ya no se abrirá al encender el Mac. Puedes borrar la app de Aplicaciones.");
+        if !quiet {
+            dialog("SDM ya no se abrirá al encender el Mac. Puedes borrar la app de Aplicaciones.");
+        }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -253,7 +258,9 @@ pub fn uninstall() {
         if let Some(t) = installed_exe() {
             let _ = fs::remove_file(t);
         }
-        let _ = tool("notify-send").args(["SDM", "SDM se ha desinstalado."]).spawn();
+        if !quiet {
+            let _ = tool("notify-send").args(["SDM", "SDM se ha desinstalado."]).spawn();
+        }
     }
 }
 

@@ -87,6 +87,9 @@ fn current() -> Option<(String, String)> {
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == std::process::id() {
+            return None; // un aviso de la propia app
+        }
         let mut stem = exe_name(pid)?;
         // Las apps de la Store van dentro de un marco común de Windows: la app de verdad es la ventana de dentro.
         if stem.eq_ignore_ascii_case("ApplicationFrameHost") {

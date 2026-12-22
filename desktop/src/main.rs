@@ -50,7 +50,7 @@ fn main() {
     }
     if has("--desinstalar") {
         quit_running();
-        install::uninstall();
+        install::uninstall(has("--silencio"));
         return;
     }
 
