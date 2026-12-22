@@ -95,6 +95,12 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     await p.evaluate(() => { closeSheet(true); addPage(); }); g = await leer(); ck(g.pages[3].name === 'Página 4', 'una página nueva no repite nombre', g.pages[3].name);
   });
 
+  await caso('cuadrícula con varias páginas extra', async () => {
+    const ks = [...Array(8).keys()].map(i => tecla(i, media())); ks[7] = tecla(7, carpeta(3), { label: 'CC' }); ks[6] = tecla(6, { type: 'page', to: 2 });
+    await poner([{ name: 'Inicio', keys: ks }, { name: 'Dos', keys: [] }, { name: 'CC', folder: true, keys: [tecla(0, media())] }]);
+    await p.evaluate(() => { resizeGrid(3, 1); resizeGrid(4, 2); }); const g = await leer(), k = n => g.pages[0].keys.find(x => x.pos === n).action || {};
+    ck(g.pages.length === 3 && k(7).type === 'folder' && g.pages[k(7).page - 1].name === 'CC' && g.pages[k(6).to - 1].name === 'Dos', 'al reducir mucho y volver a ampliar, cada tecla sigue abriendo lo suyo', JSON.stringify([k(6), k(7), g.pages.map(x => x.name)]));
+  });
   await caso('escribir mientras busca el wifi', async () => {  // al acabar de buscar, los ajustes se vuelven a dibujar
     await poner([{ name: 'Inicio', keys: [...Array(8).keys()].map(i => tecla(i, media())) }]); await p.evaluate(() => resizeGrid(3, 2)); await p.waitForTimeout(300);
     let ya; const espera = new Promise(ok => { ya = ok; }); await p.route('**/api/wifi', async r => { await espera; await r.continue(); });

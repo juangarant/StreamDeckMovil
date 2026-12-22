@@ -13,8 +13,9 @@ if [ "$(uname)" = Darwin ]; then
   sudo ifconfig feth0 ether 02:5d:4d:00:00:02; sudo ifconfig feth0 inet 192.168.77.2/24 delete; sudo ifconfig feth0 inet 10.9.9.2/24; sleep 1
   ver "la tarjeta del móvil sin su dirección" "$NO"; sudo ifconfig feth0 destroy; sudo ifconfig feth1 destroy
 else
-  sudo ip netns add movil; sudo ip link add sdm0 type veth peer name sdm1; sudo ip link set sdm1 netns movil
-  sudo ip link set sdm0 address 02:5d:4d:00:00:02; sudo ip addr add 192.168.77.2/24 dev sdm0; sudo ip link set sdm0 up
+  # La dirección física, ya al crear la tarjeta: si se pone después, Ubuntu (udev) puede cambiarla por otra un instante más tarde.
+  sudo ip netns add movil; sudo ip link add sdm0 address 02:5d:4d:00:00:02 type veth peer name sdm1 netns movil
+  sudo ip addr add 192.168.77.2/24 dev sdm0; sudo ip link set sdm0 up
   sudo ip netns exec movil ip addr add 192.168.77.1/24 dev sdm1; sudo ip netns exec movil ip link set sdm1 up; sleep 1
   ver "con el móvil" "$SI"
   # De verdad: conecta con quien esté en 192.168.77.1:7881 y solo si es por esa tarjeta.

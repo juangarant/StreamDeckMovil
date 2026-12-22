@@ -31,9 +31,10 @@ recoge dhcp "Direcciones de red (DHCP)"; recoge teclas "Teclado y acciones"; rec
 for e in editor edicion; do ip netns add "sdm-$e" 2>/dev/null; lanza $e ip netns exec "sdm-$e" bash -c "chrome $e"; done
 recoge obs "OBS"; recoge editor "Editor en Chrome"; recoge edicion "Editor: editar sin perder nada"; ip netns del sdm-editor; ip netns del sdm-edicion
 echo "== El móvil y SDM Escritorio, por el cable"
-ip netns add movil 2>/dev/null && { ip link add sdm0 type veth peer name sdm1; ip link set sdm1 netns movil; ip link set sdm0 address 02:5d:4d:00:00:02; ip addr add 192.168.77.2/24 dev sdm0; ip link set sdm0 up
+# La dirección física, ya al crear la tarjeta: si se pone después, Ubuntu (udev) puede cambiarla por otra un instante más tarde.
+ip netns add movil 2>/dev/null && { ip link add sdm0 address 02:5d:4d:00:00:02 type veth peer name sdm1 netns movil; ip addr add 192.168.77.2/24 dev sdm0; ip link set sdm0 up
   ip netns exec movil ip addr add 192.168.77.1/24 dev sdm1; ip netns exec movil ip link set sdm1 up; ip netns exec movil ip link set lo up; }
 mkdir -p h/.local/share/applications junto; printf '[Desktop Entry]\nType=Application\nName=SDM Prueba\nExec=touch %s\n' "$T/junto/abierta" > h/.local/share/applications/org.sdm.prueba.desktop
 python3 "$AQUI/obs_falso.py" 127.0.0.1 & O=$!; HOME=$T/h "$APP" & sleep 1
-nsenter --net=/var/run/netns/movil bash -c "movil junto" || mal=1
+nsenter --net=/var/run/netns/movil bash -c "movil junto" || { mal=1; echo "--- lo que ve la app:"; "$APP" --red; tail -n 8 h/.local/share/sdm/sdm.log; }
 kill $O; pkill -x sdm-escritorio; [ $mal = 0 ] && echo "TODO CORRECTO" || echo "HAY FALLOS"; exit $mal
