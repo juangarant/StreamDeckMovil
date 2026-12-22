@@ -38,7 +38,7 @@ object AgentLink {
     private var current: Socket? = null
     private val waiting = ConcurrentHashMap<String, ArrayBlockingQueue<JSONObject>>()
     @Volatile private var started = false
-    @Volatile private var watch = false
+    @Volatile private var watch: List<String> = emptyList()
 
     fun start() {
         if (started) return
@@ -124,7 +124,7 @@ object AgentLink {
             HostDetect.confirm(os)
             connected = true
             Diag.log("SDM Escritorio conectado ($os, v$version, compilación $build)")
-            send(JSONObject().put("t", "watch").put("on", watch))
+            send(watchMessage())
             thread(isDaemon = true) { sendSounds() }
             val inp = java.io.BufferedInputStream(s.getInputStream(), 32 * 1024)
             val buf = java.io.ByteArrayOutputStream()
@@ -180,10 +180,18 @@ object AgentLink {
         send(JSONObject().put("t", "sounds").put("files", l))
     }
 
-    /** Vigilar la app activa solo si hay perfiles automáticos (si no, el ordenador no gasta nada en ello). */
-    fun setWatch(on: Boolean) {
-        if (watch == on) return
-        watch = on
-        if (connected) send(JSONObject().put("t", "watch").put("on", on))
+    /**
+     * Apps que tienen página propia (perfiles automáticos). Con ninguna, el ordenador no gasta nada en vigilar cuál
+     * está delante. Con ellas, avisa con el nombre de aquí aunque en su sistema se llame de otra manera.
+     */
+    fun setWatch(apps: List<String>) {
+        if (watch == apps) return
+        watch = apps
+        if (connected) send(watchMessage())
+    }
+
+    private fun watchMessage(): JSONObject {
+        val apps = watch
+        return JSONObject().put("t", "watch").put("on", apps.isNotEmpty()).put("apps", org.json.JSONArray(apps))
     }
 }

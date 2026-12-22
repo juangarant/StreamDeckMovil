@@ -7,23 +7,39 @@
 //! Al móvil solo se le manda la app si tiene alguna página con perfil. Las últimas 20 se recuerdan (en
 //! memoria, sin guardarlas) para ofrecerlas en el editor.
 
+use crate::same::{same, who, Who};
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 static WATCH: AtomicBool = AtomicBool::new(false);
+/// Apps que tienen página propia en el móvil, tal como están apuntadas allí (quizá desde otro ordenador).
+static PAGES: Mutex<Vec<(String, Who)>> = Mutex::new(Vec::new());
 /// Últimas apps vistas (id, nombre), la más reciente primero.
 static RECENT: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
 /// El móvil pide (o deja de pedir) que se le avise. Al pedirlo se le manda ya la app actual.
-pub fn set_watch(on: bool) {
+pub fn set_watch<'a>(on: bool, pages: impl Iterator<Item = &'a str>) {
+    if let Ok(mut p) = PAGES.lock() {
+        *p = pages.map(|a| (a.to_string(), who(a, ""))).collect();
+    }
     WATCH.store(on, Ordering::Relaxed);
     if on {
         let cur = RECENT.lock().ok().and_then(|r| r.first().cloned());
         if let Some((id, name)) = cur {
-            crate::link::send(&json!({ "t": "active", "app": id, "name": name }));
+            tell(id, name);
         }
     }
+}
+
+/// Avisa al móvil de la app que está delante. Si es una de las que tienen página allí, con el nombre con el
+/// que está apuntada: «obs64» en Windows es la «com.obsproject.studio» que se apuntó en Ubuntu.
+fn tell(id: String, name: String) {
+    let saved = PAGES.lock().ok().and_then(|p| {
+        let now = who(&id, &name);
+        p.iter().find(|a| a.0.eq_ignore_ascii_case(&id)).or_else(|| p.iter().find(|a| same(&a.1, &now))).map(|a| a.0.clone())
+    });
+    crate::link::send(&json!({ "t": "active", "app": saved.unwrap_or(id), "name": name }));
 }
 
 pub fn recent() -> serde_json::Value {
@@ -43,7 +59,7 @@ fn seen(id: String, name: String) {
         r.truncate(20);
     }
     if WATCH.load(Ordering::Relaxed) {
-        crate::link::send(&json!({ "t": "active", "app": id, "name": name }));
+        tell(id, name);
     }
 }
 

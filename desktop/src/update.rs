@@ -1,8 +1,9 @@
-//! Se actualiza sola (Windows y Linux): cada hora y al enchufar el móvil mira si hay una compilación nueva
-//! en GitHub; si la hay, la descarga, comprueba que es exactamente la publicada, se sustituye y se vuelve a
-//! abrir, siempre con el móvil desenchufado. Si la versión nueva no arranca, se vuelve a la anterior.
+//! Se actualiza sola: cada hora y al enchufar el móvil mira si hay una compilación nueva en GitHub; si la
+//! hay, la descarga, comprueba que es exactamente la publicada, se sustituye y se vuelve a abrir, siempre con
+//! el móvil desenchufado. Si la versión nueva no arranca, se vuelve a la anterior.
+//! En Mac la app no se cambia a sí misma: guarda la versión nueva aparte y la abre (ver launcher.rs).
 //! Para no meter una biblioteca de internet dentro de la app, usa `curl` (viene con Windows 10/11,
-//! macOS y Ubuntu; en Linux, si no está, `wget`). En Mac solo avisa: se descarga a mano.
+//! macOS y Ubuntu; en Linux, si no está, `wget`).
 
 use std::path::Path;
 use std::process::Command;
@@ -10,9 +11,8 @@ use std::time::Duration;
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// Versión nueva disponible (0 = ninguna). En Mac se queda hasta que se descarga a mano.
+/// Versión nueva disponible (0 = ninguna).
 static AVAILABLE: AtomicU32 = AtomicU32::new(0);
-pub const PAGE: &str = "https://github.com/juangarant/StreamDeckMovil/releases/tag/desktop-dev";
 
 pub fn available() -> u32 {
     AVAILABLE.load(Ordering::Relaxed)
@@ -33,8 +33,15 @@ pub fn check_now() {
 static BAD: AtomicU32 = AtomicU32::new(0);
 static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// «Actualizar ahora» del menú del icono (Windows y Linux).
-#[allow(dead_code)]
+fn is_bad(build: u32) -> bool {
+    #[cfg(relevo)]
+    if crate::launcher::is_bad(build) {
+        return true;
+    }
+    build == BAD.load(Ordering::Relaxed)
+}
+
+/// «Actualizar ahora» del menú del icono.
 pub fn apply_now() {
     std::thread::spawn(|| {
         if let Err(e) = apply() {
@@ -44,7 +51,12 @@ pub fn apply_now() {
     });
 }
 
-const BASE: &str = "https://github.com/juangarant/StreamDeckMovil/releases/download/desktop-dev/";
+/// De dónde se bajan. `SDM_BASE` solo existe al compilar la copia de las pruebas (pruebas/actualizar.py).
+const TEST: Option<&str> = option_env!("SDM_BASE");
+const BASE: &str = match TEST {
+    Some(b) => b,
+    None => "https://github.com/juangarant/StreamDeckMovil/releases/download/desktop-dev/",
+};
 
 /// Número de compilación (lo pone GitHub al compilar; 0 = compilada a mano: no se actualiza).
 pub fn build() -> u32 {
@@ -56,8 +68,11 @@ pub fn start() {
         return;
     }
     let _ = std::thread::Builder::new().name("sdm-actualizar".into()).spawn(|| {
-        std::thread::sleep(Duration::from_secs(60));
+        std::thread::sleep(Duration::from_secs(if TEST.is_some() { 3 } else { 60 }));
         // Un minuto funcionando bien: la copia anterior ya no hace falta.
+        #[cfg(relevo)]
+        crate::launcher::clean(build());
+        #[cfg(not(relevo))]
         if let Ok(exe) = std::env::current_exe() {
             let _ = std::fs::remove_file(exe.with_extension("old"));
         }
@@ -89,7 +104,7 @@ pub fn start() {
             }
             // Hay versión nueva: se instala sola en cuanto el móvil no está conectado (nunca a mitad
             // de un directo). Mientras, el icono lo señala y el menú ofrece «Actualizar ahora».
-            if available() > 0 && hold == 0 && !cfg!(target_os = "macos") && !crate::link::is_connected() {
+            if available() > 0 && hold == 0 && !crate::link::is_connected() {
                 if let Err(e) = apply() {
                     crate::log::line(&format!("Actualización: {e}"));
                     hold = 600;
@@ -104,8 +119,11 @@ pub fn start() {
     });
 }
 
+/// Solo conexiones cifradas y con certificado comprobado (en las pruebas, un servidor de este mismo ordenador).
+const PROTO: &str = if TEST.is_some() { "=http" } else { "=https" };
+
 fn fetch_text(url: &str) -> Result<String, String> {
-    for c in [tool("curl", &["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "20", url]), tool("wget", &["--no-config", "--https-only", "-qO-", "--timeout=20", url])] {
+    for c in [tool("curl", &["-q", "-fsSL", "--proto", PROTO, "--proto-redir", PROTO, "--max-time", "20", url]), tool("wget", &["--no-config", "--https-only", "-qO-", "--timeout=20", url])] {
         let mut c = c;
         if let Ok(out) = c.output() {
             if out.status.success() {
@@ -118,7 +136,7 @@ fn fetch_text(url: &str) -> Result<String, String> {
 
 fn fetch_file(url: &str, dest: &Path) -> Result<(), String> {
     let d = dest.display().to_string();
-    let ok = tool("curl", &["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "300", "-o", &d, url]).status().map(|s| s.success()).unwrap_or(false)
+    let ok = tool("curl", &["-q", "-fsSL", "--proto", PROTO, "--proto-redir", PROTO, "--max-time", "300", "-o", &d, url]).status().map(|s| s.success()).unwrap_or(false)
         || tool("wget", &["--no-config", "--https-only", "-q", "--timeout=60", "-O", &d, url]).status().map(|s| s.success()).unwrap_or(false);
     if ok { Ok(()) } else { Err("no se pudo descargar la versión nueva".into()) }
 }
@@ -146,7 +164,9 @@ fn file_sum(p: &Path) -> Result<String, String> {
 /// Mira si hay versión nueva. `manual`: lo ha pedido el usuario, así que se le contesta siempre.
 fn check(manual: bool) -> Result<(), String> {
     let latest: u32 = fetch_text(&format!("{BASE}build-escritorio.txt"))?.trim().parse().map_err(|_| "versión publicada no válida")?;
-    if latest <= build() || latest == BAD.load(Ordering::Relaxed) {
+    if latest <= build() || is_bad(latest) {
+        AVAILABLE.store(0, Ordering::Relaxed);
+        crate::tray::changed();
         if manual {
             crate::tray::notify("SDM Escritorio está al día", &format!("Tienes la última versión (compilación {}).", build()));
         }
@@ -158,19 +178,16 @@ fn check(manual: bool) -> Result<(), String> {
         return Ok(());
     }
     crate::log::line(&format!("Actualización: hay una versión nueva ({} → {latest})", build()));
-    if cfg!(target_os = "macos") {
-        // En Mac se actualiza descargando la app de nuevo.
-        crate::tray::notify("Hay una versión nueva de SDM Escritorio", "Descárgala desde el menú del icono (arriba, en la barra de menús).");
-    } else if crate::link::is_connected() {
+    if crate::link::is_connected() {
         crate::tray::notify("Hay una versión nueva de SDM Escritorio", "Se instalará sola al desenchufar el móvil. Si quieres ya: menú del icono → «Actualizar ahora».");
     }
     Ok(())
 }
 
-/// Descarga e instala la versión nueva y reinicia la app (Windows y Linux).
+/// Descarga e instala la versión nueva y reinicia la app.
 fn apply() -> Result<(), String> {
     let latest = available();
-    if latest == 0 || cfg!(target_os = "macos") || BUSY.swap(true, Ordering::Relaxed) {
+    if latest == 0 || BUSY.swap(true, Ordering::Relaxed) {
         return Ok(());
     }
     let r = install(latest);
@@ -178,24 +195,40 @@ fn apply() -> Result<(), String> {
     r
 }
 
-fn install(latest: u32) -> Result<(), String> {
-    let asset = if cfg!(windows) { "sdm-escritorio-windows.exe" } else { "sdm-escritorio-linux" };
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let new = exe.with_extension("new");
-    let _ = std::fs::remove_file(&new);
-    fetch_file(&format!("{BASE}{asset}"), &new)?;
-    // Tiene que ser exactamente el archivo publicado: ni cortado, ni de otra versión, ni una página de error.
+/// Descarga un archivo de la versión publicada y comprueba que es exactamente ese: ni cortado, ni de otra
+/// versión, ni una página de error.
+fn download(asset: &str, new: &Path) -> Result<(), String> {
+    let _ = std::fs::remove_file(new);
+    fetch_file(&format!("{BASE}{asset}"), new)?;
     let want = fetch_text(&format!("{BASE}sumas-escritorio.txt")).ok().and_then(|t| published_sum(&t, asset));
-    let got = file_sum(&new)?;
+    let got = file_sum(new)?;
     if want.as_deref() != Some(got.as_str()) {
-        let _ = std::fs::remove_file(&new);
+        let _ = std::fs::remove_file(new);
         return Err("la descarga no coincide con la versión publicada".into());
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755));
+        let _ = std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o755));
     }
+    Ok(())
+}
+
+#[cfg(relevo)]
+fn install(latest: u32) -> Result<(), String> {
+    let new = crate::launcher::staging(latest).map_err(|e| e.to_string())?;
+    download("sdm-escritorio-mac", &new)?;
+    crate::launcher::store(latest, &new).map_err(|e| e.to_string())?;
+    crate::log::line(&format!("Actualización: instalada la versión {latest}; reiniciando"));
+    Err(crate::launcher::restart())
+}
+
+#[cfg(not(relevo))]
+fn install(latest: u32) -> Result<(), String> {
+    let asset = if cfg!(windows) { "sdm-escritorio-windows.exe" } else { "sdm-escritorio-linux" };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let new = exe.with_extension("new");
+    download(asset, &new)?;
     // La copia que está funcionando no se puede sobrescribir, pero sí cambiar de nombre: pasa a .old, y de
     // ahí se recupera si algo sale mal.
     let old = exe.with_extension("old");

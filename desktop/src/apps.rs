@@ -3,12 +3,18 @@
 //! - Mac: las de las carpetas Aplicaciones, con el nombre que enseña el Finder.
 //! - Linux: los lanzadores (.desktop) del sistema, de Flatpak y de Snap.
 
+use crate::same::{find, who, Who};
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::sync::Mutex;
 
-/// Última lista (id → nombre): solo se abren apps que estén en ella.
-static KNOWN: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+struct App {
+    id: String,
+    name: String,
+    who: Who,
+}
+
+/// Última lista de las instaladas: solo se abren apps que estén en ella.
+static KNOWN: Mutex<Vec<App>> = Mutex::new(Vec::new());
 
 /// Desinstaladores, ayudas y manuales: están en los menús pero no son lo que se quiere poner en una tecla.
 fn is_noise(name: &str) -> bool {
@@ -16,30 +22,51 @@ fn is_noise(name: &str) -> bool {
     ["uninstall", "desinstalar", "desinstalador"].iter().any(|w| low.contains(w))
 }
 
-pub fn list() -> Value {
+/// Lee las aplicaciones instaladas. Se hace al conectar el móvil (así la primera pulsación ya es instantánea),
+/// cada vez que el editor pide la lista y cuando una tecla pide una que no está.
+pub fn refresh() {
     let mut apps = list_os();
     apps.retain(|a| !a.0.is_empty() && !a.1.is_empty() && !is_noise(&a.1));
     apps.sort_by_cached_key(|a| a.1.to_lowercase());
-    // Todas se pueden abrir (una tecla puede apuntar a cualquiera); en la lista, un nombre sale una vez.
+    let apps = apps.into_iter().map(|(id, name)| App { who: who(&id, &name), id, name }).collect();
     if let Ok(mut k) = KNOWN.lock() {
-        *k = Some(apps.iter().cloned().collect());
+        *k = apps;
     }
-    apps.dedup_by(|a, b| a.1.eq_ignore_ascii_case(&b.1));
-    Value::Array(apps.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect())
 }
 
-fn known(id: &str) -> bool {
-    KNOWN.lock().ok().and_then(|k| k.as_ref().map(|m| m.contains_key(id))).unwrap_or(false)
+/// La lista para el editor y, de las teclas del móvil que se crearon en otro ordenador (`keys`), con qué
+/// aplicación de este se corresponden.
+pub fn list(keys: &[Value]) -> Value {
+    refresh();
+    let Ok(all) = KNOWN.lock() else { return json!({ "error": "lista ocupada" }) };
+    // Todas se pueden abrir (una tecla puede apuntar a cualquiera); en la lista, un nombre sale una vez.
+    let mut apps: Vec<&App> = all.iter().collect();
+    apps.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
+    let mut same = serde_json::Map::new();
+    for k in keys.iter().take(2000) {
+        let id = k["app"].as_str().unwrap_or("");
+        let here = pick(&all, id, k["name"].as_str().unwrap_or(""));
+        same.insert(id.into(), here.map_or(Value::Null, |a| json!({ "id": a.id, "name": a.name }))); // null: no está
+    }
+    json!({ "apps": apps.iter().map(|a| json!({ "id": a.id, "name": a.name })).collect::<Vec<_>>(), "same": same })
 }
 
-pub fn launch(id: &str) -> Result<(), String> {
-    if !known(id) {
-        let _ = list(); // recién abierta la app, o recién instalado el programa: se mira de nuevo
-        if !known(id) {
-            return Err("esa aplicación ya no está instalada en este ordenador".into());
-        }
+/// La aplicación de este ordenador que abre una tecla: la suya o, si se creó en otro sistema, la equivalente.
+fn pick<'a>(all: &'a [App], id: &str, name: &str) -> Option<&'a App> {
+    all.iter().find(|a| a.id == id).or_else(|| find(&who(id, name), all.iter().map(|a| &a.who)).map(|i| &all[i]))
+}
+
+pub fn launch(id: &str, name: &str) -> Result<(), String> {
+    let local = || KNOWN.lock().ok().and_then(|all| pick(&all, id, name).map(|a| a.id.clone()));
+    let found = local().or_else(|| {
+        refresh(); // recién abierta la app, o recién instalado el programa: se mira de nuevo
+        local()
+    });
+    match found {
+        Some(id) => launch_os(&id),
+        None if name.is_empty() => Err("esa aplicación no está instalada en este ordenador".into()),
+        None => Err(format!("«{name}» no está instalada en este ordenador")),
     }
-    launch_os(id)
 }
 
 // ---------------------------------------------------------------- Windows

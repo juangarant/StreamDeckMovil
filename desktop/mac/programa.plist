@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<!-- Datos para macOS del programa de una actualización, que va fuera de la app (launcher.rs). Sin identificador
+     propio: para macOS es parte de la app SDM, que es quien tiene los permisos. -->
+<key>CFBundleName</key><string>SDM</string>
+<key>CFBundleDisplayName</key><string>SDM Escritorio</string>
+<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+<key>CFBundleDevelopmentRegion</key><string>es</string>
+<key>CFBundleAllowMixedLocalizations</key><true/>
+<key>LSUIElement</key><true/>
+<key>LSAppNapIsDisabled</key><true/>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>

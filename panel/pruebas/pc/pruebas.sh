@@ -19,6 +19,7 @@ echo "== Editor en Chrome"; rm -rf /tmp/sdm-ed; movil editor 7880 > editor.log 2
 echo "== El móvil y SDM Escritorio, por el cable"
 ip netns add movil 2>/dev/null && { ip link add sdm0 type veth peer name sdm1; ip link set sdm1 netns movil; ip link set sdm0 address 02:5d:4d:00:00:02; ip addr add 192.168.77.2/24 dev sdm0; ip link set sdm0 up
   ip netns exec movil ip addr add 192.168.77.1/24 dev sdm1; ip netns exec movil ip link set sdm1 up; ip netns exec movil ip link set lo up; }
+mkdir -p h/.local/share/applications junto; printf '[Desktop Entry]\nType=Application\nName=SDM Prueba\nExec=touch %s\n' "$T/junto/abierta" > h/.local/share/applications/org.sdm.prueba.desktop
 python3 "$AQUI/obs_falso.py" 127.0.0.1 & O=$!; HOME=$T/h "$APP" & sleep 1
 export -f movil; export AQUI RAIZ STD JAR; nsenter --net=/var/run/netns/movil bash -c "movil junto" || mal=1
 kill $O; pkill -x sdm-escritorio; [ $mal = 0 ] && echo "TODO CORRECTO" || echo "HAY FALLOS"; exit $mal

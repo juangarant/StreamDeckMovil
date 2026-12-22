@@ -52,8 +52,14 @@ fun editor(port: Int) {
         override fun status() = JSONObject("""{"connected":true,"phone":true,"hid":true,"net":true,"obs":true,"system":"Darwin","detected":"mac","app_version":170,"update":{"latest":170,"state":""},"agent":{"connected":true,"os":"mac","version":"0.1.0","build":14}}""")
         override fun test(a: JSONObject): String? { println("PRUEBA $a"); return null }
         override fun obs() = JSONObject("""{"scenes":["A"],"inputs":["Mic"],"filters":{}}"""); override fun setCounter(id: String, value: Int) {}
-        override fun update(json: JSONObject) {}; override fun pc(what: String) = JSONObject("""{"apps":[{"id":"/Applications/Safari.app","name":"Safari"}]}"""); override fun wifi() = JSONObject("""{"networks":[],"saved":["x"]}""")
+        override fun update(json: JSONObject) {}; override fun wifi() = JSONObject("""{"networks":[],"saved":["x"]}""")
         override fun soundsChanged() { println("SONIDOS ${++n}") }
+        // Como contesta SDM Escritorio en un Mac: sus aplicaciones y cuál es cada una de las teclas (null: no está).
+        override fun pc(what: String): JSONObject {
+            val here = listOf("Calculadora", "Firefox", "Safari").map { JSONObject().put("id", "/Applications/$it.app").put("name", it) }; val same = JSONObject()
+            val keys = Local(Ctx(d)).appKeys(JSONObject(cfg)); for (i in 0 until keys.length()) { val id = keys.getJSONObject(i).getString("app"); same.put(id, here.firstOrNull { it.getString("id") == id || it.getString("name") in keys.getJSONObject(i).getString("name") } ?: JSONObject.NULL) }
+            return JSONObject().put("apps", org.json.JSONArray(here)).put("same", same)
+        }
     }).start(); println("listo"); Thread.sleep(600_000)
 }
 fun teclas() {
@@ -96,6 +102,15 @@ fun junto() {
     repeat(10) { val t = System.nanoTime(); Obs.request(cfg, "ToggleInputMute", JSONObject().put("inputName", "Mic"), true); Obs.poke(); ch.poll(3, java.util.concurrent.TimeUnit.SECONDS)?.let { lat.add((it - t) / 1_000_000) }; Thread.sleep(250); ch.clear() }
     lat.sort(); check(lat.size == 10 && lat[5] < 60, "de pulsar a verlo (ms)", lat)
     check((AgentLink.request(JSONObject().put("t", "apps"))?.optJSONArray("apps")?.length() ?: 0) > 0, "lista de aplicaciones")
+    // Teclas creadas en otro ordenador. «SDM Prueba» está instalada en este Linux (la pone pruebas.sh) y al abrirse crea un archivo.
+    val seen = File("junto/abierta"); fun press(a: String): Boolean { seen.delete(); local.run(JSONObject(a), cfg, "down", "0:7"); repeat(60) { if (seen.exists()) return true; Thread.sleep(50) }; return false }
+    check(press("""{"type":"app","app":"/Applications/SDM Prueba.app","name":"SDM Prueba"}"""), "una tecla creada en un Mac abre aquí la misma aplicación")
+    check(press("""{"type":"app","app":"Fabricante.SDMPrueba_abc123!App","name":"SDM Prueba 2.1"}"""), "y una creada en Windows")
+    check(!press("""{"type":"app","app":"/Applications/Otra.app","name":"Otra Cosa"}""") && "«Otra Cosa» no está instalada" in File("junto/sdm.log").readText(), "si no está, lo dice y no abre nada")
+    check(press("""{"type":"app","app":"/Applications/Otra.app","name":"Otra Cosa","en":{"linux":{"app":"/Applications/SDM Prueba.app","name":"SDM Prueba"},"mac":{"app":"x","name":"x"}}}"""), "la elegida a mano para este sistema manda")
+    val keys = Local(Ctx(File("junto"))).appKeys(JSONObject("""{"pages":[{"keys":[{"action":{"type":"multi","actions":[{"type":"app","app":"/a/Firefox.app","name":"Firefox"}]}},{"action":{"type":"media","key":"next","doble":{"type":"app","app":"/a/No.app","name":"No"}}}]}]}"""))
+    val same = AgentLink.request(JSONObject().put("t", "apps").put("keys", keys.put(JSONObject().put("app", "/Applications/SDM Prueba.app").put("name", "SDM Prueba"))))?.optJSONObject("same")
+    check(keys.length() == 3 && same?.isNull("/a/No.app") == true && same.optJSONObject("/Applications/SDM Prueba.app")?.optString("name") == "SDM Prueba", "y dice al editor cuál es cada una", same)
     // Un programa que tarda no retrasa a las demás teclas
     val out = java.io.PipedOutputStream(); val inp = java.io.PipedInputStream(out, 1 shl 16); setProp(HidOut, "fast", out); setProp(HidOut, "ready", true)
     val done = java.util.concurrent.CountDownLatch(1); val t1 = System.nanoTime()

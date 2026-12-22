@@ -509,9 +509,10 @@ async function status() {
       hubOn = !!s.hub;
       obsOn = !!(s.hub || s.net); obsLive = !!s.obs;
       // SDM Escritorio (app opcional del ordenador): al conectarse o desconectarse se redibuja lo abierto.
-      const ag = s.agent || {}, was = agentOn;
+      const ag = s.agent || {}, moved = agentOn !== !!ag.connected || (agentOn && ag.os !== agentInfo.os);
+      if (moved) pcApps = null; // quizá es otro ordenador: tiene otras aplicaciones
       agentInfo = ag; agentOn = !!ag.connected;
-      if (was !== agentOn && $("#sheet").classList.contains("open") && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || "")) {
+      if (moved && $("#sheet").classList.contains("open") && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || "")) {
         if (sheetMode === "settings") drawSettings(true); else if (sheetMode === "key" && editing) drawKeySheet(true);
       }
       el.classList.toggle("on", !!s.hid);
@@ -907,36 +908,68 @@ function hiddenCats() {
 }
 async function loadPc(what) {
   const r = await api("GET", "/api/pc/" + what).catch(() => ({ error: "el móvil no responde" }));
-  return r.error ? { ok: false, error: r.error } : { ok: true, apps: r.apps || [] };
+  return r.error ? { ok: false, error: r.error } : { ok: true, apps: r.apps || [], same: r.same };
 }
 const OS_NAME = { windows: "Windows", mac: "Mac", linux: "Linux" };
 function pcNeeded() {
   return h("p", { class: "note" }, "⚠️ Esto necesita SDM Escritorio, la app opcional del ordenador (Ajustes → App del ordenador).");
 }
-// Aplicación del ordenador: lista con buscador (la da SDM Escritorio).
+// De qué sistema es el identificador de una aplicación (en cada uno tiene su forma).
+const appOS = id => !id ? "" : /\.desktop$/.test(id) ? "linux" : /^\/.*\.app$/.test(id) ? "mac" : "windows";
+let appAll = null; // al elegir otra: { a: acción, all: en todos los ordenadores o solo en este }
+// Aplicación del ordenador: lista con buscador (la da SDM Escritorio). Una tecla creada en otro sistema abre aquí
+// la misma aplicación; si no está, se puede elegir otra solo para este sistema (se guarda en «en»).
 function appDetail(k, a) {
-  const list = h("div", { class: "card applist" });
+  const top = h("div", { class: "card" }), list = h("div", { class: "card applist" });
   const q = h("input", { id: "f-appq", type: "search", placeholder: "Buscar aplicación…", class: "isearch" });
-  const note = h("p", { class: "note" });
+  const note = h("p", { class: "note" }), scope = h("div", {}), find = h("div", { class: "card" }, h("div", { class: "row" }, q));
+  const os = agentOn ? agentInfo.os : "", mine = "tu " + (OS_NAME[os] || "ordenador");
+  const own = (a.en || {})[os], foreign = !!a.app && !!os && appOS(a.app) !== os;
+  const forget = o => upd(() => { delete k.action.en[o]; if (!Object.keys(k.action.en).length) delete k.action.en; });
   const fill = () => {
-    list.replaceChildren();
+    const same = pcApps && pcApps.ok && pcApps.same || {}, known = a.app in same, auto = same[a.app]; // auto: la de aquí, o null si no está
+    const ok = !!pcApps && pcApps.ok, cur = own ? own.app : auto ? auto.id : a.app;
+    // Qué abre en cada sitio
+    top.replaceChildren(); top.hidden = !a.name;
+    top.append(h("div", { class: "row" }, h("span", { class: "grow" }, "🚀 " + a.name)));
+    if (own || (known && (foreign || !auto))) top.append(h("div", { class: "row", id: "app-here" },
+      h("span", { class: "grow" }, own ? `En ${mine} abre «${own.name}»` : auto ? `✓ En ${mine} abre «${auto.name}»` : `⚠️ No está instalada en ${mine}`),
+      own ? h("button", { class: "mini", style: "color:var(--red)", onclick: () => forget(os) }, "Quitar") : null));
+    for (const [o, x] of Object.entries(a.en || {})) if (o !== os) top.append(h("div", { class: "row" },
+      h("span", { class: "grow" }, `En tu ${OS_NAME[o] || o} abre «${x.name}»`), h("button", { class: "mini", style: "color:var(--red)", onclick: () => forget(o) }, "Quitar")));
+    // Al elegir otra, ¿dónde? Si aquí no está, lo normal es cambiarla solo aquí: en el otro ordenador ya funciona.
+    const both = own || foreign, all = !both || (appAll && appAll.a === a ? appAll.all : !own && !!auto);
+    scope.replaceChildren();
+    if (both && ok) scope.append(h("p", { class: "note" }, own || auto ? "Si eliges otra, se cambia:" : "Elige otra de la lista. Se cambia:"), h("div", { class: "seg", id: "app-scope", style: "margin:0 0 10px" },
+      [[false, "Solo en " + mine], [true, "En todos"]].map(([v, t]) => h("button", { class: v === all ? "sel" : "", onclick: () => { appAll = { a, all: v }; fill(); } }, t))));
+    // Lista
+    list.replaceChildren(); list.hidden = find.hidden = !agentOn;
+    if (!agentOn) { note.textContent = ""; return; }
     if (!pcApps) { note.textContent = "Leyendo las aplicaciones del ordenador…"; return; }
-    if (!pcApps.ok) { note.textContent = "⚠️ " + pcApps.error; return; }
+    if (!ok) { note.textContent = "⚠️ " + pcApps.error; return; }
     const f = q.value.trim().toLowerCase();
     const items = pcApps.apps.filter(x => !f || x.name.toLowerCase().includes(f)).slice(0, 80);
-    for (const x of items) list.append(h("div", { class: "row pick" + (a.app === x.id ? " sel" : ""), onclick: () => upd(() => {
-      k.action.app = x.id; k.action.name = x.name;
-      if (!k.label || k.label === "Aplicación" || k.label === a.name) k.label = x.name;
-    }) }, h("span", { class: "grow" }, x.name), h("span", { class: "check" }, "✓")));
-    note.textContent = items.length ? `${pcApps.apps.length} aplicaciones en tu ${OS_NAME[agentInfo.os] || "ordenador"}.` : "Ninguna con ese nombre.";
+    for (const x of items) list.append(h("div", { class: "row pick" + (cur === x.id ? " sel" : ""), onclick: () => {
+      if (!all && !own && auto && auto.id === x.id) return; // ya es esa
+      appAll = null;
+      if (!all && auto && auto.id === x.id) return forget(os);
+      upd(() => {
+        const t = k.action;
+        if (!all) { t.en = Object.assign({}, t.en, { [os]: { app: x.id, name: x.name } }); return; }
+        if (!k.label || k.label === "Aplicación" || k.label === t.name) k.label = x.name;
+        t.app = x.id; t.name = x.name; delete t.en;
+      });
+    } }, h("span", { class: "grow" }, x.name), h("span", { class: "check" }, "✓")));
+    note.textContent = items.length ? `${pcApps.apps.length} aplicaciones en ${mine}.` : "Ninguna con ese nombre.";
   };
   q.addEventListener("input", fill);
+  // Una tecla de otro sistema que no estaba cuando se leyó la lista (p. ej. de una copia recién cargada): se vuelve a preguntar.
+  const ask = foreign && pcApps && pcApps.ok && pcApps.same && !(a.app in pcApps.same) && pcApps.again !== a.app;
   fill();
-  if (!pcApps || !pcApps.ok) loadPc("apps").then(r => { pcApps = r; if (list.isConnected) fill(); });
-  return h("div", {}, agentOn ? null : pcNeeded(),
-    a.name ? h("div", { class: "card" }, h("div", { class: "row" }, h("span", { class: "grow" }, "🚀 " + a.name))) : null,
-    h("div", { class: "card", style: "margin-top:10px" }, h("div", { class: "row" }, q)), list, note,
-    h("p", { class: "note" }, "Se abre al instante en el ordenador, sin que se vea nada más."));
+  if (agentOn && (!pcApps || !pcApps.ok || ask)) loadPc("apps").then(r => { pcApps = r; r.again = a.app; if (list.isConnected) fill(); });
+  return h("div", {}, agentOn ? null : pcNeeded(), top,
+    h("div", { style: "margin-top:10px" }, scope), find, list, note,
+    h("p", { class: "note" }, "Se abre al instante en el ordenador. Si usas el móvil con otro (Windows, Mac o Linux), la tecla abre allí la misma aplicación, si está instalada."));
 }
 // Acciones del ordenador.
 const SYS_OPS = [
@@ -1012,6 +1045,7 @@ function describeAction(st) {
   if (st.type === "hotkey") return "Atajo · " + (st.keys || "—");
   if (st.type === "text") return "Texto · " + (st.text || "").slice(0, 24);
   if (st.type === "sound") return st.stop ? "Parar todos los sonidos" : "Sonido · " + (st.file || "—").split(/[\\/]/).pop();
+  if (st.type === "app" && st.name) return "Abrir " + st.name;
   if (st.type === "page") return st.to === "back" ? "Volver a la página anterior" : "Ir a la página " + st.to;
   const c = CATS.find(c => c.id === st.type); return c ? c.name : st.type;
 }
@@ -1224,7 +1258,8 @@ function multiDetail(k) {
 }
 // Editar un paso reutiliza la misma hoja, como una pantalla dentro de otra (con «‹ Volver»).
 function editStep(parent, st, logic) {
-  const proxy = { pos: parent.pos, label: "", icon: "", action: st };
+  // Se edita una copia y «sync» la pasa al paso: con el mismo objeto, al vaciarlo se perdería la acción.
+  const proxy = { pos: parent.pos, label: "", icon: "", action: JSON.parse(JSON.stringify(st)) };
   const sync = () => { Object.keys(st).forEach(x => delete st[x]); Object.assign(st, proxy.action); };
   sheetMode = "step"; editingStep = { parent, proxy, sync, logic: !!logic };
   openSheetUI(logic ? "Acción" : "Paso", "‹ Volver", () => { editingStep = null; sheetMode = "key"; openKeySheetOnly(parent); });

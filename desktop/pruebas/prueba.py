@@ -111,7 +111,10 @@ class Phone:
 def sh(*a, timeout=60): return subprocess.run(a, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout).stdout
 def pids():
     if SYS == "windows": return [int(l.split('","')[1]) for l in sh("tasklist", "/FO", "CSV", "/NH", "/FI", f"IMAGENAME eq {APP.name}").splitlines() if l.startswith('"')]
-    return [int(p) for p in sh("pgrep", "-x", "sdm-escritorio").split()]
+    # En Mac, después de una actualización, la app solo espera a su programa (launcher.rs): cuenta el programa.
+    ps = [l.split(None, 3) for l in sh("ps", "-axo", "pid=,ppid=,stat=,comm=").splitlines()]
+    mine = {int(a): int(b) for a, b, st, c in ps if "Z" not in st and c.split("/")[-1].strip() == "sdm-escritorio"}  # Z: ya cerrado
+    return [p for p in mine if p not in mine.values()]
 def usage(pid):
     """(segundos de procesador, MB de memoria)"""
     if SYS == "windows":
@@ -136,7 +139,8 @@ def start(*args):
 
 
 APP = Path(EXE).resolve()
-print(f"== {platform.platform()} · {APP}")
+UPDATED = [p for p in (HOME / "versiones").glob("*/sdm-escritorio")] if SYS == "mac" else []  # ya actualizada
+print(f"== {platform.platform()} · {APP}" + (f" · actualizada: {UPDATED}" if UPDATED else ""))
 class Server(ThreadingHTTPServer):
     daemon_threads = True; request_queue_size = 256
     def handle_error(self, *a): pass  # conexiones cortadas a propósito
@@ -149,6 +153,7 @@ hello = ph.accept(40)
 measure("de abrir la app por primera vez a conectada (ms)", f"{(time.perf_counter() - t0) * 1000:.0f}", 15000)
 check(hello.get("app") == "sdm-escritorio" and hello.get("os") == SYS, "saluda con su sistema", json.dumps(hello))
 time.sleep(1.5)
+if UPDATED: check(any(str(hello.get("build")) in p.parts for p in UPDATED), "la app abre la versión actualizada", hello.get("build"))
 if SYS == "windows": APP = HOME / "sdm-escritorio.exe"
 elif SYS == "linux": APP = Path.home() / ".local/bin/sdm-escritorio"
 check(len(pids()) == 1, "queda una sola copia funcionando", pids())
@@ -197,8 +202,25 @@ if SYS != "linux":
     if at: measure("de pulsar a app ya abierta delante (ms)", f"{(at - t) * 1000:.0f}", 3000)
     rec = ph.ask(t="recent")[0].get("apps", []); check(len(rec) >= 2, "recuerda las últimas aplicaciones", [a["name"] for a in rec][:6])
 
+    print("— Teclas y páginas creadas en Ubuntu")
+    D = "/usr/share/applications/"; FF, CALC = "/var/lib/snapd/desktop/applications/firefox_firefox.desktop", D + "org.gnome.Calculator.desktop"
+    want = {FF: ("Navegador web Firefox", "Firefox"), D + "google-chrome.desktop": ("Google Chrome", "Google Chrome"), D + "org.gnome.Nautilus.desktop": ("Archivos", "File Explorer Explorador de archivos Finder"),
+            D + "org.gnome.Ptyxis.desktop": ("Terminal", "Windows Terminal Command Prompt"), CALC: ("Calculadora", "Calculator Calculadora"), D + "org.gnome.TextEditor.desktop": ("Editor de texto", "Notepad TextEdit Editor de Texto"),
+            D + "org.gnome.Characters.desktop": ("Caracteres", None)}
+    same = ph.ask(t="apps", keys=[dict(app=i, name=n) for i, (n, _) in want.items()])[0].get("same", {})
+    for i, (n, w) in want.items(): got = (same.get(i) or {}).get("name"); check(i in same and (got in w if w and got else got == w), f"«{n}» de Ubuntu aquí es", got)
+    ph.send(t="watch", on=True, apps=["org.mozilla.firefox", "org.gnome.calculator"]); time.sleep(0.3)
+    for n, i, a in (("Navegador web Firefox", FF, "org.mozilla.firefox"), ("", CALC, "org.gnome.calculator")):
+        t = time.perf_counter(); r, ms = ph.ask(t="open", app=i, **({"name": n} if n else {})); at, m = ph.wait_active(t, lambda m: m["app"] == a, 40)
+        check(r.get("ok") is True and at is not None, f"la tecla «{n or 'Calculadora (sin nombre, de un móvil sin actualizar)'}» de Ubuntu la abre aquí, y su página salta sola", m or r)
+        if at: measure("de pulsar a tenerla delante (ms)", f"{(at - t) * 1000:.0f}")
+        time.sleep(1)
+    r, _ = ph.ask(t="open", app=D + "org.gnome.Characters.desktop", name="Caracteres"); check("«Caracteres» no está instalada" in r.get("error", ""), "si no está, lo dice", r)
+    if SYS == "windows": sh("taskkill", "/F", "/IM", "firefox.exe")  # la ha abierto esta prueba
+    else: sh("pkill", "-x", "firefox")
+
 print("— Lo que no debe hacer")
-bad = [("open", {"app": "/bin/sh"}), ("open", {"app": "..\\..\\cmd.exe"}), ("open", {"app": ""}), ("open", {}), ("open", {"app": 5}),
+bad = [("open", {"app": "/bin/sh"}), ("open", {"app": "..\\..\\whoami.exe"}), ("open", {"app": ""}), ("open", {}), ("open", {"app": 5}),
        ("url", {"url": "file:///etc/passwd"}), ("url", {"url": "javascript:alert(1)"}), ("url", {"url": "steam://run/1"}), ("url", {"url": "-a Calculator"}), ("url", {"url": "http://a b"}),
        ("folder", {"path": "\\\\127.0.0.1\\C$"} if SYS == "windows" else {"path": "relativa"}), ("folder", {"path": "/no/existe"}), ("folder", {"path": "-a"}), ("folder", {"path": str(APP)}),
        ("sound", {"file": "../../../etc/passwd"}), ("sound", {"file": "a.wav:oculto"}), ("sound", {"file": "x\r\nHost: y"}), ("sound", {"file": "noexiste.wav"})]
@@ -247,9 +269,15 @@ time.sleep(0.5); [x.close() for x in idle]; time.sleep(0.7); check(web()[0] == 2
 try: lan = socket.create_connection((socket.gethostbyname(socket.gethostname()), 7880), 2); lan.close(); check(socket.gethostbyname(socket.gethostname()).startswith("127."), "no escucha en la red")
 except OSError: check(True, "no escucha en la red")
 
-print("— Gasto en reposo")
-time.sleep(22); p = pids()[0]; c0, _ = usage(p); time.sleep(15); c1, mem = usage(p)
-measure("procesador en reposo, conectada (%)", f"{(c1 - c0) / 15 * 100:.2f}", 0.7); measure("memoria propia (MB)", f"{mem:.0f}", 90 if SYS == "mac" else 40)
+p = pids()[0]
+if os.environ.get("SDM_RAPIDA"): mem = usage(p)[1]  # el gasto se mide en otra pasada
+else:
+    print("— Gasto en reposo")
+    time.sleep(22); c0, _ = usage(p); time.sleep(15); c1, mem = usage(p)
+    measure("procesador en reposo, conectada (%)", f"{(c1 - c0) / 15 * 100:.2f}", 0.7); measure("memoria propia (MB)", f"{mem:.0f}", 90 if SYS == "mac" else 40)
+    if UPDATED:
+        b0, _ = usage(boss := int(sh("ps", "-o", "ppid=", "-p", str(p)))); time.sleep(5); b1, bm = usage(boss)
+        measure("la app que espera al programa: procesador (%)", f"{(b1 - b0) / 5 * 100:.2f}", 0.2); measure("y memoria (MB)", f"{bm:.0f}", 25)
 
 check("Desconectado" not in logtext(), "no se ha soltado en todo este rato")
 if audio: measure("sonido tras un rato en silencio (ms)", f"{ph.ask(t='sound', volume=0.05, **f1)[1]:.0f}")
@@ -276,7 +304,7 @@ s, d, _ = web(); check(s == 503 and "Enchufa" in d.decode(), "sin móvil, el edi
 start("--desinstalar", "--silencio"); time.sleep(6)
 check(not pids(), "al desinstalar se cierra", pids())
 if SYS == "windows": check("SDM" not in sh("reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run") and not APP.exists(), "y no deja rastro")
-elif SYS == "mac": check(not pl.exists(), "y no deja el arranque")
+elif SYS == "mac": check(not pl.exists() and not (HOME / "versiones").exists(), "y no deja el arranque ni las versiones descargadas")
 else: check(not APP.exists(), "y no deja rastro")
 check("Fallo interno" not in logtext(), "sin fallos internos", [l for l in logtext().splitlines() if "Fallo" in l][:3])
 

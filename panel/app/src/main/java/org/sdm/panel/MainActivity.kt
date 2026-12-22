@@ -337,7 +337,9 @@ class MainActivity : Activity() {
         }
         override fun pc(what: String): JSONObject {
             if (!AgentLink.connected) return JSONObject().put("error", "SDM Escritorio no está conectado")
-            return AgentLink.request(JSONObject().put("t", what), 12_000) ?: JSONObject().put("error", "SDM Escritorio no responde")
+            val m = JSONObject().put("t", what)
+            if (what == "apps") m.put("keys", local.appKeys(cfg())) // para saber cuál es cada una en este ordenador
+            return AgentLink.request(m, 12_000) ?: JSONObject().put("error", "SDM Escritorio no responde")
         }
         override fun wifi(): JSONObject = try { SelfUpdate.scan(this@MainActivity) } catch (e: Exception) { JSONObject().put("error", e.message ?: "error") }
     }
@@ -541,9 +543,12 @@ class MainActivity : Activity() {
 
     private fun updateWatch() {
         val pages = cfg().optJSONArray("pages")
-        var any = false
-        if (pages != null) for (i in 0 until pages.length()) if ((pages.optJSONObject(i)?.optJSONArray("perfil")?.length() ?: 0) > 0) any = true
-        AgentLink.setWatch(any)
+        val apps = LinkedHashSet<String>()
+        if (pages != null) for (i in 0 until pages.length()) {
+            val list = pages.optJSONObject(i)?.takeIf { !it.optBoolean("folder") }?.optJSONArray("perfil") ?: continue
+            for (j in 0 until list.length()) apps.add(list.optString(j))
+        }
+        AgentLink.setWatch(apps.filter { it.isNotEmpty() })
     }
 
     private fun autoProfile(app: String) {

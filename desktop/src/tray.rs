@@ -36,11 +36,6 @@ fn tip(on: bool) -> String {
     if crate::update::available() > 0 { format!("{base} · hay una actualización") } else { base.into() }
 }
 
-#[allow(dead_code)]
-fn open_update_page() {
-    std::thread::spawn(|| crate::system::open_url(crate::update::PAGE));
-}
-
 /// Notificación del sistema (sin ventanas propias): globo en Windows, centro de notificaciones en Mac
 /// y notify-send en Linux.
 pub fn notify(title: &str, text: &str) {
@@ -364,7 +359,7 @@ mod imp {
             }
             #[unsafe(method(actualizar:))]
             fn actualizar(&self, _sender: Option<&AnyObject>) {
-                super::open_update_page();
+                crate::update::apply_now();
             }
             #[unsafe(method(salir:))]
             fn salir(&self, _sender: Option<&AnyObject>) {
@@ -454,7 +449,7 @@ mod imp {
         add(&menu, "Abrir el editor", Some(sel!(abrirEditor:)), &target, mtm);
         add(&menu, "Ver el registro", Some(sel!(verRegistro:)), &target, mtm);
         add(&menu, "Buscar actualizaciones", Some(sel!(buscar:)), &target, mtm);
-        let upd = add(&menu, "⬆ Hay una versión nueva: descargar", Some(sel!(actualizar:)), &target, mtm);
+        let upd = add(&menu, "⬆ Actualizar ahora", Some(sel!(actualizar:)), &target, mtm);
         upd.setHidden(true);
         UPDATE.with(|u| *u.borrow_mut() = Some(upd));
         menu.addItem(&NSMenuItem::separatorItem(mtm));

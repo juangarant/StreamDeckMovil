@@ -1,76 +1,63 @@
 #!/bin/bash
-# ¿Qué pasa en un Mac cuando una app sin firma de Apple se sustituye a sí misma?
-exec 2>&1; cd "$(dirname "$0")"; L=/tmp/lab; rm -rf $L; mkdir -p $L; T=$(mktemp -d)
+# La app de verdad en un Mac: permiso de red local, actualización sola con el «cable», y abrirla de todas las maneras.
+exec 2>&1; cd "$(dirname "$0")/../../desktop"; L=/tmp/lab; rm -rf $L; mkdir -p $L; A=/Applications/SDM.app; D="$HOME/Library/Application Support/SDM"
 foto() { screencapture -x $L/$1.png && sips -Z 1000 -s format jpeg -s formatOptions 45 $L/$1.png --out $L/$1.jpg >/dev/null && echo "CAPTURA $1 $(base64 -i $L/$1.jpg | tr -d '\n')"; }
-ver() { echo "   --- $1"; tail -${2:-4} $L/registro | sed 's/^/     /'; }
-permitir() { osascript <<'A'
+ventanas() { osascript <<'X'
 tell application "System Events"
   set r to ""
-  repeat with p in (every process)
-    set n to name of p
-    if n is in {"UserNotificationCenter", "CoreServicesUIAgent", "nehelper", "NotificationCenter", "universalAccessAuthWarn"} then
-      try
-        repeat with w in windows of p
-          set bs to name of every button of w
-          set tx to ""
-          try
-            set tx to value of every static text of w
-          end try
-          set r to r & n & ": " & (bs as text) & " | " & (tx as text) & linefeed
-          repeat with b in buttons of w
-            if name of b is in {"Allow", "Permitir"} then
-              click b
-              return r & "PULSADO"
-            end if
-          end repeat
-        end repeat
-      end try
-    end if
+  repeat with p in (every process whose background only is false or name is in {"UserNotificationCenter", "CoreServicesUIAgent", "NotificationCenter"})
+    try
+      repeat with w in windows of p
+        set tx to ""
+        try
+          set tx to (value of every static text of w) as text
+        end try
+        set r to r & (name of p) & ": " & tx & linefeed
+      end repeat
+    end try
   end repeat
-  return r & "(sin aviso que permitir)"
+  return r
 end tell
-A
+X
 }
-orden() { rm -f $L/orden.hecha $L/orden.salida; echo "$1" > $L/o.tmp; mv $L/o.tmp $L/orden; for i in $(seq 1 100); do [ -f $L/orden.hecha ] && break; sleep 0.2; done; sed 's/^/     > /' $L/orden.salida; }
-app() { # app <destino.app> <identificador> <ejecutable> <firma>
-  rm -rf "$1"; mkdir -p "$1/Contents/MacOS"; cp $3 "$1/Contents/MacOS/lab"
-  printf '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleName</key><string>%s</string><key>CFBundleIdentifier</key><string>%s</string><key>CFBundleExecutable</key><string>lab</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>LSUIElement</key><true/><key>NSLocalNetworkUsageDescription</key><string>Prueba</string></dict></plist>' "$(basename "$1" .app)" "$2" > "$1/Contents/Info.plist"
-  codesign --force --options runtime ${KC:+--keychain $KC} -s "${4:--}" "$1" || echo "NO SE PUDO FIRMAR"
+permitir() { osascript <<'X'
+tell application "System Events"
+  repeat with p in (every process whose name is "UserNotificationCenter")
+    repeat with w in windows of p
+      repeat with b in buttons of w
+        if name of b is in {"Allow", "Permitir"} then
+          set t to (value of every static text of w) as text
+          click b
+          return "PERMITIDO: " & t
+        end if
+      end repeat
+    end repeat
+  end repeat
+  return "(sin aviso)"
+end tell
+X
 }
-marca() { xattr -w com.apple.quarantine "01c3;$(printf %x $(date +%s));Safari;$(uuidgen)" "$1"; } # descargada de internet y aprobada por el usuario
-probar() { # probar <nombre>: lo que se hace con la app ya puesta en /Applications/<nombre>.app
-  echo; echo "######## $1"; rm -f $L/registro; marca "/Applications/$1.app"; open "/Applications/$1.app"; sleep 9; ver "recién abierta (sin permiso todavía)"; foto "$1-aviso"; echo "   aviso: $(permitir)"; sleep 6; ver "tras permitir" 3; }
-echo "== $(sw_vers -productVersion) $(uname -m) · $(csrutil status) · $(spctl --status 2>&1) · $(id -un) · en admin: $(id -Gn | tr ' ' '\n' | grep -c '^admin$')"
-for v in 1 2; do clang -fobjc-arc -framework Cocoa -DVER="\"$v\"" app.m -o $T/lab$v; done; clang fija.c -o $T/fija
+espera() { for i in $(seq 1 $(($2 * 5))); do [ "$(grep -c "$1" $L/movil.log)" -gt "${3:-0}" ] && { echo "  ✓ $4 ($(($i / 5)) s)"; return 0; }; sleep 0.2; done; echo "  ✗ $4"; return 1; }
+saludos() { grep -c "\"build\":$1" $L/movil.log; }
+procesos() { ps -axo pid,ppid,rss,stat,comm | grep "[s]dm-escritorio" | sed 's/^/     /'; }
+compilar() { SDM_BUILD=$1 SDM_BASE=http://127.0.0.1:8099/ cargo build --release --locked --target aarch64-apple-darwin 2>&1 | grep -E "^(warning|error)" -A7; }
+export MACOSX_DEPLOYMENT_TARGET=11.0; rustup update stable --no-self-update >/dev/null 2>&1; rustup default stable >/dev/null 2>&1
+compilar 1; mkdir -p $A/Contents/MacOS $A/Contents/Resources; cp ../assets/icono/sdm.icns $A/Contents/Resources/; cp target/aarch64-apple-darwin/release/sdm-escritorio $A/Contents/MacOS/; sed "s/COMPILACION/1/" mac/Info.plist > $A/Contents/Info.plist; codesign --force --options runtime -s - $A
+compilar 2; mkdir -p $L/web; cp target/aarch64-apple-darwin/release/sdm-escritorio $L/web/sdm-escritorio-mac; codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - $L/web/sdm-escritorio-mac
+(cd $L/web; shasum -a 256 sdm-escritorio-mac > sumas-escritorio.txt; echo 2 > build-escritorio.txt; python3 -m http.server 8099 --bind 127.0.0.1 >/dev/null 2>&1 &)
+xattr -w com.apple.quarantine "01c3;$(printf %x $(date +%s));Safari;$(uuidgen)" $A # descargada de internet y aprobada por el usuario
+echo "== $(sw_vers -productVersion) $(uname -m) · $(spctl --status 2>&1)"; defaults write -g AppleLanguages -array es-ES en; defaults write -g AppleLocale es_ES
 sudo ifconfig feth0 create; sudo ifconfig feth1 create; sudo ifconfig feth0 peer feth1; sudo ifconfig feth1 up; sudo ifconfig feth0 ether 02:5d:4d:00:00:02; sudo ifconfig feth0 inet 192.168.77.2/24 up
-sudo python3 ../../desktop/pruebas/movil_red.py feth1 $L/movil.log & sleep 2; nc -z -G 2 192.168.77.1 7881 && echo "el móvil simulado contesta" || { echo "el móvil simulado NO contesta"; cat $L/movil.log; }
+sudo python3 pruebas/movil_red.py feth1 $L/movil.log & sleep 2
 
-# 1. La app entera se cambia por la nueva (firma sin certificado)
-app $T/LabEntera.app org.sdm.lab.entera $T/lab1; ditto $T/LabEntera.app /Applications/LabEntera.app; probar LabEntera
-A=/Applications/LabEntera.app; pkill -x lab; sleep 1
-printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>org.sdm.lab</string><key>ProgramArguments</key><array><string>%s</string></array><key>RunAtLoad</key><true/><key>ProcessType</key><string>Interactive</string></dict></plist>' "$A/Contents/MacOS/lab" > $T/org.sdm.lab.plist
-launchctl bootstrap gui/$(id -u) $T/org.sdm.lab.plist; sleep 7; ver "abierta por el sistema, como al encender el Mac" 3; foto entera-arranque
-app $T/n/LabEntera.app org.sdm.lab.entera $T/lab2; mkdir -p $L/n; ditto -c -k --keepParent $T/n/LabEntera.app $L/n.zip
-echo "   se sustituye a sí misma:"; orden "cd $L && ditto -x -k n.zip n && ls n && mv $A $L/vieja.app && mv n/LabEntera.app $A && codesign --verify --strict -v $A; xattr -lr $A | cut -c1-120 | sort | uniq -c; open -n $A"
-sleep 3; pkill -f "$L/vieja" ; kill $(pgrep -x lab | head -1); sleep 7; ver "la nueva" 5; foto entera-nueva; echo "   aviso: $(permitir)"; sleep 5; ver "después" 3; pgrep -lx lab; pkill -x lab; launchctl bootout gui/$(id -u)/org.sdm.lab
-
-# 2. La app no cambia nunca; cambia un programa suyo que está en otra carpeta
-P="$HOME/Library/Application Support/Lab"; mkdir -p "$P"; cp $T/lab1 "$P/programa"; codesign --force --options runtime -s - "$P/programa"
-app $T/LabFija.app org.sdm.lab.fija $T/fija; ditto $T/LabFija.app /Applications/LabFija.app; probar LabFija
-cp $T/lab2 $L/programa2; codesign --force --options runtime -s - $L/programa2
-echo "   cambia el programa:"; orden "mv '$P/programa' '$P/programa.old' && mv $L/programa2 '$P/programa' && xattr -l '$P/programa'"; pkill -x programa; sleep 1; pkill -x lab; sleep 1; open /Applications/LabFija.app; sleep 8; ver "la nueva" 3; foto fija-nueva; echo "   aviso: $(permitir)"; sleep 4; ver "después" 3; pkill -x programa; pkill -x lab
-
-# 3. La app entera, firmada con un certificado propio (gratis) que no cambia
-KC=$T/llavero.keychain-db; security create-keychain -p x $KC; security unlock-keychain -p x $KC; security set-keychain-settings $KC
-openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=SDM Lab" -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning" -keyout $T/k.pem -out $T/c.pem 2>/dev/null
-openssl pkcs12 -export -legacy -passout pass:x -inkey $T/k.pem -in $T/c.pem -out $T/c.p12 2>/dev/null || openssl pkcs12 -export -passout pass:x -inkey $T/k.pem -in $T/c.pem -out $T/c.p12
-security import $T/c.p12 -k $KC -P x -T /usr/bin/codesign; security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k x $KC >/dev/null; security list-keychains -d user -s $KC $(security list-keychains -d user | tr -d '"')
-app $T/LabPropia.app org.sdm.lab.propia $T/lab1 "SDM Lab"; codesign -d -r- $T/LabPropia.app; ditto $T/LabPropia.app /Applications/LabPropia.app; probar LabPropia
-app $T/m/LabPropia.app org.sdm.lab.propia $T/lab2 "SDM Lab"; ditto -c -k --keepParent $T/m/LabPropia.app $L/m.zip; A=/Applications/LabPropia.app
-echo "   se sustituye a sí misma:"; orden "cd $L && ditto -x -k m.zip m && mv $A $L/vieja2.app && mv m/LabPropia.app $A && open -n $A"; sleep 3; kill $(pgrep -x lab | head -1); sleep 7; ver "la nueva" 4; foto propia-nueva; echo "   aviso: $(permitir)"; sleep 4; ver "después" 3; pkill -x lab
-
-echo; echo "######## lo que dice el sistema"
-log show --last 6m --style compact --predicate 'subsystem == "com.apple.TCC" AND eventMessage CONTAINS "SystemPolicyAppBundles"' 2>/dev/null | cut -c1-260 | tail -15
-log show --last 6m --style compact --predicate 'eventMessage CONTAINS "org.sdm.lab" AND (eventMessage CONTAINS[c] "local network" OR eventMessage CONTAINS[c] "localnetwork" OR eventMessage CONTAINS[c] "multicast")' 2>/dev/null | cut -c1-300 | tail -25
-log show --last 6m --style compact --predicate 'eventMessage CONTAINS "Security policy would not allow"' 2>/dev/null | cut -c1-220 | tail
+echo "— 1. Primera vez: doble clic en la app descargada"; open $A; sleep 7; foto 1-primera; echo "  $(permitir)"; espera '"build":1' 15 0 "conecta con el móvil por el cable"; procesos
+echo "— 2. Doble clic otra vez, estando ya abierta"; time open $A; echo "  salida de open: $?"; sleep 6; ventanas; procesos
+echo "— 3. Se desenchufa el móvil: se actualiza sola"; sudo ifconfig feth0 down; for i in $(seq 1 60); do [ -x "$D/versiones/2/sdm-escritorio" ] && break; sleep 1; done; sleep 4; procesos; codesign -dv "$D/versiones/2/sdm-escritorio" 2>&1 | grep -E "Identifier|flags"; xattr "$D/versiones/2/sdm-escritorio"
+echo "— 4. Se enchufa"; sudo ifconfig feth0 up; espera '"build":2' 20 0 "la nueva conecta"; ventanas; foto 4-nueva; echo "  $(permitir)"
+echo "— 5. Doble clic con la versión nueva funcionando"; n=$(saludos 2); time open $A; echo "  salida de open: $?"; sleep 8; ventanas; foto 5-doble; procesos; osascript -e 'with timeout of 15 seconds' -e 'tell application "Finder" to open POSIX file "/Applications/SDM.app"' -e 'end timeout'; echo "  Finder: $?"; sleep 5; ventanas; procesos; echo "  saludos nuevos: $(($(saludos 2) - n))"
+echo "— 6. Si se cae"; n=$(saludos 2); kill -SEGV $(pgrep -fx "$D/versiones/2/sdm-escritorio.*" | head -1); espera '"build":2' 15 $n "vuelve sola y conecta"; ventanas
+echo "— 7. Como al encender el Mac"; echo salir | nc -w 2 127.0.0.1 47881; sleep 2; procesos; n=$(saludos 2); launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.sdm.escritorio.plist; espera '"build":2' 20 $n "arranca y conecta"; sleep 3; ventanas; echo "  $(permitir)"; procesos; foto 7-arranque
+echo "— 8. Abrirla a mano además"; n=$(saludos 2); open $A; echo "  salida de open: $?"; sleep 6; ventanas; procesos; echo "  saludos nuevos: $(($(saludos 2) - n))"
+echo "— 9. Cerrar sesión (lo que hace el sistema con ella)"; launchctl bootout gui/$(id -u)/org.sdm.escritorio; sleep 3; procesos; echo "  (fin)"
+echo; echo "######## registro de la app"; tail -60 "$D/sdm.log"; echo "######## móvil"; cat $L/movil.log | cut -c1-160; ls -la "$D" "$D/versiones"; ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i sdm
 true

@@ -109,6 +109,7 @@ fn session(s: TcpStream) {
             }
             connected = true;
             set_connected(true);
+            std::thread::spawn(crate::apps::refresh); // para que la primera tecla que abra algo no espere
             // Desde aquí, el móvil manda «ping» cada 10 s: si en 25 s no llega nada, la conexión está muerta.
             let _ = r.get_ref().set_read_timeout(Some(Duration::from_secs(25)));
         }
@@ -123,7 +124,7 @@ fn session(s: TcpStream) {
                 let _ = s.shutdown(Shutdown::Both);
             }
         }
-        crate::active::set_watch(false);
+        crate::active::set_watch(false, std::iter::empty());
         set_connected(false);
     }
 }
@@ -182,7 +183,10 @@ fn handle(v: Value) {
     let id = v.get("id").cloned().unwrap_or(Value::Null);
     match t.as_str() {
         "ping" => send(&json!({ "t": "pong" })),
-        "watch" => crate::active::set_watch(v["on"].as_bool().unwrap_or(false)),
+        "watch" => {
+            let apps = v["apps"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            crate::active::set_watch(v["on"].as_bool().unwrap_or(false), apps.iter().filter_map(|a| a.as_str()));
+        }
         "stop_sounds" => {
             #[cfg(feature = "audio")]
             crate::audio::stop();
@@ -203,9 +207,9 @@ fn handle(v: Value) {
         "apps" | "open" | "url" | "folder" | "sound" | "mic" | "recent" => {
             std::thread::spawn(move || {
                 let body = match t.as_str() {
-                    "apps" => json!({ "apps": crate::apps::list() }),
+                    "apps" => crate::apps::list(v["keys"].as_array().map(Vec::as_slice).unwrap_or(&[])),
                     "recent" => json!({ "apps": crate::active::recent() }),
-                    "open" => result(crate::apps::launch(v["app"].as_str().unwrap_or(""))),
+                    "open" => result(crate::apps::launch(v["app"].as_str().unwrap_or(""), v["name"].as_str().unwrap_or(""))),
                     "url" => result(crate::system::open_url(v["url"].as_str().unwrap_or(""))),
                     "folder" => result(crate::system::open_folder(v["path"].as_str().unwrap_or(""))),
                     "mic" => match crate::system::mic_toggle() {

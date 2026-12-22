@@ -135,7 +135,13 @@ class Local(private val ctx: Context) {
             }
             "clock", "folder", "page", "chat", "" -> {}
             // Con SDM Escritorio (la app opcional del ordenador): al instante y sin que se vea nada.
-            "app" -> AgentLink.must(JSONObject().put("t", "open").put("app", a.optString("app")))
+            // La tecla vale para cualquier ordenador: la app busca la misma aplicación en el suyo (con el nombre
+            // acierta más). «en» son las elegidas a mano para un sistema: {"windows": {"app", "name"}}.
+            "app" -> {
+                val own = a.optJSONObject("en")?.optJSONObject(AgentLink.os) ?: a
+                if (own.optString("app").isEmpty()) throw IllegalStateException("esta tecla no tiene aplicación: elígela en el editor")
+                AgentLink.must(JSONObject().put("t", "open").put("app", own.optString("app")).put("name", own.optString("name")))
+            }
             "url" -> AgentLink.must(JSONObject().put("t", "url").put("url", a.optString("url")))
             "command" -> throw IllegalStateException("esta tecla es antigua: cámbiala por «Aplicación» en el editor")
             "system" -> when (a.optString("op")) {
@@ -176,20 +182,32 @@ class Local(private val ctx: Context) {
         catch (e: Exception) { throw IllegalStateException("los sonidos suenan por OBS: ${e.message}") }
     }
 
-    /** Sonidos que usan las teclas, para que SDM Escritorio los tenga copiados antes de pulsarlas. */
-    fun soundFiles(cfg: JSONObject): org.json.JSONArray {
-        val names = LinkedHashSet<String>()
+    /** Recorre todas las acciones de las teclas: también las de doble toque, mantener pulsado y «Varias». */
+    private fun eachAction(cfg: JSONObject, see: (JSONObject) -> Unit) {
         fun look(a: JSONObject?) {
             if (a == null) return
-            if (a.optString("type") == "sound" && !a.optBoolean("stop")) names.add(a.optString("file").substringAfterLast('/').substringAfterLast('\\'))
+            see(a)
             look(a.optJSONObject("doble")); look(a.optJSONObject("mantener"))
             a.optJSONArray("actions")?.let { l -> for (i in 0 until l.length()) look(l.optJSONObject(i)) }
         }
-        val pages = cfg.optJSONArray("pages")
-        if (pages != null) for (p in 0 until pages.length()) {
+        val pages = cfg.optJSONArray("pages") ?: return
+        for (p in 0 until pages.length()) {
             val keys = pages.optJSONObject(p)?.optJSONArray("keys") ?: continue
             for (k in 0 until keys.length()) look(keys.optJSONObject(k)?.optJSONObject("action"))
         }
+    }
+
+    /** Aplicaciones que abren las teclas: SDM Escritorio dice cuál es cada una en su ordenador. */
+    fun appKeys(cfg: JSONObject): org.json.JSONArray {
+        val names = LinkedHashMap<String, String>()
+        eachAction(cfg) { if (it.optString("type") == "app" && it.optString("app").isNotEmpty()) names[it.optString("app")] = it.optString("name") }
+        return org.json.JSONArray(names.map { (app, name) -> JSONObject().put("app", app).put("name", name) })
+    }
+
+    /** Sonidos que usan las teclas, para que SDM Escritorio los tenga copiados antes de pulsarlas. */
+    fun soundFiles(cfg: JSONObject): org.json.JSONArray {
+        val names = LinkedHashSet<String>()
+        eachAction(cfg) { if (it.optString("type") == "sound" && !it.optBoolean("stop")) names.add(it.optString("file").substringAfterLast('/').substringAfterLast('\\')) }
         val out = org.json.JSONArray()
         for (n in names) {
             val f = File(ctx.filesDir, "sonidos/$n")

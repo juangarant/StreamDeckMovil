@@ -11,11 +11,8 @@ pub enum Next {
     /// Ya está en su sitio: seguir.
     Continue,
     /// Se ha copiado a su sitio: abrir esa copia y cerrar esta.
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(relevo, allow(dead_code))]
     Relaunch(PathBuf),
-    /// No se puede seguir (p. ej. en Mac, abierta desde una carpeta temporal).
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    Stop,
 }
 
 pub fn home() -> PathBuf {
@@ -51,24 +48,32 @@ fn installed_exe() -> Option<PathBuf> {
     }
 }
 
+/// Abierta directamente desde Descargas, macOS la ejecuta desde una carpeta temporal («AppTranslocation») y no
+/// se puede poner a arrancar con el ordenador desde ahí. Se mira antes de nada: la que ya funcione, sigue.
+#[cfg(target_os = "macos")]
+pub fn must_move() -> bool {
+    let temporary = std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains("/AppTranslocation/"));
+    if temporary {
+        dialog("Mueve «SDM» a la carpeta Aplicaciones y ábrelo desde ahí.\n\n(Así se puede abrir solo al encender el Mac.)");
+    }
+    temporary
+}
+
 pub fn ensure() -> Next {
-    let cur = match std::env::current_exe().and_then(|p| p.canonicalize()) {
-        Ok(p) => p,
-        Err(_) => return Next::Continue,
-    };
-    #[cfg(target_os = "macos")]
+    // En Mac no hay nada que copiar: lo que arranca con el ordenador es siempre la app de Aplicaciones.
+    #[cfg(relevo)]
     {
-        // Abierta directamente desde Descargas, macOS la ejecuta desde una carpeta temporal
-        // («AppTranslocation») y no se puede poner a arrancar con el ordenador desde ahí.
-        if cur.to_string_lossy().contains("/AppTranslocation/") {
-            dialog("Mueve «SDM» a la carpeta Aplicaciones y ábrelo desde ahí.\n\n(Así se puede abrir solo al encender el Mac.)");
-            return Next::Stop;
+        if let Ok(app) = crate::launcher::app_exe().and_then(|p| p.canonicalize()) {
+            autostart(&app);
         }
-        autostart(&cur);
         Next::Continue
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(relevo))]
     {
+        let cur = match std::env::current_exe().and_then(|p| p.canonicalize()) {
+            Ok(p) => p,
+            Err(_) => return Next::Continue,
+        };
         let target = match installed_exe() {
             Some(t) => t,
             None => return Next::Continue,
@@ -98,7 +103,7 @@ pub fn ensure() -> Next {
 
 /// Copia la app a su sitio. Se escribe aparte y se cambia de golpe: nunca queda a medias. La copia anterior
 /// puede tardar un momento en soltar su archivo al cerrarse (o tenerlo cogido el antivirus): se reintenta.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(relevo))]
 fn copy_app(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     let data = fs::read(from)?;
     let tmp = to.with_extension("instalar");
@@ -242,6 +247,7 @@ pub fn uninstall(quiet: bool) {
     #[cfg(target_os = "macos")]
     {
         let _ = fs::remove_file(home().join("Library/LaunchAgents/org.sdm.escritorio.plist"));
+        let _ = fs::remove_dir_all(crate::launcher::versions());
         if !quiet {
             dialog("SDM ya no se abrirá al encender el Mac. Puedes borrar la app de Aplicaciones.");
         }

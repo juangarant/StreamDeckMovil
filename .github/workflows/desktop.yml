@@ -30,6 +30,7 @@ jobs:
     timeout-minutes: 30
     env:
       SDM_BUILD: ${{ github.run_number }} # para que la app sepa si hay una versión más nueva
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -49,8 +50,6 @@ jobs:
       - name: "Compilar app universal para Mac (Apple Silicon e Intel)"
         if: runner.os == 'macOS'
         working-directory: desktop
-        env:
-          MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           cargo build --release --locked --target aarch64-apple-darwin
@@ -59,6 +58,10 @@ jobs:
           cp ../assets/icono/sdm.icns SDM.app/Contents/Resources/sdm.icns
           lipo -create -output SDM.app/Contents/MacOS/sdm-escritorio \
             target/aarch64-apple-darwin/release/sdm-escritorio target/x86_64-apple-darwin/release/sdm-escritorio
+          # El programa suelto, para las actualizaciones: la app instalada lo descarga y lo abre (launcher.rs).
+          cp SDM.app/Contents/MacOS/sdm-escritorio ../sdm-escritorio-mac
+          codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - ../sdm-escritorio-mac
+          codesign --verify --strict --verbose=2 ../sdm-escritorio-mac
           sed "s/COMPILACION/$SDM_BUILD/" mac/Info.plist > SDM.app/Contents/Info.plist
           plutil -lint SDM.app/Contents/Info.plist
           # «runtime»: macOS no deja que otro programa meta código dentro de la app.
@@ -71,7 +74,25 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.out }}
-          path: ${{ matrix.out }}
+          path: | # el segundo solo existe en Mac
+            ${{ matrix.out }}
+            sdm-escritorio-mac
+      # La misma app, pero cree ser la compilación 1 y busca las actualizaciones en este ordenador. No se publica.
+      - name: Copia para probar las actualizaciones
+        working-directory: desktop
+        shell: bash
+        env:
+          SDM_BUILD: "1"
+          SDM_BASE: "http://127.0.0.1:8099/"
+        run: |
+          mkdir -p ../prueba
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cargo build --release --locked --target aarch64-apple-darwin
+            cp -R SDM.app ../prueba/SDM.app; cp target/aarch64-apple-darwin/release/sdm-escritorio ../prueba/SDM.app/Contents/MacOS/
+            codesign --force --options runtime -s - ../prueba/SDM.app
+          else
+            cargo build --release --locked; cp target/release/sdm-escritorio* ../prueba/
+          fi
 
       # Con el mismo archivo que se publica, en un ordenador de verdad de cada sistema.
       - name: Probar en Mac
@@ -80,7 +101,7 @@ jobs:
           sudo ifconfig lo0 alias 127.0.0.2
           defaults write -g AppleLanguages -array es-ES en; defaults write -g AppleLocale es_ES # como un Mac en español
           ditto -x -k ${{ matrix.out }} /Applications
-          python3 desktop/pruebas/prueba.py /Applications/SDM.app/Contents/MacOS/sdm-escritorio
+          SDM_RAPIDA=1 python3 desktop/pruebas/prueba.py /Applications/SDM.app/Contents/MacOS/sdm-escritorio
           bash desktop/pruebas/cable.sh /Applications/SDM.app/Contents/MacOS/sdm-escritorio
       - name: "Mac: que arranque sin ir frenada"
         if: runner.os == 'macOS'
@@ -90,6 +111,15 @@ jobs:
           launchctl print gui/$(id -u)/org.sdm.escritorio | tee estado.txt | grep -E "state = running|spawn type"
           grep -q "spawn type = interactive" estado.txt && pgrep -x sdm-escritorio
           pkill -x sdm-escritorio
+      - name: "Mac: que se actualice sola, y todo otra vez ya actualizada"
+        if: runner.os == 'macOS'
+        run: |
+          python3 desktop/pruebas/actualizar.py prueba/SDM.app/Contents/MacOS/sdm-escritorio sdm-escritorio-mac $SDM_BUILD
+          launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.sdm.escritorio.plist; sleep 5 # como al encender el Mac
+          ps -axo pid,ppid,comm | grep "[s]dm-escritorio" | tee procesos.txt; grep -q "versiones/$SDM_BUILD/" procesos.txt
+          launchctl print gui/$(id -u)/org.sdm.escritorio | grep -q "spawn type = interactive"
+          launchctl bootout gui/$(id -u)/org.sdm.escritorio; sleep 2; if pgrep -lx sdm-escritorio; then echo "no se ha cerrado"; exit 1; fi
+          python3 desktop/pruebas/prueba.py prueba/SDM.app/Contents/MacOS/sdm-escritorio
       - name: "Mac: el editor en Safari"
         if: runner.os == 'macOS'
         run: python3 desktop/pruebas/safari.py
@@ -109,6 +139,8 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           powershell -NoProfile -ExecutionPolicy Bypass -File desktop/pruebas/cable.ps1 ${{ matrix.out }}
           if ($LASTEXITCODE) { exit 1 }
+          python desktop/pruebas/actualizar.py prueba/sdm-escritorio.exe ${{ matrix.out }} $env:SDM_BUILD
+          if ($LASTEXITCODE) { exit 1 }
       - name: "Windows: ¿qué opina el antivirus?"
         if: runner.os == 'Windows'
         continue-on-error: true
@@ -121,6 +153,7 @@ jobs:
           chmod +x ${{ matrix.out }}
           python3 desktop/pruebas/prueba.py ${{ matrix.out }}
           bash desktop/pruebas/cable.sh ./${{ matrix.out }}
+          python3 desktop/pruebas/actualizar.py prueba/sdm-escritorio ${{ matrix.out }} $SDM_BUILD
 
   # ¿Alguna biblioteca que usa la app tiene un fallo de seguridad conocido?
   bibliotecas:
@@ -136,6 +169,7 @@ jobs:
 
   publish:
     needs: [build, bibliotecas]
+    if: ${{ !contains(github.event.head_commit.message, '[sin publicar]') }} # para probar en las máquinas de verdad sin publicar
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -151,13 +185,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # La app comprueba esta suma antes de instalar una actualización.
-          (cd dist && sha256sum sdm-escritorio-windows.exe SDM-mac.zip sdm-escritorio-linux > sumas-escritorio.txt && cat sumas-escritorio.txt)
+          (cd dist && sha256sum sdm-escritorio-windows.exe SDM-mac.zip sdm-escritorio-mac sdm-escritorio-linux > sumas-escritorio.txt && cat sumas-escritorio.txt)
           echo "$GITHUB_RUN_NUMBER" > dist/build-escritorio.txt
           notas="App opcional del ordenador para SDM Panel. Windows: sdm-escritorio-windows.exe · Mac: SDM-mac.zip · Linux: sdm-escritorio-linux. Compilación automática $GITHUB_RUN_NUMBER (${GITHUB_SHA::7})."
           # Los archivos se cambian dentro de la misma publicación, sin borrarla nunca: si algo falla, sigue la anterior.
           gh release view desktop-dev -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
             gh release create desktop-dev -R "$GITHUB_REPOSITORY" --prerelease --title "SDM Escritorio (desarrollo)" --notes "$notas"
-          gh release upload desktop-dev dist/sdm-escritorio-windows.exe dist/SDM-mac.zip dist/sdm-escritorio-linux dist/sumas-escritorio.txt -R "$GITHUB_REPOSITORY" --clobber
+          gh release upload desktop-dev dist/sdm-escritorio-windows.exe dist/SDM-mac.zip dist/sdm-escritorio-mac dist/sdm-escritorio-linux dist/sumas-escritorio.txt -R "$GITHUB_REPOSITORY" --clobber
           # El número de versión, lo último: las apps solo la ven cuando todo lo demás ya está.
           gh release upload desktop-dev dist/build-escritorio.txt -R "$GITHUB_REPOSITORY" --clobber
           gh release edit desktop-dev -R "$GITHUB_REPOSITORY" --notes "$notas"

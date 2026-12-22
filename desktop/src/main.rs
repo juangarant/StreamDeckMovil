@@ -21,9 +21,12 @@ mod apps;
 mod audio;
 mod editor;
 mod install;
+#[cfg(relevo)]
+mod launcher;
 mod link;
 mod log;
 mod net;
+mod same;
 mod system;
 mod tray;
 mod update;
@@ -54,6 +57,16 @@ fn main() {
         return;
     }
 
+    #[cfg(target_os = "macos")]
+    if install::must_move() {
+        return;
+    }
+    // Mac: si ya se ha descargado una versión más nueva que esta app, se abre esa.
+    #[cfg(relevo)]
+    if launcher::run(&args) {
+        return;
+    }
+
     // Una sola copia: si ya hay otra (p. ej. una versión anterior), se le pide que se cierre.
     let lock = match acquire_lock() {
         Some(l) => l,
@@ -80,7 +93,6 @@ fn main() {
                 }
             }
         }
-        install::Next::Stop => return,
     }
     run(lock, has("--bienvenida"));
 }

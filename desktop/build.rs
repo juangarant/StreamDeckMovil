@@ -2,6 +2,19 @@
 fn main() {
     println!("cargo:rerun-if-changed=../assets/icono/sdm.ico");
     println!("cargo:rerun-if-env-changed=SDM_BUILD");
+    // Solo para las pruebas: de dónde se bajan las actualizaciones, y el relevo del Mac (launcher.rs) en Linux.
+    println!("cargo:rerun-if-env-changed=SDM_BASE");
+    println!("cargo:rerun-if-env-changed=SDM_RELEVO");
+    println!("cargo:rustc-check-cfg=cfg(relevo)");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-cfg=relevo");
+        // El programa de una actualización no está dentro de una .app: lleva estos datos dentro.
+        let plist = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("mac/programa.plist");
+        println!("cargo:rerun-if-changed={}", plist.display());
+        println!("cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}", plist.display());
+    } else if std::env::var_os("SDM_RELEVO").is_some() {
+        println!("cargo:rustc-cfg=relevo");
+    }
     // Las bibliotecas de Windows, solo de la carpeta del sistema (también las que se cargan al arrancar).
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
