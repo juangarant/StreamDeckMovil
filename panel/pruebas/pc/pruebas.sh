@@ -4,7 +4,10 @@
 set -u
 AQUI=$(cd "$(dirname "$0")" && pwd); RAIZ=$(cd "$AQUI/../../.." && pwd); APP=$(realpath "$1"); T=${SDM_TMP:-$(mktemp -d)}; cd "$T"; mal=0
 JAR=android-all-14-robolectric-10818077.jar; SUMA=6be2218c6a53fe3c57bc22ebdc723edcb7270a8a6f187545708aa5c0ed813977
-[ -s $JAR ] || curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o $JAR https://repo1.maven.org/maven2/org/robolectric/android-all/14-robolectric-10818077/$JAR
+# De Maven Central o, si no deja (a veces contesta «demasiadas peticiones»), de su copia oficial en Google. La suma comprueba que es el mismo archivo.
+for M in https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+  [ -s $JAR ] || curl -fsSL --retry 2 --retry-delay 3 --retry-all-errors -o $JAR $M/org/robolectric/android-all/14-robolectric-10818077/$JAR
+done
 echo "$SUMA  $JAR" | sha256sum -c - || exit 1
 rm -rf out stubs r src junto h; mkdir -p stubs r src/org/sdm/panel h
 echo 'package org.sdm.panel; public final class R { public static final class mipmap { public static final int ic_launcher=1; } public static final class string { public static final int app_name=1; } }' > src/org/sdm/panel/R.java
