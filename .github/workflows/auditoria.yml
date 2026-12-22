@@ -8,49 +8,17 @@ permissions:
   contents: read
 
 jobs:
-  codeql:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { lang: javascript-typescript, mode: none }
-          - { lang: java-kotlin, mode: manual }
-          - { lang: rust, mode: none }
-          - { lang: python, mode: none }
-          - { lang: actions, mode: none }
+  semgrep:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - if: matrix.lang == 'java-kotlin'
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - if: matrix.lang == 'java-kotlin'
-        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-        with:
-          gradle-version: "8.9"
-          cache-disabled: true
-      - if: matrix.lang == 'rust'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
-      - uses: github/codeql-action/init@v4
-        with:
-          languages: ${{ matrix.lang }}
-          build-mode: ${{ matrix.mode }}
-          queries: security-and-quality
-      - if: matrix.lang == 'java-kotlin'
-        working-directory: panel
-        run: gradle :app:compileReleaseKotlin --no-daemon --no-build-cache --rerun-tasks
-      - uses: github/codeql-action/analyze@v4
-        with:
-          upload: never
-          output: sarif
+      - run: pipx install semgrep
       - name: Resultados
         run: |
-          for f in sarif/*.sarif; do
-            echo "== $f: $(jq '[.runs[].results[]] | length' "$f") avisos"
-            jq -r '.runs[].results[] | "AVISO " + .ruleId + " | " + (.locations[0].physicalLocation.artifactLocation.uri // "") + ":" + ((.locations[0].physicalLocation.region.startLine // 0) | tostring) + ":" + ((.locations[0].physicalLocation.region.startColumn // 0) | tostring) + " | " + (.message.text | gsub("\n"; " ") | .[0:260])' "$f" | sort
-          done
+          semgrep scan --metrics=off --quiet --json --output s.json --max-target-bytes 0 \
+            --config p/default --config p/security-audit --config p/kotlin --config p/java --config p/rust --config p/javascript \
+            --config p/xss --config p/command-injection --config p/github-actions --config p/secrets --config p/mobsfscan --config p/bandit --config p/trailofbits . || true
+          jq -r '"== \(.results | length) avisos, \(.errors | length) errores, \(.paths.scanned | length) archivos", (.results[] | "AVISO " + .extra.severity + " " + (.check_id | split(".") | last) + " | " + .path + ":" + (.start.line | tostring) + " | " + (.extra.message | gsub("\\s+"; " ") | .[0:200])), (.errors[] | "ERROR " + (.message // "" | gsub("\\s+"; " ") | .[0:200]))' s.json | sort | uniq
