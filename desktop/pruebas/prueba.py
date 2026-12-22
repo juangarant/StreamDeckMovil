@@ -113,7 +113,7 @@ def pids():
     if SYS == "windows": return [int(l.split('","')[1]) for l in sh("tasklist", "/FO", "CSV", "/NH", "/FI", f"IMAGENAME eq {APP.name}").splitlines() if l.startswith('"')]
     # En Mac, la app solo espera a su programa (launcher.rs): cuenta el programa.
     ps = [l.split(None, 3) for l in sh("ps", "-axo", "pid=,ppid=,stat=,comm=").splitlines()]
-    mine = {int(a): int(b) for a, b, st, c in ps if "Z" not in st and c.split("/")[-1].strip() == "sdm-escritorio"}  # Z: ya cerrado
+    mine = {int(a): int(b) for a, b, st, c in ps if "Z" not in st and c.split("/")[-1].strip() in ("sdm-escritorio", "SDM")}  # Z: ya cerrado
     return [p for p in mine if p not in mine.values()]
 def usage(pid):
     """(segundos de procesador, MB de memoria)"""
@@ -139,7 +139,7 @@ def start(*args):
 
 
 APP = Path(EXE).resolve()
-UPDATED = [p for p in (HOME / "versiones").glob("*/sdm-escritorio")] if SYS == "mac" else []  # ya actualizada
+UPDATED = [p for p in (HOME / "versiones").glob("*/SDM")] if SYS == "mac" else []  # ya actualizada
 print(f"== {platform.platform()} · {APP}" + (f" · actualizada: {UPDATED}" if UPDATED else ""))
 class Server(ThreadingHTTPServer):
     daemon_threads = True; request_queue_size = 256

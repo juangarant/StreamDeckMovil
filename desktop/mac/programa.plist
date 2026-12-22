@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<!-- Datos para macOS del programa de una actualización, que va fuera de la app (launcher.rs). Sin identificador
-     propio: para macOS es parte de la app SDM, que es quien tiene los permisos. -->
+<!-- Datos para macOS del programa que abre la app (launcher.rs). Sin identificador propio: para macOS es parte
+     de la app SDM, que es quien tiene los permisos; pero lo que enseña al pedirlos lo lee de aquí. -->
 <key>CFBundleName</key><string>SDM</string>
 <key>CFBundleDisplayName</key><string>SDM Escritorio</string>
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
@@ -11,4 +11,5 @@
 <key>LSUIElement</key><true/>
 <key>LSAppNapIsDisabled</key><true/>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSLocalNetworkUsageDescription</key><string>Para hablar con el móvil, que está conectado por el cable USB.</string>
 </dict></plist>

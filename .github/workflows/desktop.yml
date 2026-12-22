@@ -62,7 +62,7 @@ jobs:
           cp SDM.app/Contents/MacOS/sdm-escritorio ../sdm-escritorio-mac
           codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - ../sdm-escritorio-mac
           codesign --verify --strict --verbose=2 ../sdm-escritorio-mac
-          cp ../sdm-escritorio-mac SDM.app/Contents/Helpers/sdm-escritorio
+          cp ../sdm-escritorio-mac SDM.app/Contents/Helpers/SDM
           sed "s/COMPILACION/$SDM_BUILD/" mac/Info.plist > SDM.app/Contents/Info.plist
           plutil -lint SDM.app/Contents/Info.plist
           # «runtime»: macOS no deja que otro programa meta código dentro de la app.
@@ -90,8 +90,8 @@ jobs:
           if [ "$RUNNER_OS" = "macOS" ]; then
             cargo build --release --locked --target aarch64-apple-darwin
             cp -R SDM.app ../prueba/SDM.app; cd ../prueba/SDM.app/Contents
-            for d in MacOS Helpers; do cp "$OLDPWD/target/aarch64-apple-darwin/release/sdm-escritorio" $d/; done
-            codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - Helpers/sdm-escritorio
+            for f in MacOS/sdm-escritorio Helpers/SDM; do cp "$OLDPWD/target/aarch64-apple-darwin/release/sdm-escritorio" $f; done
+            codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - Helpers/SDM
             codesign --force --options runtime -s - ../../SDM.app
           else
             cargo build --release --locked; cp target/release/sdm-escritorio* ../prueba/
@@ -115,16 +115,16 @@ jobs:
           pkill -x sdm-escritorio; pkill -x osascript; sleep 1
           launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.sdm.escritorio.plist; sleep 4
           launchctl print gui/$(id -u)/org.sdm.escritorio | tee estado.txt | grep -E "state = running|spawn type"
-          grep -q "spawn type = interactive" estado.txt && pgrep -x sdm-escritorio
+          grep -q "spawn type = interactive" estado.txt && pgrep -x SDM
           pkill -x sdm-escritorio
       - name: "Mac: que se actualice sola, y todo otra vez ya actualizada"
         if: runner.os == 'macOS'
         run: |
           python3 desktop/pruebas/actualizar.py prueba/SDM.app/Contents/MacOS/sdm-escritorio sdm-escritorio-mac $SDM_BUILD
           launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.sdm.escritorio.plist; sleep 5 # como al encender el Mac
-          ps -axo pid,ppid,comm | grep "[s]dm-escritorio" | tee procesos.txt; grep -q "versiones/$SDM_BUILD/" procesos.txt
+          ps -axo pid,ppid,comm | grep -E "/(sdm-escritorio|SDM)$" | tee procesos.txt; grep -q "versiones/$SDM_BUILD/" procesos.txt
           launchctl print gui/$(id -u)/org.sdm.escritorio | grep -q "spawn type = interactive"
-          launchctl bootout gui/$(id -u)/org.sdm.escritorio; sleep 2; if pgrep -lx sdm-escritorio; then echo "no se ha cerrado"; exit 1; fi
+          launchctl bootout gui/$(id -u)/org.sdm.escritorio; sleep 2; if pgrep -lx "sdm-escritorio|SDM"; then echo "no se ha cerrado"; exit 1; fi
           python3 desktop/pruebas/prueba.py prueba/SDM.app/Contents/MacOS/sdm-escritorio
       - name: "Mac: el editor en Safari"
         if: runner.os == 'macOS'

@@ -23,6 +23,8 @@ const RESTART: i32 = 75;
 const APP: &str = "SDM_APP";
 static APP_EXE: OnceLock<PathBuf> = OnceLock::new();
 static SINCE: OnceLock<Instant> = OnceLock::new();
+/// Nombre del programa: macOS lo enseña al pedir el permiso de «red local» («¿Permitir que SDM…?»).
+const PROGRAM: &str = "SDM";
 
 /// La app tal como está en Aplicaciones.
 pub fn app_exe() -> std::io::Result<PathBuf> {
@@ -39,13 +41,12 @@ pub fn versions() -> PathBuf {
 }
 
 fn program(dir: &Path, build: u32) -> PathBuf {
-    dir.join(build.to_string()).join("sdm-escritorio")
+    dir.join(build.to_string()).join(PROGRAM)
 }
 
-/// El programa que trae la app. Es un archivo aparte dentro de ella: si fuese el mismo, macOS lo tomaría por
-/// otra app al preguntar por la red local («sdm-escritorio» en vez de «SDM», y sin explicar para qué es).
+/// El programa que trae la app. Es el mismo que se publica para las actualizaciones: un archivo aparte.
 fn own(app: &Path) -> PathBuf {
-    let helper = app.parent().and_then(Path::parent).map(|contents| contents.join("Helpers/sdm-escritorio"));
+    let helper = app.parent().and_then(Path::parent).map(|contents| contents.join("Helpers").join(PROGRAM));
     helper.filter(|p| p.is_file()).unwrap_or_else(|| app.to_path_buf())
 }
 
@@ -245,7 +246,7 @@ pub fn staging(build: u32) -> std::io::Result<PathBuf> {
     let dir = versions().join(format!("{build}.nueva"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
-    Ok(dir.join("sdm-escritorio"))
+    Ok(dir.join(PROGRAM))
 }
 
 /// Un rato funcionando bien: las versiones anteriores ya no hacen falta.
@@ -270,7 +271,7 @@ mod tests {
         for v in ["9", "21", "30.mal", "31.nueva", "vacia", "100"] {
             std::fs::create_dir_all(d.join(v)).unwrap();
             if v != "100" {
-                std::fs::write(d.join(v).join("sdm-escritorio"), "x").unwrap();
+                std::fs::write(d.join(v).join(PROGRAM), "x").unwrap();
             }
         }
         assert_eq!(newest(&d, 20), Some(21)); // la 100 está vacía, la 30 no funcionaba

@@ -41,18 +41,64 @@ X
 }
 espera() { for i in $(seq 1 $(($2 * 5))); do [ "$(grep -c "$1" $L/movil.log)" -gt "${3:-0}" ] && { echo "  ✓ $4 ($(($i / 5)) s)"; return 0; }; sleep 0.2; done; echo "  ✗ $4"; return 1; }
 saludos() { grep -c "\"build\":$1" $L/movil.log; }
-procesos() { ps -axo pid,ppid,rss,stat,comm | grep "[s]dm-escritorio" | sed 's/^/     /'; }
+procesos() { ps -axo pid,ppid,rss,stat,comm | grep -E "/(sdm-escritorio|SDM)$" | sed 's/^/     /'; }
 compilar() { SDM_BUILD=$1 SDM_BASE=http://127.0.0.1:8099/ cargo build --release --locked --target aarch64-apple-darwin 2>&1 | grep -E "^(warning|error)" -A7; }
 export MACOSX_DEPLOYMENT_TARGET=11.0; rustup update stable --no-self-update >/dev/null 2>&1; rustup default stable >/dev/null 2>&1
-compilar 1; mkdir -p $A/Contents/MacOS $A/Contents/Helpers $A/Contents/Resources; cp ../assets/icono/sdm.icns $A/Contents/Resources/; for d in MacOS Helpers; do cp target/aarch64-apple-darwin/release/sdm-escritorio $A/Contents/$d/; done; sed "s/COMPILACION/1/" mac/Info.plist > $A/Contents/Info.plist
-codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - $A/Contents/Helpers/sdm-escritorio; codesign --force --options runtime -s - $A; codesign --verify --strict --deep --verbose=2 $A
-compilar 2; mkdir -p $L/web; cp target/aarch64-apple-darwin/release/sdm-escritorio $L/web/sdm-escritorio-mac; codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - $L/web/sdm-escritorio-mac
+compilar 1; mkdir -p $A/Contents/MacOS $A/Contents/Helpers $A/Contents/Resources; cp ../assets/icono/sdm.icns $A/Contents/Resources/; for f in MacOS/sdm-escritorio Helpers/SDM; do cp target/aarch64-apple-darwin/release/sdm-escritorio $A/Contents/$f; done; sed "s/COMPILACION/1/" mac/Info.plist > $A/Contents/Info.plist
+codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - $A/Contents/Helpers/SDM; codesign --force --options runtime -s - $A; codesign --verify --strict --deep --verbose=2 $A
+[ "${1:-}" = permiso ] || { compilar 2; mkdir -p $L/web; cp target/aarch64-apple-darwin/release/sdm-escritorio $L/web/sdm-escritorio-mac; codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - $L/web/sdm-escritorio-mac; }
 xattr -w com.apple.quarantine "01c3;$(printf %x $(date +%s));Safari;$(uuidgen)" $A # descargada de internet y aprobada por el usuario
 echo "== $(sw_vers -productVersion) $(uname -m) · $(spctl --status 2>&1)"; defaults write -g AppleLanguages -array es-ES en; defaults write -g AppleLocale es_ES
 sudo ifconfig feth0 create; sudo ifconfig feth1 create; sudo ifconfig feth0 peer feth1; sudo ifconfig feth1 up; sudo ifconfig feth0 ether 02:5d:4d:00:00:02; sudo ifconfig feth0 inet 192.168.77.2/24 up
 sudo python3 pruebas/movil_red.py feth1 $L/movil.log & sleep 2
 
-P2="$D/versiones/2/sdm-escritorio"; programa() { pgrep -x sdm-escritorio | while read p; do [ "$(ps -o ppid= -p $p | tr -d ' ')" != 1 ] && echo $p; done | tail -1; }
+menu() { osascript - "$1" <<'X'
+on run argv
+  tell application "System Events"
+    repeat with p in (every process whose name is "sdm-escritorio" or name is "SDM")
+      repeat with mb in menu bars of p
+        repeat with i in menu bar items of mb
+          click i
+          delay 1
+          set ns to name of every menu item of menu 1 of i
+          if (item 1 of argv) is not "" then
+            repeat with m in menu items of menu 1 of i
+              if name of m contains (item 1 of argv) then
+                click m
+                return "pulsado: " & (name of m)
+              end if
+            end repeat
+          end if
+          set AppleScript's text item delimiters to " | "
+          return ns as text
+        end repeat
+      end repeat
+    end repeat
+  end tell
+  return "(sin menú)"
+end run
+X
+}
+if [ "${1:-}" = permiso ]; then
+  echo "— Se pulsa «No permitir»"; open $A; sleep 7; pkill -x osascript; osascript -e 'tell application "System Events" to tell process "UserNotificationCenter" to click (first button of window 1 whose name is "Don’t Allow" or name is "Don'"'"'t Allow" or name is "No permitir")'
+  for i in $(seq 1 30); do grep -q "falta el permiso" "$D/sdm.log" && break; sleep 1; done; echo "  avisa tras $i s"; sleep 1; menu ""; sleep 1; foto menu; osascript -e 'tell application "System Events" to key code 53'; sleep 1; menu "Darle permiso"; sleep 8; foto ajustes
+  echo "— Se activa en Ajustes"; perl -e 'alarm 60; exec @ARGV' osascript <<'X'
+tell application "System Events" to tell process "System Settings"
+  set r to ""
+  repeat with e in (entire contents of window 1)
+    try
+      if class of e is checkbox then
+        set r to r & (name of e) & "=" & (value of e) & linefeed
+        click e
+      end if
+    end try
+  end repeat
+  return r
+end tell
+X
+  espera '"build":1' 30 0 "conecta al dar el permiso"; foto activado; menu ""; sleep 1; foto menu2; echo "######## registro"; cat "$D/sdm.log"; exit 0
+fi
+P2="$D/versiones/2/SDM"; programa() { pgrep -x SDM | tail -1; }
 echo "— 1. Primera vez: doble clic en la app descargada"; open $A; sleep 6; foto 1-primera; echo "  $(permitir)"; espera '"build":1' 15 0 "conecta con el móvil por el cable"; procesos; pkill -x osascript
 echo "— 2. Doble clic otra vez, estando ya abierta (con una ventana delante)"; open /Applications; sleep 2; time open $A; echo "  salida de open: $?"; sleep 3; ventanas; foto 2-doble; pkill -x osascript; procesos
 echo "— 3. Sale una versión nueva: se instala al desenchufar"; (cd $L/web; shasum -a 256 sdm-escritorio-mac > sumas-escritorio.txt; echo 2 > build-escritorio.txt; python3 -m http.server 8099 --bind 127.0.0.1 >/dev/null 2>&1 &) ; for i in $(seq 1 150); do grep -q "hay una versión nueva" "$D/sdm.log" && break; sleep 1; done; echo "  detectada tras $i s"; sleep 3; [ -e "$P2" ] && echo "  ✗ se ha instalado estando enchufado" || echo "  ✓ enchufado, espera"
@@ -63,7 +109,7 @@ echo "— 6. Si el programa se cae"; n=$(saludos 2); p=$(programa); echo "  era 
 echo "— 7. Salir desde fuera, y como al encender el Mac"; echo salir | nc -w 2 127.0.0.1 47881; sleep 2; echo "  (cerrada:)"; procesos; n=$(saludos 2); launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.sdm.escritorio.plist; espera '"build":2' 20 $n "arranca y conecta"; sleep 11; ventanas; echo "  $(permitir)"; procesos; foto 7-arranque; echo "  respuestas (ms): $(grep -o '[0-9.]* ms' $L/movil.log | tail -3 | tr '\n' ' ')"
 echo "— 8. macOS la reabre nada más arrancar con el Mac (sin aviso)"; n=$(saludos 2); open $A; echo "  salida de open: $?"; sleep 3; ventanas; tail -2 "$D/sdm.log"; pkill -x osascript; procesos; echo "  saludos nuevos: $(($(saludos 2) - n))"
 echo "— 9. Cerrar sesión"; launchctl bootout gui/$(id -u)/org.sdm.escritorio; sleep 2; echo "  (cerrada:)"; procesos
-echo "— 10. Memoria"; open $A; sleep 6; pkill -x osascript; for p in $(pgrep -x sdm-escritorio); do footprint $p 2>/dev/null | grep -E "Footprint|phys_footprint:" | head -2; done; procesos
+echo "— 10. Memoria"; open $A; sleep 6; pkill -x osascript; for p in $(pgrep -x "sdm-escritorio|SDM"); do footprint $p 2>/dev/null | grep -E "Footprint|phys_footprint:" | head -2; done; procesos
 echo "— Firefox"; F=/Applications/Firefox.app; sudo xattr -dr com.apple.quarantine $F; (time perl -e 'alarm 40; exec @ARGV' open $F); echo "  open: $?"; for i in $(seq 1 30); do lsappinfo info -only name $(lsappinfo front) | grep -i firefox && break; sleep 1; done; echo "  $i s"; foto firefox; pkill -x firefox
 echo; echo "######## registro de la app"; tail -70 "$D/sdm.log"; echo "######## móvil"; cat $L/movil.log | cut -c1-160; ls -la "$D" "$D/versiones"; ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i sdm
 true

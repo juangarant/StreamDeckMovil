@@ -333,8 +333,9 @@ mod imp {
     thread_local! {
         static ITEM: RefCell<Option<Retained<NSStatusItem>>> = const { RefCell::new(None) };
         static STATUS: RefCell<Option<Retained<NSMenuItem>>> = const { RefCell::new(None) };
-        static SHOWN: Cell<u8> = const { Cell::new(0) };
+        static SHOWN: Cell<Option<(bool, bool, bool)>> = const { Cell::new(None) };
         static UPDATE: RefCell<Option<Retained<NSMenuItem>>> = const { RefCell::new(None) };
+        static PERMISSION: RefCell<Option<Retained<NSMenuItem>>> = const { RefCell::new(None) };
     }
 
     define_class!(
@@ -360,6 +361,10 @@ mod imp {
             #[unsafe(method(actualizar:))]
             fn actualizar(&self, _sender: Option<&AnyObject>) {
                 crate::update::apply_now();
+            }
+            #[unsafe(method(permiso:))]
+            fn permiso(&self, _sender: Option<&AnyObject>) {
+                crate::link::permission::open_settings();
             }
             #[unsafe(method(salir:))]
             fn salir(&self, _sender: Option<&AnyObject>) {
@@ -409,30 +414,31 @@ mod imp {
 
     /// Título del icono de la barra de menús: punto lleno con el móvil conectado, vacío si no.
     fn refresh() {
-        // «Hay una versión nueva» aparece en el menú en cuanto se detecta.
-        UPDATE.with(|u| {
-            if let Some(it) = u.borrow().as_ref() {
-                it.setHidden(crate::update::available() == 0);
-            }
-        });
-        let want = super::state();
-        let on = want % 2 == 0;
-        if SHOWN.with(|s| s.get()) == want {
+        let (on, update, blocked) = (super::connected(), crate::update::available() > 0, crate::link::permission::missing());
+        if SHOWN.with(|s| s.replace(Some((on, update, blocked)))) == Some((on, update, blocked)) {
             return;
         }
-        SHOWN.with(|s| s.set(want));
+        // Lo que solo hace falta a veces: actualizar y dar el permiso.
+        for (item, show) in [(&UPDATE, update), (&PERMISSION, blocked)] {
+            item.with(|i| {
+                if let Some(it) = i.borrow().as_ref() {
+                    it.setHidden(!show);
+                }
+            });
+        }
         let Some(mtm) = MainThreadMarker::new() else { return };
         ITEM.with(|i| {
             if let Some(item) = i.borrow().as_ref() {
                 if let Some(button) = item.button(mtm) {
-                    let t = format!("{} SDM{}", if on { "◉" } else { "○" }, if want > 2 { " ⬆" } else { "" });
+                    let t = format!("{} SDM{}", if blocked { "⚠️" } else if on { "◉" } else { "○" }, if update { " ⬆" } else { "" });
                     button.setTitle(&NSString::from_str(&t));
                 }
             }
         });
         STATUS.with(|s| {
             if let Some(st) = s.borrow().as_ref() {
-                st.setTitle(&NSString::from_str(if on { "✓ Móvil conectado" } else { "Esperando al móvil…" }));
+                let t = if blocked { "macOS no deja a SDM hablar con el móvil" } else if on { "✓ Móvil conectado" } else { "Esperando al móvil…" };
+                st.setTitle(&NSString::from_str(t));
             }
         });
     }
@@ -457,6 +463,9 @@ mod imp {
         let menu = NSMenu::new(mtm);
         add(&menu, &super::version_text(), None, &target, mtm);
         let status = add(&menu, "Esperando al móvil…", None, &target, mtm);
+        let perm = add(&menu, "⚠️ Darle permiso: activa «SDM» en «Red local»…", Some(sel!(permiso:)), &target, mtm);
+        perm.setHidden(true);
+        PERMISSION.with(|p| *p.borrow_mut() = Some(perm));
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         add(&menu, "Abrir el editor", Some(sel!(abrirEditor:)), &target, mtm);
         add(&menu, "Ver el registro", Some(sel!(verRegistro:)), &target, mtm);

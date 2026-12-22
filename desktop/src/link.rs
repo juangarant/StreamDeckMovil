@@ -21,6 +21,34 @@ pub fn is_connected() -> bool {
     CONNECTED.load(Ordering::Relaxed)
 }
 
+/// Mac: el móvil está enchufado, pero macOS no deja hablar con él (falta el permiso de «red local»).
+#[cfg(target_os = "macos")]
+pub mod permission {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static MISSING: AtomicBool = AtomicBool::new(false);
+
+    pub fn missing() -> bool {
+        MISSING.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn set_missing(on: bool) {
+        if MISSING.swap(on, Ordering::Relaxed) != on {
+            if on {
+                crate::log::line("macOS no deja hablar con el móvil: falta el permiso de «red local»");
+            }
+            crate::tray::changed();
+        }
+    }
+
+    /// Ajustes del Sistema → Privacidad y seguridad → Red local.
+    pub fn open_settings() {
+        let mut c = crate::system::tool("open");
+        c.arg("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork");
+        std::thread::spawn(move || crate::system::spawn_detached(c));
+    }
+}
+
 fn set_connected(on: bool) {
     CONNECTED.store(on, Ordering::Relaxed);
     crate::log::line(if on { "Conectado con el móvil" } else { "Desconectado del móvil" });
@@ -61,6 +89,8 @@ pub fn run_forever() -> ! {
             match crate::net::dial(7881, Duration::from_millis(1500)) {
                 Ok(s) => {
                     fails = 0;
+                    #[cfg(target_os = "macos")]
+                    permission::set_missing(false);
                     session(s);
                 }
                 Err(e) => {
@@ -68,10 +98,15 @@ pub fn run_forever() -> ! {
                     if fails == 5 {
                         crate::log::line(&format!("El móvil está enchufado pero no contesta: {e}"));
                     }
+                    // Sin el permiso, macOS responde siempre que no hay manera de llegar.
+                    #[cfg(target_os = "macos")]
+                    permission::set_missing(fails >= 5 && e.raw_os_error() == Some(libc::EHOSTUNREACH));
                 }
             }
         } else {
             fails = 0;
+            #[cfg(target_os = "macos")]
+            permission::set_missing(false);
         }
         // Cada segundo; solo si hay cable pero el móvil no contesta muchas veces, cada 5 s.
         std::thread::sleep(Duration::from_millis(if fails < 10 { 1000 } else { 5000 }));

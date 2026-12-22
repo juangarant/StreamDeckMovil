@@ -30,7 +30,7 @@ def copies():
     """Programas de SDM funcionando (la app que solo espera a su programa no cuenta)."""
     if SYS == "windows": return [int(l.split('","')[1]) for l in sh("tasklist", "/FO", "CSV", "/NH").splitlines() if l.lower().startswith('"sdm-escritorio')]
     ps = [l.split(None, 3) for l in sh("ps", "-axo", "pid=,ppid=,stat=,comm=").splitlines()]
-    mine = {int(a): int(b) for a, b, st, c in ps if "Z" not in st and c.endswith(("sdm-escritorio", OLD.name))}  # Z: ya cerrado
+    mine = {int(a): int(b) for a, b, st, c in ps if "Z" not in st and c.split("/")[-1].strip() in ("sdm-escritorio", "SDM", OLD.name)}  # Z: ya cerrado
     return [p for p in mine if p not in mine.values()]
 def log(): return LOG.read_text(encoding="utf-8", errors="replace") if LOG.exists() else ""
 def wait(what, timeout):
@@ -74,7 +74,7 @@ version = lambda b: HOME / "versiones" / str(b)
 offer(BUILD + 1, GOOD, "0" * 64); start(OLD)
 check(wait(lambda: "no coincide con la versión publicada" in new(), 30), "rechaza una descarga manipulada", new().splitlines()[-1:])
 check(hello() == 1 and len(copies()) == 1, "y sigue la que estaba")
-check(not list((HOME / "versiones").glob("*/sdm-escritorio")) if RELAY else not APP.with_suffix(".new").exists(), "sin dejar restos")
+check(not list((HOME / "versiones").glob("*/SDM")) if RELAY else not APP.with_suffix(".new").exists(), "sin dejar restos")
 
 bad = [("que falla al abrirse", Path(os.environ.get("SystemRoot", "C:/Windows"), "System32/whoami.exe").read_bytes() if SYS == "windows" else b"#!/bin/sh\nexit 3\n")]
 broken = bytearray(GOOD); mid = len(broken) // 3; broken[mid:mid + 60000] = os.urandom(60000)
@@ -92,7 +92,7 @@ check(wait(lambda: f"instalada la versión {BUILD}" in new(), 40), "descarga la 
 time.sleep(1.5); got = hello(30)
 check(got == BUILD, "y se abre sola ya actualizada", f"compilación {got}, {time.time() - t:.0f} s")
 time.sleep(1); check(len(copies()) == 1, "queda una sola copia", copies())
-where = version(BUILD) / "sdm-escritorio" if RELAY else APP
+where = version(BUILD) / "SDM" if RELAY else APP
 check(hashlib.sha256(where.read_bytes()).digest() == hashlib.sha256(GOOD).digest(), "es exactamente la publicada", where)
 if SYS == "mac": check(str(APP) in (Path.home() / "Library/LaunchAgents/org.sdm.escritorio.plist").read_text(), "con el Mac sigue arrancando la app de siempre")
 check(stop(), "se cierra bien"); start(APP); check(hello() == BUILD, "al abrirla otra vez, sale la actualizada")
