@@ -44,6 +44,7 @@ error, SDM Hub lo avisa y el móvil sigue con la versión anterior. El móvil gu
 | `text` | `text` | `{"type":"text","text":"¡Gracias por el follow!"}` |
 | `url` | `url` | `{"type":"url","url":"https://twitch.tv"}` |
 | `command` | `command` | `{"type":"command","command":"gnome-calculator"}` |
+| `app` | `app`, `name`, `en` (opcional: otra solo para un sistema) | `{"type":"app","app":"/usr/share/applications/org.gnome.Characters.desktop","name":"Caracteres","en":{"mac":{"app":"/System/Applications/Font Book.app","name":"Catálogo Tipográfico"}}}` |
 | `page` | `to` (1 = primera página) | `{"type":"page","to":2}` |
 | `multi` | `actions`, `delay_ms` | `{"type":"multi","actions":[…],"delay_ms":100}` |
 | `sound` | `file` | `{"type":"sound","file":"/ruta/aplausos.mp3"}` |

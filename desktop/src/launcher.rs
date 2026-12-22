@@ -2,28 +2,36 @@
 //!
 //! macOS da el permiso de «red local» (sin él no se puede hablar con el móvil) a la app que está en
 //! Aplicaciones. Si la app se cambiase a sí misma, macOS cortaría la conexión y volvería a preguntar en cada
-//! actualización (comprobado en macOS 26). Así que la app de Aplicaciones no se toca nunca: las versiones
-//! nuevas se guardan en «Application Support/SDM/versiones/<compilación>» y ella abre la más nueva como un
-//! programa suyo, con sus mismos permisos, y se queda esperando sin gastar nada.
+//! actualización (comprobado en macOS 26). Así que la app de Aplicaciones no se toca nunca y son dos procesos:
+//!  - la app, que solo abre el programa, con sus mismos permisos, y espera sin gastar nada;
+//!  - el programa, que lo hace todo. Es el que trae la app o, si se ha descargado una versión más nueva, ese:
+//!    se guardan en «Application Support/SDM/versiones/<compilación>».
 //!
-//! Si una versión no funciona se aparta y se abre la anterior; como mal menor, siempre queda la propia app.
+//! Si una versión no funciona se aparta y se abre la anterior; como mal menor, siempre queda la de la app.
+//! Lo de la app (este archivo) solo cambia descargándola de nuevo: cuanto menos haga, mejor.
 
-use std::os::unix::process::{parent_id, CommandExt, ExitStatusExt};
+use std::io::Write;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::{ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Con este código de salida, el programa pide a la app que abra la versión más nueva.
 const RESTART: i32 = 75;
 /// Dónde está la app: se lo dice ella al programa que abre.
 const APP: &str = "SDM_APP";
+static APP_EXE: OnceLock<PathBuf> = OnceLock::new();
+static SINCE: OnceLock<Instant> = OnceLock::new();
 
 /// La app tal como está en Aplicaciones.
 pub fn app_exe() -> std::io::Result<PathBuf> {
-    match std::env::var_os(APP) {
-        Some(p) => Ok(p.into()),
-        None => std::env::current_exe(),
-    }
+    APP_EXE.get().cloned().map_or_else(std::env::current_exe, Ok)
+}
+
+/// Cuánto lleva abierto el programa.
+pub fn up_time() -> Duration {
+    SINCE.get().map(Instant::elapsed).unwrap_or_default()
 }
 
 pub fn versions() -> PathBuf {
@@ -74,30 +82,50 @@ fn how(st: ExitStatus, ran: Duration) -> End {
     }
 }
 
-/// Si hay una versión más nueva que esta app, la abre y espera hasta que se cierre. Devuelve `false` si no hay
-/// ninguna (o ninguna funciona): entonces sigue la propia app.
-pub fn run(args: &[String]) -> bool {
-    let mine = crate::update::build();
-    let Ok(me) = std::env::current_exe() else { return false };
-    if mine == 0 || std::env::var_os(APP).is_some() {
-        return false;
+/// Por aquí le habla la app a su programa (su entrada estándar). Si la app se cierra, se corta y él lo nota.
+static TALK: Mutex<Option<ChildStdin>> = Mutex::new(None);
+
+/// Si esto es la app: abre su programa, lo cuida y no vuelve. Si es el programa, sigue adelante.
+pub fn run(args: &[String]) {
+    if let Some(app) = std::env::var_os(APP) {
+        std::env::remove_var(APP); // que no lo hereden las apps que abra
+        let _ = (APP_EXE.set(app.into()), SINCE.set(Instant::now()));
+        listen();
+        return;
     }
+    let (mine, Ok(me)) = (crate::update::build(), std::env::current_exe()) else { return };
+    if mine == 0 {
+        return; // compilada a mano: todo en un proceso
+    }
+    let args = args.to_vec();
+    std::thread::spawn(move || crate::quit(supervise(mine, &me, args)));
+    attend();
+    loop {
+        std::thread::park(); // nunca debe seguir adelante: habría dos programas
+    }
+}
+
+/// Abre el programa más nuevo que funcione, y otra vez si se cae. Devuelve el código con el que cerrar la app.
+fn supervise(mine: u32, me: &Path, mut args: Vec<String>) -> i32 {
     let dir = versions();
-    let mut args = args.to_vec();
     let mut fails = (0, 0); // (versión, veces seguidas que no ha funcionado)
-    while let Some(build) = newest(&dir, mine) {
+    loop {
+        let newer = newest(&dir, mine);
+        let build = newer.unwrap_or(mine);
         if fails.0 != build {
             fails = (build, 0);
         }
+        let exe = newer.map_or_else(|| me.to_path_buf(), |b| program(&dir, b));
         let t = Instant::now();
-        let r = Command::new(program(&dir, build)).args(&args).env(APP, &me).status();
-        let end = match &r {
-            Ok(st) => how(*st, t.elapsed()),
-            Err(_) => End::Broken,
-        };
+        let r = Command::new(exe).args(&args).env(APP, me).stdin(Stdio::piped()).spawn().and_then(|mut c| {
+            if let Ok(mut talk) = TALK.lock() {
+                *talk = c.stdin.take();
+            }
+            c.wait()
+        });
         args.clear();
-        match end {
-            End::Closed => return true,
+        match r.as_ref().map_or(End::Broken, |st| how(*st, t.elapsed())) {
+            End::Closed => return 0,
             End::Restart => {
                 args.push("--actualizado".into());
                 continue;
@@ -107,31 +135,94 @@ pub fn run(args: &[String]) -> bool {
         }
         let why = r.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string());
         crate::log::line(&format!("La versión {build} se ha cerrado sola ({why})"));
+        if newer.is_none() && fails.1 >= 5 {
+            return 1; // la de la propia app tampoco funciona: no hay más que probar
+        }
         // A la segunda no hay duda: se aparta y se abre la anterior.
-        if fails.1 >= 2 {
+        if newer.is_some() && fails.1 >= 2 {
             crate::log::line(&format!("La versión {build} no funciona: sigo con la anterior"));
             let (from, to) = (dir.join(build.to_string()), set_aside(&dir, build));
             let _ = std::fs::remove_dir_all(&to);
             if std::fs::rename(&from, &to).is_err() && std::fs::remove_dir_all(&from).is_err() {
-                return false;
+                return 1;
             }
         }
         std::thread::sleep(Duration::from_secs(1));
     }
-    false
 }
 
-/// Cierra este programa para que se abra la versión más nueva. Solo vuelve si no se puede.
-pub fn restart() -> String {
-    if std::env::var_os(APP).is_some() && parent_id() != 1 {
-        // La app está esperando y abre la nueva. Sin despedidas: el icono y el sonido funcionan en otros hilos.
-        unsafe { libc::_exit(RESTART) };
+/// La app atiende a macOS: si no contestase, al hacer doble clic en ella estando ya abierta saldría un error.
+#[cfg(target_os = "macos")]
+fn attend() {
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{define_class, msg_send, MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate};
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "SDMApp"]
+        struct Portero;
+
+        unsafe impl NSObjectProtocol for Portero {}
+
+        unsafe impl NSApplicationDelegate for Portero {
+            // La han abierto otra vez: que lo diga el programa.
+            #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+            fn otra_vez(&self, _app: &NSApplication, _ventanas: bool) -> bool {
+                tell(OPENED);
+                false
+            }
+        }
+    );
+
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory); // sin icono en el Dock
+    let porter: Retained<Portero> = unsafe { msg_send![Portero::alloc(mtm), init] };
+    app.setDelegate(Some(ProtocolObject::from_ref(&*porter)));
+    app.run();
+}
+
+/// En Linux esto solo se compila para las pruebas.
+#[cfg(not(target_os = "macos"))]
+fn attend() {
+    unsafe { libc::signal(libc::SIGUSR1, again as *const () as usize) };
+    extern "C" fn again(_: i32) {
+        tell(OPENED);
     }
-    // Esta es la propia app (o ya no hay quien espere): empieza de nuevo y ella encuentra la versión nueva.
-    match app_exe() {
-        Ok(app) => Command::new(app).arg("--actualizado").env_remove(APP).exec().to_string(),
-        Err(e) => e.to_string(),
+}
+
+/// Mensaje de la app al programa: la han abierto otra vez.
+const OPENED: &str = "abrir";
+
+fn tell(what: &str) {
+    if let Ok(mut talk) = TALK.lock() {
+        if let Some(w) = talk.as_mut() {
+            let _ = w.write_all(format!("{what}\n").as_bytes());
+        }
     }
+}
+
+/// El programa escucha a la app. Si ella se cierra, él también: sin ella no tendría sus permisos.
+fn listen() {
+    let _ = std::thread::Builder::new().name("sdm-app".into()).stack_size(128 * 1024).spawn(|| {
+        for l in std::io::stdin().lines() {
+            match l.as_deref() {
+                Ok(OPENED) => crate::install::opened_again(),
+                Ok(_) => {} // algo de una app más nueva
+                Err(_) => break,
+            }
+        }
+        crate::log::line("Cerrando: se ha cerrado la app");
+        crate::quit(0);
+    });
+}
+
+/// Cierra el programa para que la app abra la versión más nueva.
+pub fn restart() -> ! {
+    crate::quit(RESTART)
 }
 
 /// Guarda una versión descargada (y ya comprobada) para que se abra en el próximo arranque.

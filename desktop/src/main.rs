@@ -39,6 +39,17 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Puerto local que marca que SDM ya está funcionando (una sola copia a la vez).
 const LOCK_PORT: u16 = 47881;
 
+/// Cierra la app ya. Sin despedidas: hay varios hilos trabajando (el icono, el sonido) y recogerlos podría
+/// acabar mal; no hay nada que guardar.
+pub fn quit(code: i32) -> ! {
+    #[cfg(unix)]
+    unsafe {
+        libc::_exit(code)
+    }
+    #[cfg(windows)]
+    std::process::exit(code)
+}
+
 fn main() {
     harden();
     // Un fallo inesperado deja rastro en el registro (la app no tiene consola).
@@ -61,11 +72,9 @@ fn main() {
     if install::must_move() {
         return;
     }
-    // Mac: si ya se ha descargado una versión más nueva que esta app, se abre esa.
+    // Mac: la app abre su programa (el suyo o uno más nuevo) y espera. De aquí en adelante, es el programa.
     #[cfg(relevo)]
-    if launcher::run(&args) {
-        return;
-    }
+    launcher::run(&args);
 
     // Una sola copia: si ya hay otra (p. ej. una versión anterior), se le pide que se cierre.
     let lock = match acquire_lock() {
@@ -108,7 +117,7 @@ fn run(lock: TcpListener, welcome: bool) {
                 let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
                 if BufReader::new(&s).read_line(&mut line).is_ok() && line.trim() == "salir" {
                     log::line("Cerrando: lo pide otra copia de SDM");
-                    std::process::exit(0);
+                    quit(0);
                 }
             }
         })

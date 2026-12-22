@@ -48,7 +48,7 @@ def total(b):
 
 class Conn:
     def __init__(self, mac, ip, port, seq):
-        self.mac, self.ip, self.port, self.ack, self.seq, self.data, self.hello = mac, ip, port, (seq + 1) & 0xFFFFFFFF, 1000, b"", False
+        self.mac, self.ip, self.port, self.ack, self.seq, self.data, self.hello, self.asked = mac, ip, port, (seq + 1) & 0xFFFFFFFF, 1000, b"", False, 0
         self.send(0x12, options=b"\x02\x04" + struct.pack("!H", 1400)); self.seq += 1
     def send(self, flags, data=b"", options=b""):
         t = struct.pack("!HHIIBBHHH", PORT, self.port, self.seq & 0xFFFFFFFF, self.ack, (5 + len(options) // 4) << 4, flags, 65535, 0, 0) + options
@@ -59,7 +59,8 @@ class Conn:
     def got(self, d):
         self.data += d
         while b"\n" in self.data:
-            l, self.data = self.data.split(b"\n", 1); log("RECIBE", l.decode(errors="replace")[:300])
+            l, self.data = self.data.split(b"\n", 1); pong = b'"pong"' in l and self.asked
+            log("RECIBE", l.decode(errors="replace")[:300], *([f"{(time.time() - self.asked) * 1000:.1f} ms"] if pong else []))
             if not self.hello: self.hello = True; self.json(t="watch", on=False)
 
 
@@ -84,4 +85,4 @@ while True:
     if time.time() - beat > 5:
         beat = time.time()
         for c in list(conns.values()):
-            if c.hello: c.json(t="ping")
+            if c.hello: c.asked = time.time(); c.json(t="ping")

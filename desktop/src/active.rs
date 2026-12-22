@@ -169,7 +169,8 @@ fn inner_pid(frame: windows::Win32::Foundation::HWND, frame_pid: u32) -> Option<
 fn current() -> Option<(String, String)> {
     let app = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?;
     let name = app.localizedName()?.to_string();
-    (!name.is_empty()).then(|| (name.to_lowercase(), name))
+    // «osascript» son los avisos de la propia SDM (install.rs): no es una app del usuario.
+    (!name.is_empty() && name != "osascript").then(|| (name.to_lowercase(), name))
 }
 
 // ---------------------------------------------------------------- Linux (X11 y GNOME con Wayland)

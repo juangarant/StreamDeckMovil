@@ -26,7 +26,19 @@ Descarga desde [la página de versiones](https://github.com/juangarant/StreamDec
 - **Linux**: `sdm-escritorio-linux` → `chmod +x sdm-escritorio-linux && ./sdm-escritorio-linux`.
 
 Al abrirla se instala sola, se abre al encender el ordenador y se conecta al móvil cuando lo enchufas.
-No hay que configurar nada. Se actualiza sola (Windows y Linux; en Mac, descargando la app de nuevo).
+No hay que configurar nada.
+
+Se actualiza sola cuando el móvil está desenchufado (o cuando quieras, desde el menú del icono → «Actualizar ahora»).
+Si una versión nueva no funcionase, vuelve sola a la anterior. En Mac, la app de Aplicaciones no cambia nunca: guarda la
+versión nueva en `~/Library/Application Support/SDM/versiones` y la abre con sus mismos permisos, así macOS no vuelve a
+preguntar nada.
+
+## Varios ordenadores
+
+Las teclas y las páginas automáticas valen para todos. Una tecla de Firefox creada en Ubuntu abre Firefox en Windows y en
+Mac, si está instalado; con las del sistema, la equivalente (Archivos → Explorador de archivos → Finder). El editor
+enseña qué abre en el ordenador conectado. Si allí no está, o prefieres otra, elígela en la lista: puedes cambiarla solo en
+ese ordenador o en todos.
 
 ## Quitarla
 
@@ -52,8 +64,8 @@ las teclas de texto escriban bien los símbolos.
 ## Pruebas
 
 Cada versión se prueba sola, antes de publicarse, en un Mac con Apple Silicon, un Windows y un Linux de verdad
-(`desktop/pruebas/`): instalar, conectar, abrir apps, sonido, micrófono, editor en Safari, ataques, consumo y
-desinstalar. Si algo falla en uno de los tres, no se publica.
+(`desktop/pruebas/`): instalar, conectar, abrir apps, sonido, micrófono, editor en Safari, ataques, consumo,
+actualizarse sola (también con una versión estropeada o una descarga manipulada) y desinstalar. Si algo falla en uno de los tres, no se publica.
 
 ## Editor en localhost
 

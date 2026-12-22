@@ -111,7 +111,7 @@ class Phone:
 def sh(*a, timeout=60): return subprocess.run(a, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout).stdout
 def pids():
     if SYS == "windows": return [int(l.split('","')[1]) for l in sh("tasklist", "/FO", "CSV", "/NH", "/FI", f"IMAGENAME eq {APP.name}").splitlines() if l.startswith('"')]
-    # En Mac, después de una actualización, la app solo espera a su programa (launcher.rs): cuenta el programa.
+    # En Mac, la app solo espera a su programa (launcher.rs): cuenta el programa.
     ps = [l.split(None, 3) for l in sh("ps", "-axo", "pid=,ppid=,stat=,comm=").splitlines()]
     mine = {int(a): int(b) for a, b, st, c in ps if "Z" not in st and c.split("/")[-1].strip() == "sdm-escritorio"}  # Z: ya cerrado
     return [p for p in mine if p not in mine.values()]
@@ -275,9 +275,9 @@ else:
     print("— Gasto en reposo")
     time.sleep(22); c0, _ = usage(p); time.sleep(15); c1, mem = usage(p)
     measure("procesador en reposo, conectada (%)", f"{(c1 - c0) / 15 * 100:.2f}", 0.7); measure("memoria propia (MB)", f"{mem:.0f}", 90 if SYS == "mac" else 40)
-    if UPDATED:
+    if SYS == "mac":
         b0, _ = usage(boss := int(sh("ps", "-o", "ppid=", "-p", str(p)))); time.sleep(5); b1, bm = usage(boss)
-        measure("la app que espera al programa: procesador (%)", f"{(b1 - b0) / 5 * 100:.2f}", 0.2); measure("y memoria (MB)", f"{bm:.0f}", 25)
+        measure("la app que espera al programa: procesador (%)", f"{(b1 - b0) / 5 * 100:.2f}", 0.2); measure("y memoria, contando la compartida con el sistema (MB)", f"{bm:.0f}", 60)
 
 check("Desconectado" not in logtext(), "no se ha soltado en todo este rato")
 if audio: measure("sonido tras un rato en silencio (ms)", f"{ph.ask(t='sound', volume=0.05, **f1)[1]:.0f}")

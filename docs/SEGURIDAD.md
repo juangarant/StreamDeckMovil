@@ -10,7 +10,8 @@ Qué protege cada pieza y qué queda fuera. Las comprobaciones marcadas con ▶ 
   ordenador (nunca de red: en Windows eso revelaría tu sesión), sonidos y silenciar el micrófono. ▶
 - **No abre puertos hacia fuera.** Solo escucha en este ordenador (`localhost`). ▶
 - **Actualizaciones**: por HTTPS, y solo se instalan si coinciden con la suma SHA-256 publicada. Si la nueva no
-  arranca, vuelve a la anterior.
+  funciona, vuelve a la anterior. En Mac, la app de Aplicaciones no se modifica nunca: abre la versión nueva desde la
+  carpeta de datos del usuario. ▶
 - **Windows**: solo carga bibliotecas y programas de la carpeta del sistema (nadie puede colarle uno en Descargas) y
   nunca pide permisos de administrador. **Mac**: firmada con «hardened runtime» (otro programa no puede meterle código).
 - Se revisan los fallos conocidos de las bibliotecas que usa antes de publicar. ▶

@@ -68,7 +68,7 @@ pub fn start() {
         return;
     }
     let _ = std::thread::Builder::new().name("sdm-actualizar".into()).spawn(|| {
-        std::thread::sleep(Duration::from_secs(if TEST.is_some() { 3 } else { 60 }));
+        std::thread::sleep(Duration::from_secs(MINUTE + 1));
         // Un minuto funcionando bien: la copia anterior ya no hace falta.
         #[cfg(relevo)]
         crate::launcher::clean(build());
@@ -110,7 +110,7 @@ pub fn start() {
                     hold = 600;
                 }
             }
-            manual = rx.recv_timeout(Duration::from_secs(60)).is_ok();
+            manual = rx.recv_timeout(Duration::from_secs(MINUTE)).is_ok();
             let step = if manual { 0 } else { 60 };
             next = next.saturating_sub(step);
             hold = hold.saturating_sub(step);
@@ -118,6 +118,9 @@ pub fn start() {
         }
     });
 }
+
+/// En la copia de las pruebas, los minutos pasan en 2 segundos.
+const MINUTE: u64 = if TEST.is_some() { 2 } else { 60 };
 
 /// Solo conexiones cifradas y con certificado comprobado (en las pruebas, un servidor de este mismo ordenador).
 const PROTO: &str = if TEST.is_some() { "=http" } else { "=https" };
@@ -220,7 +223,7 @@ fn install(latest: u32) -> Result<(), String> {
     download("sdm-escritorio-mac", &new)?;
     crate::launcher::store(latest, &new).map_err(|e| e.to_string())?;
     crate::log::line(&format!("Actualización: instalada la versión {latest}; reiniciando"));
-    Err(crate::launcher::restart())
+    crate::launcher::restart()
 }
 
 #[cfg(not(relevo))]
@@ -255,7 +258,7 @@ fn install(latest: u32) -> Result<(), String> {
             return Err(undo(format!("la versión {latest} no arranca ({st}); sigo con la {}", build())));
         }
     }
-    std::process::exit(0);
+    crate::quit(0)
 }
 
 #[cfg(test)]

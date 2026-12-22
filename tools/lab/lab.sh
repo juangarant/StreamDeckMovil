@@ -5,16 +5,18 @@ foto() { screencapture -x $L/$1.png && sips -Z 1000 -s format jpeg -s formatOpti
 ventanas() { osascript <<'X'
 tell application "System Events"
   set r to ""
-  repeat with p in (every process whose background only is false or name is in {"UserNotificationCenter", "CoreServicesUIAgent", "NotificationCenter"})
-    try
-      repeat with w in windows of p
-        set tx to ""
-        try
-          set tx to (value of every static text of w) as text
-        end try
-        set r to r & (name of p) & ": " & tx & linefeed
-      end repeat
-    end try
+  repeat with n in {"UserNotificationCenter", "CoreServicesUIAgent", "NotificationCenter", "osascript", "Finder", "SDM", "sdm-escritorio", "firefox"}
+    repeat with p in (every process whose name is (n as text))
+      try
+        repeat with w in windows of p
+          set tx to ""
+          try
+            set tx to (value of every static text of w) as text
+          end try
+          set r to r & "     [" & n & "] " & tx & linefeed
+        end repeat
+      end try
+    end repeat
   end repeat
   return r
 end tell
@@ -44,20 +46,23 @@ compilar() { SDM_BUILD=$1 SDM_BASE=http://127.0.0.1:8099/ cargo build --release 
 export MACOSX_DEPLOYMENT_TARGET=11.0; rustup update stable --no-self-update >/dev/null 2>&1; rustup default stable >/dev/null 2>&1
 compilar 1; mkdir -p $A/Contents/MacOS $A/Contents/Resources; cp ../assets/icono/sdm.icns $A/Contents/Resources/; cp target/aarch64-apple-darwin/release/sdm-escritorio $A/Contents/MacOS/; sed "s/COMPILACION/1/" mac/Info.plist > $A/Contents/Info.plist; codesign --force --options runtime -s - $A
 compilar 2; mkdir -p $L/web; cp target/aarch64-apple-darwin/release/sdm-escritorio $L/web/sdm-escritorio-mac; codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - $L/web/sdm-escritorio-mac
-(cd $L/web; shasum -a 256 sdm-escritorio-mac > sumas-escritorio.txt; echo 2 > build-escritorio.txt; python3 -m http.server 8099 --bind 127.0.0.1 >/dev/null 2>&1 &)
 xattr -w com.apple.quarantine "01c3;$(printf %x $(date +%s));Safari;$(uuidgen)" $A # descargada de internet y aprobada por el usuario
 echo "== $(sw_vers -productVersion) $(uname -m) · $(spctl --status 2>&1)"; defaults write -g AppleLanguages -array es-ES en; defaults write -g AppleLocale es_ES
 sudo ifconfig feth0 create; sudo ifconfig feth1 create; sudo ifconfig feth0 peer feth1; sudo ifconfig feth1 up; sudo ifconfig feth0 ether 02:5d:4d:00:00:02; sudo ifconfig feth0 inet 192.168.77.2/24 up
 sudo python3 pruebas/movil_red.py feth1 $L/movil.log & sleep 2
 
-echo "— 1. Primera vez: doble clic en la app descargada"; open $A; sleep 7; foto 1-primera; echo "  $(permitir)"; espera '"build":1' 15 0 "conecta con el móvil por el cable"; procesos
-echo "— 2. Doble clic otra vez, estando ya abierta"; time open $A; echo "  salida de open: $?"; sleep 6; ventanas; procesos
-echo "— 3. Se desenchufa el móvil: se actualiza sola"; sudo ifconfig feth0 down; for i in $(seq 1 60); do [ -x "$D/versiones/2/sdm-escritorio" ] && break; sleep 1; done; sleep 4; procesos; codesign -dv "$D/versiones/2/sdm-escritorio" 2>&1 | grep -E "Identifier|flags"; xattr "$D/versiones/2/sdm-escritorio"
-echo "— 4. Se enchufa"; sudo ifconfig feth0 up; espera '"build":2' 20 0 "la nueva conecta"; ventanas; foto 4-nueva; echo "  $(permitir)"
-echo "— 5. Doble clic con la versión nueva funcionando"; n=$(saludos 2); time open $A; echo "  salida de open: $?"; sleep 8; ventanas; foto 5-doble; procesos; osascript -e 'with timeout of 15 seconds' -e 'tell application "Finder" to open POSIX file "/Applications/SDM.app"' -e 'end timeout'; echo "  Finder: $?"; sleep 5; ventanas; procesos; echo "  saludos nuevos: $(($(saludos 2) - n))"
-echo "— 6. Si se cae"; n=$(saludos 2); kill -SEGV $(pgrep -fx "$D/versiones/2/sdm-escritorio.*" | head -1); espera '"build":2' 15 $n "vuelve sola y conecta"; ventanas
-echo "— 7. Como al encender el Mac"; echo salir | nc -w 2 127.0.0.1 47881; sleep 2; procesos; n=$(saludos 2); launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.sdm.escritorio.plist; espera '"build":2' 20 $n "arranca y conecta"; sleep 3; ventanas; echo "  $(permitir)"; procesos; foto 7-arranque
-echo "— 8. Abrirla a mano además"; n=$(saludos 2); open $A; echo "  salida de open: $?"; sleep 6; ventanas; procesos; echo "  saludos nuevos: $(($(saludos 2) - n))"
-echo "— 9. Cerrar sesión (lo que hace el sistema con ella)"; launchctl bootout gui/$(id -u)/org.sdm.escritorio; sleep 3; procesos; echo "  (fin)"
-echo; echo "######## registro de la app"; tail -60 "$D/sdm.log"; echo "######## móvil"; cat $L/movil.log | cut -c1-160; ls -la "$D" "$D/versiones"; ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i sdm
+P2="$D/versiones/2/sdm-escritorio"; programa() { pgrep -x sdm-escritorio | while read p; do [ "$(ps -o ppid= -p $p | tr -d ' ')" != 1 ] && echo $p; done | tail -1; }
+echo "— 1. Primera vez: doble clic en la app descargada"; open $A; sleep 6; foto 1-primera; echo "  $(permitir)"; espera '"build":1' 15 0 "conecta con el móvil por el cable"; procesos; pkill -x osascript
+echo "— 2. Doble clic otra vez, estando ya abierta (con una ventana delante)"; open /Applications; sleep 2; time open $A; echo "  salida de open: $?"; sleep 3; ventanas; foto 2-doble; pkill -x osascript; osascript -e 'with timeout of 15 seconds' -e 'tell application "Finder" to open POSIX file "/Applications/SDM.app"' -e 'end timeout'; echo "  Finder: $?"; sleep 3; ventanas; pkill -x osascript; procesos
+echo "— 3. Sale una versión nueva: se instala al desenchufar"; (cd $L/web; shasum -a 256 sdm-escritorio-mac > sumas-escritorio.txt; echo 2 > build-escritorio.txt; python3 -m http.server 8099 --bind 127.0.0.1 >/dev/null 2>&1 &) ; for i in $(seq 1 150); do grep -q "hay una versión nueva" "$D/sdm.log" && break; sleep 1; done; echo "  detectada tras $i s"; sleep 3; [ -e "$P2" ] && echo "  ✗ se ha instalado estando enchufado" || echo "  ✓ enchufado, espera"
+sudo ifconfig feth0 down; for i in $(seq 1 60); do pgrep -f "versiones/2/" >/dev/null && break; sleep 1; done; echo "  instalada $i s después de desenchufar"; sleep 3; procesos; codesign -dv "$P2" 2>&1 | grep -E "Identifier|flags"; xattr "$P2"
+echo "— 4. Se enchufa"; sudo ifconfig feth0 up; espera '"build":2' 20 0 "la nueva conecta"; sleep 2; ventanas; foto 4-nueva; echo "  $(permitir)"
+echo "— 5. Doble clic con la versión nueva funcionando"; n=$(saludos 2); time open $A; echo "  salida de open: $?"; sleep 3; ventanas; foto 5-doble; pkill -x osascript; osascript -e 'with timeout of 15 seconds' -e 'tell application "Finder" to open POSIX file "/Applications/SDM.app"' -e 'end timeout'; echo "  Finder: $?"; sleep 3; ventanas; pkill -x osascript; procesos; echo "  saludos nuevos: $(($(saludos 2) - n))"
+echo "— 6. Si el programa se cae"; n=$(saludos 2); kill -SEGV $(programa); espera '"build":2' 15 $n "vuelve solo y conecta"; sleep 1; ventanas; procesos
+echo "— 7. Salir desde fuera, y como al encender el Mac"; echo salir | nc -w 2 127.0.0.1 47881; sleep 2; echo "  (cerrada:)"; procesos; n=$(saludos 2); launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.sdm.escritorio.plist; espera '"build":2' 20 $n "arranca y conecta"; sleep 11; ventanas; echo "  $(permitir)"; procesos; foto 7-arranque; echo "  respuestas (ms): $(grep -o '[0-9.]* ms' $L/movil.log | tail -3 | tr '\n' ' ')"
+echo "— 8. macOS la reabre nada más arrancar con el Mac (sin aviso)"; n=$(saludos 2); open $A; echo "  salida de open: $?"; sleep 3; ventanas; tail -2 "$D/sdm.log"; pkill -x osascript; procesos; echo "  saludos nuevos: $(($(saludos 2) - n))"
+echo "— 9. Cerrar sesión"; launchctl bootout gui/$(id -u)/org.sdm.escritorio; sleep 2; echo "  (cerrada:)"; procesos
+echo "— 10. Memoria"; open $A; sleep 6; pkill -x osascript; for p in $(pgrep -x sdm-escritorio); do footprint $p 2>/dev/null | grep -E "Footprint|phys_footprint:" | head -2; done; procesos
+echo "— Firefox"; F=/Applications/Firefox.app; xattr $F; ls -d /Applications/*irefox*; open $F; echo "  open: $?"; sleep 12; foto firefox; ventanas; pgrep -lx firefox; lsappinfo front; lsappinfo info -only name,pid $(lsappinfo front)
+echo; echo "######## registro de la app"; tail -70 "$D/sdm.log"; echo "######## móvil"; cat $L/movil.log | cut -c1-160; ls -la "$D" "$D/versiones"; ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i sdm
 true

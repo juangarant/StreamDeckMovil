@@ -233,7 +233,7 @@ mod imp {
                 ID_QUIT => {
                     notify(hwnd, NIM_DELETE);
                     crate::log::line("Cerrada desde el icono");
-                    std::process::exit(0);
+                    crate::quit(0);
                 }
                 _ => {}
             }
@@ -319,10 +319,10 @@ mod imp {
 #[cfg(target_os = "macos")]
 mod imp {
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, NSObject};
+    use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
     use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSWorkspace,
+        NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSWorkspace,
         NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
     };
     use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
@@ -364,7 +364,7 @@ mod imp {
             #[unsafe(method(salir:))]
             fn salir(&self, _sender: Option<&AnyObject>) {
                 crate::log::line("Cerrada desde el icono");
-                std::process::exit(0);
+                crate::quit(0);
             }
             #[unsafe(method(despierta:))]
             fn despierta(&self, _aviso: Option<&AnyObject>) {
@@ -373,6 +373,17 @@ mod imp {
             #[unsafe(method(appActiva:))]
             fn app_activa(&self, _aviso: Option<&AnyObject>) {
                 crate::active::check();
+            }
+        }
+
+        unsafe impl NSObjectProtocol for Bandeja {}
+
+        unsafe impl NSApplicationDelegate for Bandeja {
+            // Para macOS, el programa que trae la app y la app son lo mismo: el aviso puede llegar a cualquiera.
+            #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+            fn otra_vez(&self, _app: &NSApplication, _ventanas: bool) -> bool {
+                crate::install::opened_again();
+                false
             }
         }
     );
@@ -442,6 +453,7 @@ mod imp {
         let app = NSApplication::sharedApplication(mtm);
         app.setActivationPolicy(NSApplicationActivationPolicy::Accessory); // sin icono en el Dock
         let target: Retained<Bandeja> = unsafe { msg_send![Bandeja::alloc(mtm), init] };
+        app.setDelegate(Some(ProtocolObject::from_ref(&*target)));
         let menu = NSMenu::new(mtm);
         add(&menu, &super::version_text(), None, &target, mtm);
         let status = add(&menu, "Esperando al móvil…", None, &target, mtm);
@@ -555,7 +567,7 @@ mod imp {
                     label: "Salir de SDM".into(),
                     activate: Box::new(|_| {
                         crate::log::line("Cerrada desde el icono");
-                        std::process::exit(0)
+                        crate::quit(0)
                     }),
                     ..Default::default()
                 }

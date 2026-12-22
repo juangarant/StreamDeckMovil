@@ -106,7 +106,9 @@ jobs:
       - name: "Mac: que arranque sin ir frenada"
         if: runner.os == 'macOS'
         run: |
-          open /Applications/SDM.app; sleep 4; pkill -x sdm-escritorio; sleep 1
+          open /Applications/SDM.app; sleep 4
+          open /Applications/SDM.app; sleep 2; grep "ya estaba funcionando" ~/Library/Application\ Support/SDM/sdm.log # doble clic estando ya abierta
+          pkill -x sdm-escritorio; pkill -x osascript; sleep 1
           launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.sdm.escritorio.plist; sleep 4
           launchctl print gui/$(id -u)/org.sdm.escritorio | tee estado.txt | grep -E "state = running|spawn type"
           grep -q "spawn type = interactive" estado.txt && pgrep -x sdm-escritorio

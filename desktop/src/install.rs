@@ -313,13 +313,36 @@ fn message(text: &str) {
     }
 }
 
+/// Han abierto la app otra vez, estando ya abierta: se recuerda dónde está.
+#[cfg(relevo)]
+pub fn opened_again() {
+    crate::log::line("La han abierto otra vez: ya estaba funcionando");
+    // Al encender el Mac, macOS vuelve a abrir lo que había abierto al apagarlo: eso no lo ha pedido nadie.
+    // (Lo que arranca con el Mac lleva aquí el nombre de su LaunchAgent.)
+    if std::env::var("XPC_SERVICE_NAME").is_ok_and(|v| v == "org.sdm.escritorio") && crate::launcher::up_time().as_secs() < 180 {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    dialog(if crate::link::is_connected() {
+        "SDM ya está funcionando y conectado con el móvil. Lo tienes arriba a la derecha, en la barra de menús."
+    } else {
+        "SDM ya está funcionando, esperando a que enchufes el móvil. Lo tienes arriba a la derecha, en la barra de menús."
+    });
+}
+
+/// Aviso con un botón. No espera a que se pulse; si ya hay uno delante, no se pone otro encima.
 #[cfg(target_os = "macos")]
 fn dialog(text: &str) {
+    static OPEN: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
+    let Ok(mut open) = OPEN.lock() else { return };
+    if open.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
+        return;
+    }
     let script = format!(
-        "display dialog \"{}\" with title \"SDM\" buttons {{\"OK\"}} default button \"OK\"",
+        "activate\ndisplay dialog \"{}\" with title \"SDM\" buttons {{\"OK\"}} default button \"OK\"",
         text.replace('\\', "\\\\").replace('"', "\\\"")
     );
-    let _ = tool("osascript").args(["-e", &script]).spawn();
+    *open = tool("osascript").args(["-e", &script]).stdin(std::process::Stdio::null()).spawn().ok();
 }
 
 /// Arranque automático y acceso directo con las funciones de Windows (sin lanzar «reg» ni PowerShell).

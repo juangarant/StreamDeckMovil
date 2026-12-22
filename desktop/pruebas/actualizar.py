@@ -7,7 +7,7 @@ La copia de pruebas es la misma app compilada con SDM_BUILD=1 y SDM_BASE=http://
 busca las actualizaciones en este ordenador. Aquí se le ofrecen, por orden, una descarga manipulada, una versión que
 no funciona y la buena, y se comprueba que siempre queda una copia funcionando.
 """
-import hashlib, json, os, platform, socket, subprocess, sys, threading, time
+import hashlib, json, os, platform, re, socket, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -99,8 +99,13 @@ check(stop(), "se cierra bien"); start(APP); check(hello() == BUILD, "al abrirla
 if RELAY:
     ps = [l.split(None, 3) for l in sh("ps", "-axo", "pid=,ppid=,rss=,comm=").splitlines()]; p = copies()[0]; boss = next((int(b) for a, b, _, _ in ps if int(a) == p), 0)
     print("  · memoria de la app mientras espera (MB):", next((f"{int(r) / 1024:.1f}" for a, _, r, _ in ps if int(a) == boss), "?"))
-    os.kill(p, 11); time.sleep(3); check(hello() in (BUILD, 1), "si el programa se cae, se abre otra vez solo")
-stop(); check(not copies(), "y al cerrarla no queda nada", copies())
+    if SYS == "mac": print("  · la que es solo suya (app y programa):", re.findall(r"(\d+)\s+(\S+)\s*$", sh("top", "-l", "1", "-stats", "pid,mem", "-pid", str(boss)), re.M)[-1:], re.findall(r"(\d+)\s+(\S+)\s*$", sh("top", "-l", "1", "-stats", "pid,mem", "-pid", str(p)), re.M)[-1:])
+    os.kill(p, 11); time.sleep(3); check(hello() == BUILD, "si el programa se cae, se abre otra vez solo"); time.sleep(1)
+    boss = next((int(b) for a, b in (l.split() for l in sh("ps", "-axo", "pid=,ppid=").splitlines()) if int(a) == copies()[0]), 0)
+    if SYS == "linux": os.kill(boss, 10); time.sleep(1); check("otra vez: ya estaba funcionando" in new(), "si se abre otra vez, lo dice")
+    os.kill(boss, 9); time.sleep(1.5); check(not copies(), "si se cierra la app, se cierra su programa", copies())
+    start(APP); check(hello() == BUILD, "y se puede volver a abrir")
+check(stop() and not copies(), "y al cerrarla no queda nada", copies())
 check("Fallo interno" not in log(), "sin fallos internos")
 print("\n— Registro de la app"); print("\n".join("    " + l for l in log().splitlines()[-70:]))
 print(f"\n{'FALLOS: ' + str(len(fails)) if fails else 'TODO CORRECTO'}"); [print("  ✗", x) for x in fails]
