@@ -92,6 +92,12 @@ fn run(lock: TcpListener, welcome: bool) {
     if welcome {
         install::welcome();
     }
+    if std::env::args().any(|a| a == "--actualizado") {
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(3)); // que el icono ya esté puesto
+            tray::notify("SDM Escritorio se ha actualizado", &format!("Ya tienes la versión nueva (compilación {}).", update::build()));
+        });
+    }
     update::start();
     // La conexión con el móvil va en su hilo; el hilo principal atiende el icono (en Mac tiene que ser este).
     let _ = std::thread::Builder::new().name("sdm-movil".into()).spawn(|| link::run_forever());

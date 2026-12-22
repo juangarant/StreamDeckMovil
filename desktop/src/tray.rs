@@ -21,6 +21,28 @@ fn open_log() {
     let _ = crate::system::open_path(&crate::install::data_dir().join("sdm.log").display().to_string());
 }
 
+fn open_update_page() {
+    let _ = crate::system::open_url(crate::update::PAGE);
+}
+
+/// Notificación del sistema (sin ventanas propias): globo en Windows, centro de notificaciones en Mac
+/// y notify-send en Linux.
+pub fn notify(title: &str, text: &str) {
+    crate::log::line(&format!("Aviso: {title}"));
+    #[cfg(windows)]
+    imp::balloon(title, text);
+    #[cfg(target_os = "macos")]
+    {
+        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let script = format!("display notification \"{}\" with title \"{}\"", esc(text), esc(title));
+        let _ = std::process::Command::new("osascript").args(["-e", &script]).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("notify-send").args(["-i", "sdm-escritorio", title, text]).spawn();
+    }
+}
+
 /// Bloquea para siempre: o atiende el icono, o simplemente espera (la conexión va en su propio hilo).
 pub fn run() -> ! {
     imp::run();
@@ -59,6 +81,32 @@ mod imp {
     static ICON_ON: AtomicIsize = AtomicIsize::new(0);
     static ICON_OFF: AtomicIsize = AtomicIsize::new(0);
     static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+    static HWND_TRAY: AtomicIsize = AtomicIsize::new(0);
+    const ID_UPDATE: usize = 4;
+
+    /// Globo de aviso sobre el icono (Windows lo muestra como notificación).
+    pub fn balloon(title: &str, text: &str) {
+        use windows::Win32::UI::Shell::{NIF_INFO, NIIF_INFO};
+        for _ in 0..20 {
+            if HWND_TRAY.load(Ordering::Relaxed) != 0 { break; }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        let h = HWND_TRAY.load(Ordering::Relaxed);
+        if h == 0 { return; }
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: HWND(h as _),
+            uID: 1,
+            uFlags: NIF_INFO,
+            dwInfoFlags: NIIF_INFO,
+            ..Default::default()
+        };
+        let t: Vec<u16> = title.encode_utf16().take(63).collect();
+        let x: Vec<u16> = text.encode_utf16().take(255).collect();
+        nid.szInfoTitle[..t.len()].copy_from_slice(&t);
+        nid.szInfo[..x.len()].copy_from_slice(&x);
+        unsafe { let _ = Shell_NotifyIconW(NIM_MODIFY, &nid); }
+    }
     /// 0 = aún no dibujado, 1 = gris, 2 = color.
     static SHOWN: AtomicU8 = AtomicU8::new(0);
 
@@ -101,6 +149,9 @@ mod imp {
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(m, if on { MF_STRING } else { MF_STRING | MF_GRAYED }, ID_EDITOR, w!("Abrir el editor"));
             let _ = AppendMenuW(m, MF_STRING, ID_LOG, w!("Ver el registro"));
+            if crate::update::available() > 0 {
+                let _ = AppendMenuW(m, MF_STRING, ID_UPDATE, w!("⬆ Hay una versión nueva: descargar"));
+            }
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(m, MF_STRING, ID_QUIT, w!("Salir de SDM"));
             let mut pt = POINT::default();
@@ -112,6 +163,7 @@ mod imp {
             match cmd.0 as usize {
                 ID_EDITOR => super::open_editor(),
                 ID_LOG => super::open_log(),
+                ID_UPDATE => super::open_update_page(),
                 ID_QUIT => {
                     notify(hwnd, NIM_DELETE);
                     crate::log::line("Cerrada desde el icono");
@@ -163,6 +215,7 @@ mod imp {
                 return;
             };
             TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
+            HWND_TRAY.store(hwnd.0 as isize, Ordering::Relaxed);
             ICON_ON.store(make_icon(true), Ordering::Relaxed);
             ICON_OFF.store(make_icon(false), Ordering::Relaxed);
             notify(hwnd, NIM_ADD);
@@ -191,6 +244,7 @@ mod imp {
         static ITEM: RefCell<Option<Retained<NSStatusItem>>> = const { RefCell::new(None) };
         static STATUS: RefCell<Option<Retained<NSMenuItem>>> = const { RefCell::new(None) };
         static SHOWN: Cell<u8> = const { Cell::new(0) };
+        static UPDATE: RefCell<Option<Retained<NSMenuItem>>> = const { RefCell::new(None) };
     }
 
     define_class!(
@@ -209,6 +263,10 @@ mod imp {
             fn ver_registro(&self, _sender: Option<&AnyObject>) {
                 super::open_log();
             }
+            #[unsafe(method(actualizar:))]
+            fn actualizar(&self, _sender: Option<&AnyObject>) {
+                super::open_update_page();
+            }
             #[unsafe(method(salir:))]
             fn salir(&self, _sender: Option<&AnyObject>) {
                 crate::log::line("Cerrada desde el icono");
@@ -223,6 +281,12 @@ mod imp {
 
     /// Título del icono de la barra de menús: punto lleno con el móvil conectado, vacío si no.
     fn refresh() {
+        // «Hay una versión nueva» aparece en el menú en cuanto se detecta.
+        UPDATE.with(|u| {
+            if let Some(it) = u.borrow().as_ref() {
+                it.setHidden(crate::update::available() == 0);
+            }
+        });
         let on = super::connected();
         let want = if on { 2 } else { 1 };
         if SHOWN.with(|s| s.get()) == want {
@@ -265,6 +329,9 @@ mod imp {
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         add(&menu, "Abrir el editor", Some(sel!(abrirEditor:)), &target, mtm);
         add(&menu, "Ver el registro", Some(sel!(verRegistro:)), &target, mtm);
+        let upd = add(&menu, "⬆ Hay una versión nueva: descargar", Some(sel!(actualizar:)), &target, mtm);
+        upd.setHidden(true);
+        UPDATE.with(|u| *u.borrow_mut() = Some(upd));
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         add(&menu, "Salir de SDM", Some(sel!(salir:)), &target, mtm);
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
@@ -325,6 +392,13 @@ mod imp {
                 ksni::MenuItem::Separator,
                 StandardItem { label: "Abrir el editor".into(), enabled: self.on, activate: Box::new(|_| super::open_editor()), ..Default::default() }.into(),
                 StandardItem { label: "Ver el registro".into(), activate: Box::new(|_| super::open_log()), ..Default::default() }.into(),
+                StandardItem {
+                    label: "⬆ Hay una versión nueva: descargar".into(),
+                    visible: crate::update::available() > 0,
+                    activate: Box::new(|_| super::open_update_page()),
+                    ..Default::default()
+                }
+                .into(),
                 ksni::MenuItem::Separator,
                 StandardItem {
                     label: "Salir de SDM".into(),
@@ -356,13 +430,13 @@ mod imp {
                 }
             }
         };
-        let mut last = super::connected();
+        let mut last = (super::connected(), crate::update::available());
         loop {
             std::thread::sleep(Duration::from_secs(1));
-            let on = super::connected();
-            if on != last {
-                last = on;
-                handle.update(|t| t.on = on);
+            let now = (super::connected(), crate::update::available());
+            if now != last {
+                last = now;
+                handle.update(|t| t.on = now.0);
             }
         }
     }

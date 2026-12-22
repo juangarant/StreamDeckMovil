@@ -8,6 +8,16 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Versión nueva disponible (0 = ninguna). En Mac se queda hasta que se descarga a mano.
+static AVAILABLE: AtomicU32 = AtomicU32::new(0);
+pub const PAGE: &str = "https://github.com/juangarant/StreamDeckMovil/releases/tag/desktop-dev";
+
+pub fn available() -> u32 {
+    AVAILABLE.load(Ordering::Relaxed)
+}
+
 const BASE: &str = "https://github.com/juangarant/StreamDeckMovil/releases/download/desktop-dev/";
 
 /// Número de compilación (lo pone GitHub al compilar; 0 = compilada a mano: no se actualiza).
@@ -67,8 +77,13 @@ fn check() -> Result<(), String> {
         return Ok(());
     }
     crate::log::line(&format!("Actualización: hay una versión nueva ({} → {latest})", build()));
+    let first = AVAILABLE.swap(latest, Ordering::Relaxed) != latest;
     if cfg!(target_os = "macos") {
-        return Ok(()); // en Mac se actualiza descargando la app de nuevo
+        // En Mac se actualiza descargando la app de nuevo: se avisa (una vez por versión).
+        if first {
+            crate::tray::notify("Hay una versión nueva de SDM Escritorio", "Descárgala desde el menú del icono (arriba, en la barra de menús).");
+        }
+        return Ok(());
     }
     let asset = if cfg!(windows) { "sdm-escritorio-windows.exe" } else { "sdm-escritorio-linux" };
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -100,7 +115,7 @@ fn check() -> Result<(), String> {
     }
     crate::log::line(&format!("Actualización: instalada la versión {latest}; reiniciando"));
     // La nueva copia pide a esta que se cierre (por el puerto de control) y sigue ella.
-    Command::new(&exe).spawn().map_err(|e| e.to_string())?;
+    Command::new(&exe).arg("--actualizado").spawn().map_err(|e| e.to_string())?;
     std::thread::sleep(Duration::from_secs(5));
     std::process::exit(0);
 }
