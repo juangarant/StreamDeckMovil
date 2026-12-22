@@ -113,6 +113,10 @@ fun teclas() {
     setProp(HidOut, "fast", out); setProp(HidOut, "ready", true)
     fun send(os: String, t: String): Pair<List<String>, String?> { HidOut.os = os; val e = try { HidOut.text(t); null } catch (e: Exception) { e.message }; Thread.sleep(30); val b = ByteArray(inp.available()); inp.read(b); return String(b).trim().lines() to e }
     println(send("mac", "~").first); println(send("windows", "~").first); println(send("linux", "~").first)
+    // Páginas que salen solas: qué se ve al ir pasando por apps (≥ 0: su página; -1: no tiene) y al cambiar tú de página («t2»).
+    fun pasa(vararg v: Any): String { val a = AutoPage(); var p = 0; return v.joinToString("") { if (it is Int) a.next(p, it)?.let { n -> p = n } else p = it.toString().drop(1).toInt(); "$p" } }
+    val r = listOf(pasa(1, -1), pasa(1, 3, -1), pasa(1, "t2", -1), pasa(1, "t2", 3, -1), pasa(1, "t3", 3, -1), pasa(1, 1, -1, -1, 1, -1), pasa("t1", 1, -1), pasa(1, "t2", 1, -1))
+    check(r == listOf("10", "130", "122", "1232", "1333", "110010", "111", "1212"), "páginas automáticas: vuelve a la de antes, salvo si has cambiado tú", r)
     // El reloj sigue la zona horaria del móvil aunque se cambie con el panel abierto.
     val lo = Local(Ctx(File("teclas").apply { mkdirs() })); val dk = Deck.parse("""{"pages":[{"keys":[{"pos":0,"action":{"type":"clock"}}]}]}"""); val tz = java.util.TimeZone.getDefault()
     val h = listOf("GMT+1", "GMT+6").map { java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(it)); lo.states(dk)["0:0"]!!.icon!! }; java.util.TimeZone.setDefault(tz)

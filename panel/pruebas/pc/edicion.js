@@ -188,8 +188,8 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     await p.locator('#sheet input[type=file]').setInputFiles({ name: 'risa.mp3', mimeType: 'audio/mpeg', buffer: Buffer.alloc(2000, 7) }); await p.locator('#sheetLeft').click(); await p.waitForTimeout(900); await p.unroute('**/api/upload*');
     const g = await leer(); ck(g.pages[0].keys[0].action.actions[0].file === 'sonidos/risa.mp3' && !errs.length, 'volver atrás mientras sube un sonido no lo pierde', JSON.stringify(g.pages[0].keys[0].action) + (errs[0] || ''));
     const subir = (n, m) => p.request.post(U + 'api/upload?name=' + encodeURIComponent(n), { headers: { 'X-SDM': '1' }, data: Buffer.from(m) }).then(r => r.json()).then(r => r.file), baja = f => p.request.get(U + encodeURI(f)).then(r => r.text());
-    const f1 = await subir('audio.mp3', 'uno'), f2 = await subir('audio.mp3', 'dos'), f3 = await subir('audio.mp3', 'uno'), f4 = await subir('audio.mp3', 'dos'), f5 = await subir('語'.repeat(200) + '.mp3', 'x');
-    ck(f1 !== f2 && f3 === f1 && f4 === f2 && await baja(f1) === 'uno' && await baja(f2) === 'dos' && await baja(f5) === 'x', 'dos sonidos distintos con el mismo nombre no se pisan', [f1, f2, f3].join(', '));
+    const f1 = await subir('audio.mp3', 'uno'), f2 = await subir('audio.mp3', 'dos'), f3 = await subir('audio.mp3', 'uno'), f4 = await subir('audio.mp3', 'dos'), f5 = await subir('語'.repeat(200) + '.mp3', 'x'), f6 = await subir('語'.repeat(200) + '.mp3', 'y');
+    ck(f1 !== f2 && f3 === f1 && f4 === f2 && await baja(f1) === 'uno' && await baja(f2) === 'dos' && await baja(f5) === 'x' && await baja(f6) === 'y' && Buffer.byteLength(f6) < 190, 'dos sonidos distintos con el mismo nombre no se pisan', [f1, f2, f3].join(', '));
     await abrir(0); await p.locator('.steps button', { hasText: 'Editar' }).click(); await p.route('**/api/upload*', r => r.abort());
     await p.locator('#sheet input[type=file]').setInputFiles({ name: 'otro.mp3', mimeType: 'audio/mpeg', buffer: Buffer.alloc(2000, 7) }); await p.waitForTimeout(200); await p.unroute('**/api/upload*');
     ck(/No se ha podido subir/.test(await p.locator('#toast, .toast').first().innerText()), 'y si no se puede subir, lo dice');
@@ -198,6 +198,17 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     await poner([{ name: 'Inicio', keys: [tecla(0, media())] }]); await abrir(0); await p.locator('#f-label').click(); await p.keyboard.press('End'); await p.keyboard.type('X'); await p.waitForTimeout(100);
     await p.keyboard.press('Escape'); await p.keyboard.type('hola'); const a = (await leer()).pages[0].keys[0].label; await p.keyboard.press('Control+z'); const b = (await leer()).pages[0].keys[0].label;
     ck(a === 'T0X' && b === 'T0', 'cerrada la tecla con Escape, lo que se teclea ya no cambia su nombre, y Ctrl+Z deshace', a + ' → ' + b);
+  });
+  await caso('salir sin perder lo último', async () => {
+    const c2 = await b.newContext({ viewport: { width: 1200, height: 950 } }); await c2.addInitScript(() => { window.SDM = { close() { window.cerrado = true; }, page() {} }; }); const q = await c2.newPage();
+    await poner([{ name: 'Inicio', keys: [tecla(0, media())] }]); await q.goto(U + '?movil=1'); await q.waitForSelector('.key'); await q.waitForTimeout(150);
+    const fin = async hacer => { await q.evaluate(() => { window.cerrado = false; openKey(cfg.pages[0].keys[0]); }); await q.locator('#f-label').fill('N' + Date.now()); const v = await q.locator('#f-label').inputValue(); await q.evaluate(hacer); await q.waitForFunction(() => window.cerrado);
+      return (await (await q.request.get(U + 'api/config')).json()).pages[0].keys[0].label === v; };
+    ck(await fin(() => { closeSheet(); document.querySelector('#doneBtn').click(); }) && await fin(() => { sdmBack(); if (!sdmBack()) SDM.close(); }), 'en el móvil, «Listo» y «Atrás» guardan antes de salir lo que se acaba de escribir'); await c2.close();
+    const c3 = await b.newContext({ viewport: { width: 1200, height: 950 } }), r = await c3.newPage(); let avisos = 0; r.on('dialog', d => { avisos += d.type() === 'beforeunload'; d.dismiss(); }); await r.goto(U + '?movil=1'); await r.waitForSelector('.key'); await r.locator('.key').first().click();
+    await r.route('**/api/config', x => x.request().method() === 'PUT' ? x.abort() : x.continue()); await r.locator('#f-label').fill('Sin guardar'); await r.waitForTimeout(500); await r.close({ runBeforeUnload: true }); await p.waitForTimeout(500); const antes = avisos, sigue = !r.isClosed();
+    await r.unroute('**/api/config'); await r.waitForTimeout(3500); await r.close({ runBeforeUnload: true }); await p.waitForTimeout(500);
+    ck(antes === 1 && sigue && avisos === 1 && r.isClosed(), 'si se cierra el navegador con algo sin guardar (cable suelto), pregunta antes; si ya está guardado, no', antes + ' ' + avisos); await c3.close();
   });
   await caso('cambios en otro sitio', async () => {  // con una tecla abierta en el ordenador, se añade otra desde el móvil
     await poner([{ name: 'Inicio', keys: [tecla(0, media())] }]); await abrir(0);

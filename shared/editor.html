@@ -1741,11 +1741,23 @@ function drawSettings(keepScroll) {
   if (keepScroll) { body.scrollTop = scroll; if (fid) { const f = document.getElementById(fid); f && f.focus(); } }
 }
 $("#settingsBtn").onclick = openSettings;
-if (window.SDM) $("#doneBtn").onclick = () => SDM.close(); else $("#doneBtn").remove(); // en el ordenador no hay a dónde volver
+// Antes de salir se guarda lo último: al cerrarse la página ya no daría tiempo.
+async function leave() {
+  const t = Date.now(); if (saveTimer) { clearTimeout(saveTimer); flush(); }
+  while ((dirty || saving) && Date.now() - t < 1500) await new Promise(ok => setTimeout(ok, 20));
+  SDM.close();
+}
+if (window.SDM) $("#doneBtn").onclick = leave;
+else {
+  $("#doneBtn").remove(); // en el ordenador no hay a dónde volver
+  // Si se cierra la pestaña con algo sin guardar (el cable está suelto), el navegador pregunta antes.
+  addEventListener("beforeunload", e => { if (!dirty && !saving) return; if (saveTimer) { clearTimeout(saveTimer); flush(); } e.preventDefault(); e.returnValue = ""; });
+}
 // Botón «Atrás» del móvil: cierra la hoja, luego la carpeta; si no hay nada abierto, sale del editor.
 window.sdmBack = () => {
   if ($("#sheet").classList.contains("open")) { if (editingStep) $("#sheetLeft").click(); else closeSheet(); return true; }
   if (isFolderPage(page)) { closeFolderEditor(); return true; }
+  if (window.SDM && (dirty || saving)) { leave(); return true; }
   return false;
 };
 $("#undo").onclick = undo; $("#redo").onclick = redo;

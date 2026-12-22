@@ -280,7 +280,7 @@ class MainActivity : Activity() {
         Obs.poke() // las teclas nuevas de OBS enseñan ya su estado
         updateWatch()
         thread(isDaemon = true) { AgentLink.sendSounds() }
-        main.post { view.deck = d; if (moved) profileReturn = -1; applyBrightness(d); applyBar(); refreshStates() }
+        main.post { view.deck = d; if (moved) autoPage.reset(); applyBrightness(d); applyBar(); refreshStates() }
     }
 
     private fun editorApi() = object : EditorServer.Api {
@@ -523,8 +523,7 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------- perfiles automáticos
-    /** Página a la que volver cuando se deja de usar la app de un perfil. */
-    private var profileReturn = -1
+    private val autoPage = AutoPage()
 
     /** Páginas con perfil: "perfil": ["obs64", "photoshop", …] (apps del ordenador). */
     private fun profilePage(app: String): Int {
@@ -548,20 +547,7 @@ class MainActivity : Activity() {
         AgentLink.setWatch(apps.filter { it.isNotEmpty() })
     }
 
-    private fun autoProfile(app: String) {
-        val target = profilePage(app)
-        if (target >= 0) {
-            if (target != view.page) {
-                if (profileReturn < 0) profileReturn = view.page
-                view.showPage(target)
-            }
-        } else if (profileReturn >= 0) {
-            // Ya no estás en la app del perfil: vuelve a la página en la que estabas.
-            val back = profileReturn
-            profileReturn = -1
-            view.showPage(back)
-        }
-    }
+    private fun autoProfile(app: String) { autoPage.next(view.page, profilePage(app))?.let { view.showPage(it) } }
 
     private fun applyBar() {
         view.showBar = cfg().optBoolean("barra", true)

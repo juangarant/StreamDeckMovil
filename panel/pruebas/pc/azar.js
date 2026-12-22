@@ -62,4 +62,4 @@ const revisa = () => {
     await p.evaluate(() => closeSheet()); await p.waitForTimeout(1500); const ig = await p.evaluate(async () => JSON.stringify(await (await fetch('/api/config')).json()) === JSON.stringify(cfg)); ck(ig || fallo, 'y lo guardado en el móvil es lo que se ve');
   }
   console.log(mal ? 'HAY FALLOS' : 'TODO CORRECTO'); await b.close(); process.exit(mal ? 1 : 0);
-})();
+})().catch(e => { console.log('  ✗ excepción', e.message.slice(0, 500)); process.exit(1); });

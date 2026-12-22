@@ -182,7 +182,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
                 // Sonido para una tecla: se guarda en el móvil (files/sonidos) y suena en el ordenador.
                 val q = req[1].substringAfter("?", "")
                 val raw = q.split("&").firstOrNull { it.startsWith("name=") }?.substringAfter("=") ?: "sonido"
-                val name = java.net.URLDecoder.decode(raw, "UTF-8").substringAfterLast('/').substringAfterLast('\\').takeLast(80)
+                val name = java.net.URLDecoder.decode(raw, "UTF-8").substringAfterLast('/').substringAfterLast('\\').takeLast(170)
+                    .let { n -> generateSequence(n) { it.drop(1) }.first { it.toByteArray().size <= 170 } } // SDM Escritorio admite 180
                     .replace(Regex("[^\\p{L}\\p{N}_. ()-]"), "_").trim(' ', '.').ifBlank { "sonido" }
                 val dir = java.io.File(ctx.filesDir, "sonidos").apply { mkdirs() }
                 // Se escribe aparte y se cambia de golpe: nunca queda un sonido a medias.

@@ -96,6 +96,24 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String,
     }
 }
 
+/** Páginas que salen solas al usar una app del ordenador: a cuál cambiar y cuándo volver a la de antes. */
+class AutoPage {
+    private var back = -1
+    private var shown = -1
+
+    fun reset() { back = -1 }
+
+    /** [page]: la que se ve. [target]: la de la app que hay delante (-1 = no tiene). Devuelve a cuál cambiar, o null. */
+    fun next(page: Int, target: Int): Int? {
+        if (page != shown) back = -1 // te has ido tú a otra: ya no se vuelve a la de antes
+        if (target < 0) return back.takeIf { it >= 0 }.also { back = -1 }
+        shown = target
+        if (target == page) return null
+        if (back < 0) back = page
+        return target
+    }
+}
+
 /** La "memoria": la última configuración recibida se guarda en el móvil y sobrevive a reinicios. */
 object Store {
     private const val NAME = "layout.json"
