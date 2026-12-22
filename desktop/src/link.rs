@@ -1,6 +1,6 @@
 //! Conexión con el móvil por la red del cable. Es la app la que llama al móvil (192.168.77.1:7881):
 //! así no abre ningún puerto hacia fuera y el firewall no pregunta. Si el móvil no está enchufado, mira
-//! cada segundo y medio si ya lo está (sin tráfico: no gasta nada).
+//! cada segundo si ya lo está (sin tráfico: no gasta nada).
 //!
 //! Mensajes: una línea JSON por mensaje. El móvil pide («t» + «id») y la app responde con «reply».
 
@@ -61,8 +61,8 @@ pub fn run_forever() -> ! {
         } else {
             fails = 0;
         }
-        // Cada 1,5 s; solo si hay cable pero el móvil no contesta muchas veces, cada 5 s.
-        std::thread::sleep(Duration::from_millis(if fails < 10 { 1500 } else { 5000 }));
+        // Cada segundo; solo si hay cable pero el móvil no contesta muchas veces, cada 5 s.
+        std::thread::sleep(Duration::from_millis(if fails < 10 { 1000 } else { 5000 }));
     }
 }
 

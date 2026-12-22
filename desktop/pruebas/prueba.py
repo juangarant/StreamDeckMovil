@@ -178,7 +178,7 @@ measure("lista de aplicaciones (ms)", f"{ms:.0f}", 1500)
 names = {a["name"]: a["id"] for a in apps}
 check(len(apps) >= (15 if SYS != "linux" else 0) and all(a["id"] and a["name"] for a in apps), "lista de aplicaciones", len(apps))
 print("   ", ", ".join(sorted(names)[:60]))
-if SYS == "mac": check(any(n in names for n in ("Safari",)) and "Finder" in names and not any(n.endswith(".app") for n in names), "están Safari y Finder, sin «.app»")
+if SYS == "mac": check(any(n in names for n in ("Safari",)) and "Finder" in names and not any(n.endswith(".app") for n in names), "están Safari y Finder, sin «.app»"); check("Calculadora" in names, "con sus nombres en español", [n for n in names if n[:3] in ("Cal", "Edi", "Not")])
 
 print("— Abrir aplicaciones y saber cuál está delante")
 ph.send(t="watch", on=True); time.sleep(0.5)

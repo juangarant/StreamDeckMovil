@@ -20,15 +20,29 @@ object HostDetect {
     /** Se llama cuando un ordenador acaba de detectar el móvil (al enchufarlo). */
     var onConnected: (() -> Unit)? = null
 
+    @Volatile private var confirmedAt = 0L
+
+    /** El sistema lo ha dicho el propio ordenador (SDM Escritorio, o al pedir su dirección de red): manda esto. */
+    @Synchronized fun confirm(os: String) {
+        if (os !in setOf("windows", "mac", "linux")) return
+        confirmedAt = android.os.SystemClock.elapsedRealtime()
+        if (os == host) return
+        Diag.log("Ordenador: $os (lo dice él)")
+        host = os
+        try { file?.writeText(os) } catch (_: Exception) {}
+    }
+
     fun init(ctx: Context) {
         file = File(ctx.filesDir, "ordenador_detectado")
         host = try { file!!.readText().trim() } catch (_: Exception) { "" }
     }
 
+    private val newAddress = Regex("Set Address|bRequest 05", RegexOption.IGNORE_CASE)
+
     /** Una línea del registro del kernel. */
     @Synchronized fun line(l: String) {
         // Una nueva dirección = el ordenador empieza a detectar el USB desde cero.
-        if (Regex("Set Address|bRequest 05", RegexOption.IGNORE_CASE).containsMatchIn(l)) lines.clear()
+        if (newAddress.containsMatchIn(l)) lines.clear()
         if (lines.size < 400) lines.add(l)
     }
 
@@ -41,7 +55,9 @@ object HostDetect {
             all.take(40).joinToString("\n"))
         HidOut.releaseAll()
         onConnected?.invoke()
-        if (guess.isNotEmpty() && guess != host) {
+        // Lo que diga el propio ordenador vale más que esta suposición.
+        val sure = confirmedAt != 0L && android.os.SystemClock.elapsedRealtime() - confirmedAt < 60_000
+        if (guess.isNotEmpty() && guess != host && !sure) {
             host = guess
             try { file?.writeText(guess) } catch (_: Exception) {}
         }

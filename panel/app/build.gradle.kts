@@ -11,7 +11,7 @@ android {
         applicationId = "org.sdm.panel"
         minSdk = 26
         targetSdk = 34
-        // En GitHub cada compilación sube el número de versión; así SDM Hub sabe si hay una nueva.
+        // En GitHub cada compilación sube el número de versión; así el móvil sabe si hay una nueva.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.plus(100) ?: 2
         versionName = "0.8.0"
     }
@@ -29,9 +29,16 @@ android {
 
     buildTypes {
         getByName("debug") { signingConfig = signingConfigs.getByName("debug") }
+        // La que se publica: no se puede depurar desde fuera y Android la optimiza (la de depuración, no).
+        // Misma clave que siempre: se instala encima sin perder nada.
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = false
+        }
     }
+    lint { checkReleaseBuilds = false }
 
-    // El editor y el script del teclado USB se comparten con SDM Hub (carpeta shared/ del repositorio).
+    // El editor y el script del teclado USB están en la carpeta shared/ del repositorio.
     sourceSets["main"].assets.srcDirs("src/main/assets", "../../shared")
 
     compileOptions {

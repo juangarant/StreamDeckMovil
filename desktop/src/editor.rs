@@ -1,10 +1,10 @@
 //! El editor del móvil en http://localhost:7880. Los navegadores marcan «No es seguro» cualquier web sin
 //! certificado, menos las de este mismo ordenador (localhost). Aquí solo se pasan los datos, tal cual,
 //! entre el navegador y el móvil por el cable: el móvil sigue comprobando que las peticiones sean de su
-//! propia página. Solo escucha en 127.0.0.1: nadie de la red puede entrar.
+//! propia página. Solo escucha en este ordenador: nadie de la red puede entrar.
 
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -27,31 +27,46 @@ pub fn start() {
             if i > 0 {
                 std::thread::sleep(Duration::from_millis(500));
             }
-            TcpListener::bind(("127.0.0.1", PORT)).ok()
+            TcpListener::bind((Ipv4Addr::LOCALHOST, PORT)).ok()
         });
         let Some(l) = listener else {
             crate::log::line("Editor: el puerto 7880 está ocupado; se abrirá en http://192.168.77.1");
             return;
         };
-        READY.store(true, Ordering::Relaxed);
-        for c in l.incoming() {
-            let Ok(c) = c else {
-                std::thread::sleep(Duration::from_millis(50)); // p. ej. demasiados archivos abiertos
-                continue;
-            };
-            if OPEN.fetch_add(1, Ordering::Relaxed) >= MAX_OPEN {
-                OPEN.fetch_sub(1, Ordering::Relaxed);
-                continue;
+        // «localhost» también es ::1, y muchos navegadores lo prueban antes. Si no es nuestro, no se usa.
+        match TcpListener::bind((Ipv6Addr::LOCALHOST, PORT)) {
+            Ok(l6) => {
+                let _ = std::thread::Builder::new().name("sdm-editor-6".into()).spawn(move || accept(l6));
             }
-            let ok = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
-                serve(c);
-                OPEN.fetch_sub(1, Ordering::Relaxed);
-            });
-            if ok.is_err() {
-                OPEN.fetch_sub(1, Ordering::Relaxed);
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                crate::log::line("Editor: otro programa usa el puerto 7880; se abrirá en http://192.168.77.1");
+                return;
             }
+            Err(_) => {} // este ordenador no tiene IPv6
         }
+        READY.store(true, Ordering::Relaxed);
+        accept(l);
     });
+}
+
+fn accept(l: TcpListener) {
+    for c in l.incoming() {
+        let Ok(c) = c else {
+            std::thread::sleep(Duration::from_millis(50)); // p. ej. demasiados archivos abiertos
+            continue;
+        };
+        if OPEN.fetch_add(1, Ordering::Relaxed) >= MAX_OPEN {
+            OPEN.fetch_sub(1, Ordering::Relaxed);
+            continue;
+        }
+        let ok = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
+            serve(c);
+            OPEN.fetch_sub(1, Ordering::Relaxed);
+        });
+        if ok.is_err() {
+            OPEN.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
 }
 
 fn serve(mut browser: TcpStream) {

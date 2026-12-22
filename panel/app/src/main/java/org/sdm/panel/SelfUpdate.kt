@@ -336,7 +336,7 @@ object SelfUpdate {
         val reader = thread(isDaemon = true) { try { out.append(p.inputStream.bufferedReader().readText()) } catch (_: Exception) {} }
         if (!p.waitFor(timeoutS, java.util.concurrent.TimeUnit.SECONDS)) {
             p.destroyForcibly()
-            Diag.log("Root no respondió en $timeoutS s: $cmd")
+            Diag.log("Root no respondió en $timeoutS s: ${cmd.split(' ').take(3).joinToString(" ")}…") // sin el resto: puede llevar la clave del wifi
             throw IllegalStateException("el permiso de root no respondió")
         }
         reader.join(1000)

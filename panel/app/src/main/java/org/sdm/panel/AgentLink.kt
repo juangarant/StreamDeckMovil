@@ -72,21 +72,37 @@ object AgentLink {
         }
     }
 
+    /** Una línea (o null si se cierra). Con tope: algo que no sea la app no puede llenar la memoria del móvil. */
+    private fun readLine(i: java.io.InputStream, buf: java.io.ByteArrayOutputStream): String? {
+        buf.reset()
+        while (true) {
+            val c = i.read()
+            if (c < 0) return null
+            if (c == '\n'.code) return buf.toString("UTF-8")
+            if (buf.size() >= 2 * 1024 * 1024) return null
+            buf.write(c)
+        }
+    }
+
     private fun serve(s: Socket) {
         try {
             s.tcpNoDelay = true
             s.soTimeout = 35_000
             val w = BufferedWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8))
             synchronized(lock) { writer = w }
-            s.getInputStream().bufferedReader(Charsets.UTF_8).forEachLine { line ->
-                if (line.isBlank()) return@forEachLine
-                val m = try { JSONObject(line) } catch (_: Exception) { return@forEachLine }
+            val inp = java.io.BufferedInputStream(s.getInputStream(), 32 * 1024)
+            val buf = java.io.ByteArrayOutputStream()
+            while (true) {
+                val line = readLine(inp, buf) ?: break
+                val m = try { JSONObject(line) } catch (_: Exception) { continue }
                 when (m.optString("t")) {
                     "hello" -> {
                         os = m.optString("os"); version = m.optString("version"); build = m.optInt("build")
                         connected = true
                         Diag.log("SDM Escritorio conectado ($os, v$version)")
+                        HostDetect.confirm(os)
                         send(JSONObject().put("t", "watch").put("on", watch))
+                        sendSounds()
                     }
                     "reply" -> waiting[m.optString("id")]?.offer(m)
                     "active" -> onActive?.invoke(m.optString("app"), m.optString("name"))
@@ -124,6 +140,16 @@ object AgentLink {
         val r = request(m, timeoutMs) ?: throw IllegalStateException("SDM Escritorio no responde")
         if (r.has("error")) throw IllegalStateException(r.optString("error"))
         return r
+    }
+
+    /** Sonidos de las teclas (los da la pantalla principal). */
+    var sounds: (() -> org.json.JSONArray)? = null
+
+    /** Manda la lista de sonidos: la app los copia ya y así la primera pulsación suena al instante. */
+    fun sendSounds() {
+        if (!connected) return
+        val l = try { sounds?.invoke() } catch (_: Exception) { null } ?: return
+        send(JSONObject().put("t", "sounds").put("files", l))
     }
 
     /** Vigilar la app activa solo si hay perfiles automáticos (si no, el ordenador no gasta nada en ello). */

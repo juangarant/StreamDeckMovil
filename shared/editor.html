@@ -1458,6 +1458,10 @@ function drawSettings(keepScroll) {
   if (PHONE) body.append(h("div", { class: "section" }, h("label", {}, "Barra de estado"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", { class: "grow" }, "Mostrar arriba lo de OBS: directo, grabación, fps, fotogramas perdidos, bitrate y CPU"),
       h("input", { type: "checkbox", class: "toggle", checked: cfg.barra !== false, onchange: e => change(() => { if (e.target.checked) delete cfg.barra; else cfg.barra = false; }) })))));
+  if (PHONE && cfg.pages.filter(q => !q.folder).length > 1) body.append(h("div", { class: "section" }, h("label", {}, "Cambiar de página con dos dedos"), h("div", { class: "card" },
+    h("div", { class: "row" }, h("span", { class: "grow" }, "Deslizar con dos dedos en el móvil"),
+      h("input", { type: "checkbox", class: "toggle", checked: cfg.gesto_paginas !== false, onchange: e => change(() => { if (e.target.checked) delete cfg.gesto_paginas; else cfg.gesto_paginas = false; }) }))),
+    h("p", { class: "note" }, "Si lo quitas, las teclas responden un poco antes (no tienen que esperar por si llega el segundo dedo). Las pestañas de abajo siguen cambiando de página.")));
   if (PHONE) {
     const ss = cfg.salvapantallas ?? 10;
     body.append(h("div", { class: "section" }, h("label", {}, "Salvapantallas"), h("div", { class: "card" },
@@ -1473,6 +1477,14 @@ function drawSettings(keepScroll) {
       h("select", { onchange: e => { const v = e.target.value; change(() => { if (v === "auto") delete cfg.ordenador; else cfg.ordenador = v; }); system = { mac: "Darwin", windows: "Windows", linux: "Linux" }[v === "auto" ? detected : v] || ""; drawSettings(true); } },
         pcs.map(([v, n]) => h("option", { value: v, selected: (cfg.ordenador || (detected !== null ? "auto" : "windows")) === v }, n))))),
     h("p", { class: "note" }, "Sirve para escribir bien los símbolos del texto y usar ⌘ en los atajos de Mac." + (detected !== null ? " Con «Detectar solo», el móvil lo averigua cada vez que lo enchufas a un ordenador." : ""))));
+  // macOS no conoce este teclado: la primera vez abre un asistente que pide pulsar dos teclas. Las pulsa el móvil.
+  if (PHONE && system === "Darwin") {
+    const tecla = k => async () => { const r = await api("POST", "/api/test", { type: "hotkey", keys: k }).catch(() => ({ error: "el móvil no responde" })); toast(r.ok ? "Tecla enviada al Mac ✓" : "⚠️ " + r.error); };
+    body.append(h("div", { class: "section" }, h("label", {}, "Asistente de teclado del Mac"),
+      h("p", { class: "note" }, "La primera vez, el Mac puede abrir una ventana para «identificar el teclado». Pulsa Continuar en ella y, cuando te pida cada tecla, toca aquí el botón. Al final elige ISO (europeo). Así salen bien < > º ª y \\."),
+      h("button", { class: "btn", onclick: tecla("<") }, "Tecla a la derecha de la mayúscula izquierda"),
+      h("button", { class: "btn", onclick: tecla("-") }, "Tecla a la izquierda de la mayúscula derecha")));
+  }
   const o = cfg.obs || (cfg.obs = { host: "localhost", port: 4455, password: "" });
   body.append(h("div", { class: "section" }, h("label", {}, "OBS"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", {}, "Equipo"), h("input", { id: "s-host", type: "text", value: o.host || "localhost", oninput: e => change(() => { o.host = e.target.value; }, "oh") })),

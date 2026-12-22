@@ -10,7 +10,10 @@ import kotlin.concurrent.thread
  * Necesita root (Magisk): la app abre un `su` y por él activa el teclado y envía cada pulsación.
  */
 object HidOut {
-    private const val D = "/data/local/tmp/sdm"
+    /** Carpeta de trabajo de lo que se ejecuta con root: solo root puede escribir en ella. */
+    private const val D = "/data/adb/sdm"
+    /** La que se usaba antes (también podía escribir en ella adb): se limpia. */
+    private const val OLD = "/data/local/tmp/sdm"
     private const val CTRL = 0x01; private const val SHIFT = 0x02; private const val ALT = 0x04
     private const val GUI = 0x08; private const val ALTGR = 0x40
 
@@ -42,10 +45,11 @@ object HidOut {
         private set
     @Volatile var problem = "Iniciando…"
         private set
-    /** Ordenador de destino: cambia los símbolos del texto (Opción en Mac, AltGr en Windows/Linux). */
-    @Volatile var mac = false
-        set(v) { if (field != v) { field = v; layout = spanish(v) } }
-    private var layout = spanish(false)
+    /** Ordenador de destino ("mac", "windows", "linux"): cambia los símbolos del texto y algunos atajos. */
+    @Volatile var os = ""
+        set(v) { if (field != v) { layout = spanish(v); field = v } }
+    val mac get() = os == "mac"
+    @Volatile private var layout = spanish("")
     private var proc: Process? = null
     private var out: OutputStream? = null
     private var paths = mapOf("kbd" to "/dev/hidg0", "media" to "/dev/hidg1")
@@ -63,6 +67,12 @@ object HidOut {
     private const val TRACE_READ = "if [ -n \"\$I\" ]; then grep -v '^#' \$I/trace | sed 's/^/__TR__ /'; echo > \$I/trace; echo __TREND__; fi\n"
     @Volatile private var batchLines = false
 
+    private const val HEX = "0123456789abcdef"
+    private fun hexOf(b: ByteArray): String {
+        val c = CharArray(b.size * 2)
+        for (i in b.indices) { val v = b[i].toInt() and 0xFF; c[i * 2] = HEX[v shr 4]; c[i * 2 + 1] = HEX[v and 15] }
+        return String(c)
+    }
     private fun hex(s: String) = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
 
     /** Activa el teclado USB en segundo plano (idempotente; se puede llamar a menudo). */
@@ -96,7 +106,8 @@ object HidOut {
         val p = ProcessBuilder("su").redirectErrorStream(true).start()
         val w = p.outputStream
         w.write(TRACE_ON.toByteArray())
-        w.write(("mkdir -p $D && cp ${dir.absolutePath}/* $D/ && SDM_NET=1 SDM_FORCE=${if (force) 1 else 0} sh $D/hid_setup.sh 2>&1; echo __FIN__\n").toByteArray())
+        w.write(("mkdir -p $D && chmod 700 $D && { [ ! -d $OLD ] || { kill \$(cat $OLD/dhcp.pid) 2>/dev/null; rm -rf $OLD; }; }; " +
+            "cp ${dir.absolutePath}/* $D/ && SDM_DIR=$D SDM_NET=1 SDM_FORCE=${if (force) 1 else 0} sh $D/hid_setup.sh 2>&1; echo __FIN__\n").toByteArray())
         w.flush()
         val reader = p.inputStream.bufferedReader()
         val found = HashMap<String, String>()
@@ -127,6 +138,7 @@ object HidOut {
                     if (it.contains("__OK__")) { errors = 0; return@forEachLine }
                     if (it.startsWith("__TR__ ")) { batchLines = true; HostDetect.line(it.substring(7)); return@forEachLine }
                     if (it == "__TREND__") { HostDetect.endBatch(batchLines); batchLines = false; return@forEachLine }
+                    if (it.startsWith("__SO__ ")) { HostDetect.confirm(it.substring(7).trim()); return@forEachLine }
                     if (it.isNotBlank()) Diag.log("su: $it")
                     if (it.contains("__GONE__")) { ready = false; problem = "El teclado USB se ha reiniciado" }
                     if (it.contains("__ERR__")) writeFailed(it)
@@ -221,7 +233,8 @@ object HidOut {
 
     /** Si Android quita la red USB o su dirección, se vuelve a activar todo. */
     private fun netCheck(): String = if (netIf.isEmpty()) "" else
-        "ip addr show $netIf 2>/dev/null | grep -q 192.168.77.1 || echo __GONE__\n"
+        "ip addr show $netIf 2>/dev/null | grep -q 192.168.77.1 || echo __GONE__\n" +
+        "[ -f $D/so ] && { echo \"__SO__ \$(cat $D/so)\"; rm -f $D/so; }\n" // sistema del ordenador (lo apunta RootDhcp)
 
     /** Servidor DHCP (con root) para que el ordenador reciba 192.168.77.2 al enchufar. */
     private fun startDhcp(ctx: Context, iface: String) {
@@ -229,7 +242,7 @@ object HidOut {
         // Se para el anterior por su número de proceso (guardado en dhcp.pid), no por su nombre:
         // buscarlo por nombre encontraba también esta misma orden y la mataba antes de arrancarlo.
         val cmd = "kill \$(cat $D/dhcp.pid 2>/dev/null) 2>/dev/null; " +
-            "CLASSPATH=$apk nohup app_process /system/bin org.sdm.panel.RootDhcp $iface > $D/dhcp.log 2>&1 < /dev/null & " +
+            "CLASSPATH=$apk nohup app_process /system/bin org.sdm.panel.RootDhcp $iface $D/so > $D/dhcp.log 2>&1 < /dev/null & " +
             "echo \$! > $D/dhcp.pid"
         thread(isDaemon = true) {
             try {
@@ -253,11 +266,12 @@ object HidOut {
      * Cada informe se escribe con un límite de 2 s: si el ordenador no lo recoge (p. ej. está suspendido),
      * no bloquea las pulsaciones siguientes y queda anotado en el registro. pause = pausa entre pulsar y soltar.
      */
-    private fun write(dev: String, reports: List<ByteArray>, pause: Boolean = false) {
+    private fun write(dev: String, reports: List<ByteArray>, pause: Boolean = false, secret: Boolean = false) {
         val sb = StringBuilder()
         val path = paths[dev] ?: return
-        val hexes = reports.map { r -> r.joinToString("") { String.format("%02x", it.toInt() and 0xFF) } }
-        Diag.log("$dev ${hexes.joinToString(" ")}")
+        val hexes = reports.map { hexOf(it) }
+        // Lo que se escribe con una tecla de texto puede ser una contraseña: no se apunta.
+        Diag.log(if (secret) "$dev texto (${reports.size} informes)" else "$dev ${hexes.joinToString(" ")}")
         // Escritor rápido: cada informe directo al teclado USB.
         fast?.let { f ->
             val cmd = StringBuilder()
@@ -268,11 +282,11 @@ object HidOut {
             if (pause && i > 0) sb.append("sleep 0.03\n")
             // Sin ordenador no se toca el teclado USB: escribir mientras Android desmonta el USB (al
             // desenchufar) puede colgar el núcleo de este móvil. RootHid hace la misma comprobación.
-            sb.append("if ! grep -q '^configured' /sys/class/udc/*/state; then echo '__ERR__ $dev $NO_HOST'; else ")
+            sb.append("if ! grep -qE '^(configured|suspended)' /sys/class/udc/*/state; then echo '__ERR__ $dev $NO_HOST'; else ")
             sb.append("timeout 1 sh -c \"printf '")
             for (b in r) sb.append('\\').append(String.format("%03o", b.toInt() and 0xFF))
             sb.append("' > ").append(path).append("\" 2>/dev/null && echo __OK__ || echo \"__ERR__ $dev ")
-            sb.append(r.joinToString("") { String.format("%02x", it.toInt() and 0xFF) }).append("\"; fi\n")
+            sb.append(if (secret) "texto" else hexOf(r)).append("\"; fi\n")
         }
         synchronized(lock) {
             val o = out ?: throw IllegalStateException("teclado USB no activo")
@@ -322,17 +336,25 @@ object HidOut {
         write("media", listOf(byteArrayOf((u and 0xFF).toByte(), (u shr 8).toByte()), ByteArray(2)), pause = true)
     }
     fun text(t: String) {
+        val map = layout
         val reports = ArrayList<ByteArray>()
-        for (ch in t) {
-            val seq = layout[ch.toString()] ?: continue
+        val missing = LinkedHashSet<String>()
+        var i = 0
+        while (i < t.length) {
+            val n = Character.charCount(t.codePointAt(i))
+            val ch = t.substring(i, i + n)
+            i += n
+            val seq = map[ch]
+            if (seq == null) { if (ch != "\r") missing.add(ch); continue }
             for ((m, c) in seq) { reports.add(kbd(m, listOf(c))); reports.add(kbd(0)) }
         }
-        write("kbd", reports)
+        if (reports.isNotEmpty()) write("kbd", reports, secret = true)
+        if (missing.isNotEmpty()) throw IllegalStateException("un teclado no puede escribir: ${missing.joinToString(" ")}")
     }
 
     /** Carácter → pulsaciones (modificadores, tecla) con el teclado en español (España). */
-    private fun spanish(mac: Boolean): Map<String, List<Pair<Int, Int>>> {
-        val ag = if (mac) ALT else ALTGR
+    private fun spanish(os: String): Map<String, List<Pair<Int, Int>>> {
+        val ag = if (os == "mac") ALT else ALTGR
         val m = HashMap<String, List<Pair<Int, Int>>>()
         for ((name, code) in KEYS) if (name.length == 1) {
             m[name] = listOf(0 to code)
@@ -348,8 +370,14 @@ object HidOut {
             "<" to (0 to 0x64), ">" to (SHIFT to 0x64), "º" to (0 to 0x35), "ª" to (SHIFT to 0x35),
             "\\" to (ag to 0x35), "|" to (ag to 0x1E), "@" to (ag to 0x1F), "#" to (ag to 0x20),
             "€" to (ag to 0x08), "¬" to (ag to 0x23), "[" to (ag to 0x2F), "]" to (ag to 0x30),
-            "{" to (ag to 0x34), "}" to (ag to 0x31), "~" to (if (mac) ag to 0x33 else ag to 0x21))
+            "{" to (ag to 0x34), "}" to (ag to 0x31))
         for ((c, k) in simple) m[c] = listOf(k)
+        // «~»: en Mac y Windows es una tecla muerta (necesita un espacio detrás); en Linux sale sola.
+        m["~"] = when (os) {
+            "mac" -> listOf(ag to 0x33, 0 to 0x2C)
+            "windows" -> listOf(ag to 0x21, 0 to 0x2C)
+            else -> listOf(ag to 0x21)
+        }
         val dead = listOf((0 to 0x34) to "áéíóú", (0 to 0x2F) to "àèìòù", (SHIFT to 0x34) to "äëïöü", (SHIFT to 0x2F) to "âêîôû")
         for ((d, vowels) in dead) vowels.forEachIndexed { i, v ->
             val base = KEYS["aeiou"[i].toString()]!!

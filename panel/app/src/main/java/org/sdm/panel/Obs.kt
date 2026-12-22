@@ -53,7 +53,7 @@ object Obs {
     /** La red del cable acaba de (re)activarse: se reconecta con OBS ya, sin esperar a los reintentos. */
     fun kick() {
         soundReady = false
-        thread(isDaemon = true) { main.reset(); bg.reset(); th.reset(); poke() }
+        thread(isDaemon = true) { bg.reset(); poke(); main.reset(); th.reset() }
     }
 
     /** Nombre de la fuente de sonidos en OBS: que se vea claro qué es y quién la ha creado. */
@@ -156,6 +156,7 @@ object Obs {
             if (quick && System.currentTimeMillis() < downUntil) throw IllegalStateException(problem.ifEmpty { "OBS no disponible" })
             synchronized(lock) {
                 for (attempt in 1..2) {
+                    val fresh = conn == null // recién abierta: si falla, reintentar sería esperar dos veces
                     try {
                         if (conn == null) { conn = open(cfg, 0); connected = true; problem = "" }
                         val c = conn!!
@@ -177,7 +178,7 @@ object Obs {
                         throw e
                     } catch (e: Exception) {
                         close()
-                        if (attempt == 2) {
+                        if (fresh || attempt == 2) {
                             problem = e.message ?: e.toString()
                             downUntil = System.currentTimeMillis() + 2000
                             throw IllegalStateException("OBS no responde por el cable ($problem)")
@@ -213,7 +214,7 @@ object Obs {
         var host = ""; var port = 0
         var err: Exception? = null
         for ((h, p) in targets(cfg)) {
-            try { s = Socket(); s.connect(InetSocketAddress(h, p), 1500); host = h; port = p; err = null; break }
+            try { s = Socket(); s.connect(InetSocketAddress(h, p), if (h == PC) 700 else 1500); host = h; port = p; err = null; break }
             catch (e: Exception) { err = e; try { s.close() } catch (_: Exception) {} }
         }
         err?.let { throw IllegalStateException(if (it.message?.contains("ECONNREFUSED") == true)
@@ -252,7 +253,8 @@ object Obs {
 
     /** Una conexión WebSocket mínima (texto, con máscara, ping/pong y fragmentos). */
     private class Conn(val sock: Socket) {
-        val inp: InputStream = sock.getInputStream()
+        private val random = SecureRandom()
+        val inp: InputStream = java.io.BufferedInputStream(sock.getInputStream(), 32 * 1024)
         val out: OutputStream = sock.getOutputStream()
 
         fun close() { try { sock.close() } catch (_: Exception) {} }
@@ -277,21 +279,28 @@ object Obs {
                 data.size < 65536 -> { f.write(0x80 or 126); f.write(data.size shr 8); f.write(data.size and 0xFF) }
                 else -> { f.write(0x80 or 127); for (i in 7 downTo 0) f.write(((data.size.toLong() shr (8 * i)) and 0xFF).toInt()) }
             }
-            val mask = ByteArray(4).also { SecureRandom().nextBytes(it) }
+            val mask = ByteArray(4).also { random.nextBytes(it) }
             f.write(mask)
             for (i in data.indices) f.write(data[i].toInt() xor mask[i % 4].toInt())
             synchronized(this) { out.write(f.toByteArray()); out.flush() }
         }
 
-        fun recv(): String {
+        /** Como [recv], pero devuelve null si en un rato no llega nada (los avisos de OBS pueden tardar horas). */
+        fun recvOrNull(): String? = recv(true)
+
+        fun recv(): String = recv(false)!!
+
+        private fun recv(idle: Boolean): String? {
             val msg = ByteArrayOutputStream()
             while (true) {
-                val b0 = inp.read(); val b1 = inp.read()
+                val b0 = try { inp.read() } catch (e: java.net.SocketTimeoutException) { if (idle && msg.size() == 0) return null else throw e }
+                val b1 = inp.read()
                 if (b0 < 0 || b1 < 0) throw IllegalStateException("conexión cerrada")
                 var len = (b1 and 0x7F).toLong()
                 if (len == 126L) len = ((inp.read() shl 8) or inp.read()).toLong()
                 else if (len == 127L) { len = 0; repeat(8) { len = (len shl 8) or inp.read().toLong() } }
                 val mask = if (b1 and 0x80 != 0) ByteArray(4) { inp.read().toByte() } else null
+                if (len < 0 || len + msg.size() > 32 * 1024 * 1024) throw IllegalStateException("respuesta desmesurada")
                 val payload = ByteArray(len.toInt())
                 var n = 0
                 while (n < payload.size) { val r = inp.read(payload, n, payload.size - n); if (r < 0) throw IllegalStateException("conexión cerrada"); n += r }
@@ -309,7 +318,7 @@ object Obs {
         }
 
         private fun pong(p: ByteArray) {
-            val mask = ByteArray(4).also { SecureRandom().nextBytes(it) }
+            val mask = ByteArray(4).also { random.nextBytes(it) }
             synchronized(this) {
                 out.write(byteArrayOf(0x8A.toByte(), (0x80 or p.size).toByte()))
                 out.write(mask)
@@ -406,7 +415,7 @@ object Obs {
         return JSONObject().put("scenes", sn).put("inputs", inn).put("filters", filters)
     }
 
-    /** Estados en vivo (grabando, en directo, silenciado…) por tecla, como hace SDM Hub. */
+    /** Estados en vivo (grabando, en directo, silenciado…) por tecla, . */
     val states = ConcurrentHashMap<String, KeyState>()
 
     /**
@@ -464,9 +473,42 @@ object Obs {
         )
     }
     private val wake = Object()
+    private var poked = false
 
-    /** Pregunta el estado a OBS ya (tras pulsar una tecla de OBS), sin esperar a la siguiente vuelta. */
-    fun poke() { synchronized(wake) { wake.notifyAll() } }
+    /** Pregunta el estado a OBS ya (tras pulsar una tecla, o si OBS avisa de un cambio), sin esperar a la siguiente vuelta. */
+    fun poke() { synchronized(wake) { poked = true; wake.notifyAll() } }
+    /** Se llama cuando cambia algún estado, para redibujar al momento. */
+    var onStates: (() -> Unit)? = null
+
+    /** General, configuración, escenas, audios, filtros, salidas, elementos de escena e interfaz: todo lo que cambia una tecla. */
+    private const val CHANGES = 1 or 2 or 4 or 8 or 32 or 64 or 128 or 1024
+    /** OBS avisa de los cambios: solo se le pregunta cuando pasa algo (y cada 3 s, por si acaso). */
+    @Volatile private var eventsOn = false
+    @Volatile private var listener: Thread? = null
+
+    private fun startEvents() {
+        if (listener != null) return
+        listener = thread(name = "sdm-obs-avisos", isDaemon = true) {
+            fun useful(): Boolean { val c = deckCfg; return c != null && HidOut.netUp && connected && hasObsKeys(c) }
+            while (true) {
+                if (!useful()) { Thread.sleep(1000); continue }
+                var c: Conn? = null
+                try {
+                    c = open(deckCfg!!, CHANGES)
+                    c.sock.soTimeout = 3000
+                    eventsOn = true
+                    poke()
+                    while (true) {
+                        val m = c.recvOrNull()
+                        if (m == null) { if (!useful()) break; continue }
+                        if (JSONObject(m).optInt("op") == 5) poke()
+                    }
+                } catch (_: Exception) {
+                } finally { eventsOn = false; c?.close() }
+                Thread.sleep(1500)
+            }
+        }
+    }
     @Volatile private var poller: Thread? = null
     @Volatile var deckCfg: JSONObject? = null
 
@@ -526,29 +568,49 @@ object Obs {
     fun startPolling() {
         startMeters()
         startThumbs()
+        startEvents()
         if (poller != null) return
         poller = thread(name = "sdm-obs", isDaemon = true) {
+            var statesAt = 0L
+            var barAt = 0L
+            var asked = true
             while (true) {
                 val cfg = deckCfg
+                val now = android.os.SystemClock.elapsedRealtime()
                 try {
-                    if (cfg != null && hasObsKeys(cfg) && HidOut.netUp) {
-                        val tm = HashMap<String, Timer>()
-                        val st = compute(cfg, tm)
-                        states.keys.retainAll(st.keys)
-                        states.putAll(st)
-                        timers.keys.retainAll(tm.keys)
-                        timers.putAll(tm)
-                        if (cfg.optBoolean("barra", true)) computeBar(cfg) else bar = null
-                    } else if (cfg != null && cfg.optBoolean("barra", true) && HidOut.netUp) {
-                        // Sin teclas de OBS, la barra de estado sigue mostrando lo de OBS.
-                        states.clear(); timers.clear()
-                        try { computeBar(cfg) } catch (_: Exception) { bar = null }
-                    } else { states.clear(); timers.clear(); thumbs.clear(); bar = null }
-                } catch (_: Exception) { states.clear(); timers.clear(); thumbs.clear(); bar = null }
-                synchronized(wake) { wake.wait(if (connected) 750 else 3000) }
+                    if (cfg == null || !HidOut.netUp) forget()
+                    else {
+                        if (!hasObsKeys(cfg)) setStates(emptyMap(), emptyMap())
+                        else if (asked || now - statesAt >= if (eventsOn) 3000 else 750) {
+                            statesAt = now
+                            val tm = HashMap<String, Timer>()
+                            setStates(compute(cfg, tm), tm)
+                        }
+                        if (!cfg.optBoolean("barra", true)) bar = null
+                        else if (now - barAt >= 950) { barAt = now; computeBar(cfg) }
+                    }
+                } catch (_: Exception) { forget() }
+                synchronized(wake) {
+                    if (!poked) wake.wait(if (!connected) 3000 else if (eventsOn) 1000 else 750)
+                    asked = poked
+                    poked = false
+                }
+                // OBS manda los avisos a ráfagas: como mucho unas 15 vueltas por segundo.
+                val spent = android.os.SystemClock.elapsedRealtime() - now
+                if (asked && spent < 60) Thread.sleep(60 - spent)
             }
         }
     }
+
+    private fun setStates(st: Map<String, KeyState>, tm: Map<String, Timer>) {
+        val same = states == st && timers.keys == tm.keys
+        states.keys.retainAll(st.keys); states.putAll(st)
+        timers.keys.retainAll(tm.keys); timers.putAll(tm)
+        if (!same) onStates?.invoke()
+    }
+
+    /** OBS no está: nada de lo que se sabía vale ya. */
+    private fun forget() { setStates(emptyMap(), emptyMap()); thumbs.clear(); bar = null }
 
     private fun hasObsKeys(cfg: JSONObject): Boolean {
         val pages = cfg.optJSONArray("pages") ?: return false

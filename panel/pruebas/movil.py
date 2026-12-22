@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Pruebas de SDM Panel en un Android emulado:  movil.py <apk nuevo> [apk publicado antes]
+
+El emulador no tiene Magisk ni cable USB: aquí se comprueba que la app se actualiza sin perder nada, arranca,
+dibuja, abre el editor, no gasta en reposo y que los programas que se ejecutan con root escriben lo que deben.
+"""
+import http.client, json, os, re, subprocess, sys, time
+
+NEW, OLD = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 and os.path.exists(sys.argv[2]) else None)
+PKG, bad = "org.sdm.panel", []
+def adb(*a, timeout=120, raw=False, inp=None):
+    r = subprocess.run(["adb", *a], capture_output=True, timeout=timeout, input=inp); return r.stdout if raw else (r.stdout + r.stderr).decode("utf-8", "replace").strip()
+def sh(c, **k): return adb("shell", c, **k)
+def check(ok, w, x=""):
+    print(("  ✓ " if ok else "  ✗ ") + w + (f"  [{x}]" if x != "" else ""), flush=True)
+    if not ok: bad.append(w)
+def http_(method, path, body=None, host="127.0.0.1:7880"):
+    c = http.client.HTTPConnection("127.0.0.1", 17880, timeout=15); c.request(method, path, body, {"Host": host, "X-SDM": "1"}); r = c.getresponse(); d = r.read(); return r.status, d, dict(r.getheaders())
+def ready(t=40):
+    e = time.time() + t
+    while time.time() < e:
+        try:
+            if http_("GET", "/api/status")[0] == 200: return True
+        except Exception: pass
+        time.sleep(0.5)
+def shot(n): open(n, "wb").write(adb("exec-out", "screencap", "-p", raw=True))
+def pid(): return sh(f"pidof {PKG}")
+def start(): return sh(f"am start -W -n {PKG}/.MainActivity")
+
+print("—", sh("getprop ro.build.fingerprint"))
+sh("wm size 1080x2340; wm density 420; settings put system accelerometer_rotation 0; settings put system user_rotation 1; svc power stayon true; settings put global window_animation_scale 1")
+adb("forward", "tcp:17880", "tcp:7880")
+colors = ["#C0392B", "#8E44AD", "#2C3E50", "#16A085", "#6C5CE7", "#D35400"]
+cfg = {"version": 1, "saved": 5, "cols": 5, "rows": 3, "iconos_lucide": 1, "salvapantallas": 0, "marca": "conservar", "pages": [
+    {"name": "Streaming", "keys": [{"pos": i, "label": f"Tecla {i}", "icon": "🎮", "color": colors[i % 6], "action": {"type": "counter", "step": 1}} for i in range(12)]}, {"name": "Otra", "keys": []}]}
+if OLD:
+    print("— Actualizar desde la versión publicada"); print("  ", adb("install", "-r", OLD)); start(); check(ready(), "arranca la anterior"); http_("PUT", "/api/config", json.dumps(cfg)); time.sleep(2)
+    before = sh(f"dumpsys package {PKG} | grep versionCode")
+r = adb("install", "-r", NEW); check("Success" in r, "la nueva se instala encima", r)
+print("  ", sh(f"dumpsys package {PKG} | grep -E 'versionCode|versionName'"))
+t = start(); m = re.search(r"TotalTime: (\d+)", t); check(ready(), "arranca", f"{m and m[1]} ms"); time.sleep(4)
+s, d, h = http_("GET", "/api/config"); check(s == 200 and (not OLD or json.loads(d).get("marca") == "conservar"), "conserva la configuración")
+if not OLD: http_("PUT", "/api/config", json.dumps(cfg)); time.sleep(2)
+st = json.loads(http_("GET", "/api/status")[1]); print("  ", {k: st.get(k) for k in ("app_version", "hid", "net", "obs")})
+check("not debuggable" in sh(f"run-as {PKG} id"), "no se puede curiosear ni depurar desde fuera"); check("Content-Security-Policy" in h or "content-security-policy" in {k.lower() for k in h}, "el servidor manda sus protecciones")
+s, d, _ = http_("GET", "/"); check(s == 200 and b"<script>" in d and len(d) > 100_000, "sirve el editor entero", len(d)); check(http_("GET", "/api/config", host="malo.com")[0] == 403, "rechaza a otras webs")
+ports = sh("cat /proc/net/tcp /proc/net/tcp6 | awk '$4==\"0A\"{print $2}'"); check(":1EC6" not in ports, "ya no está abierto el puerto del antiguo SDM Hub (7878)")
+
+print("— Panel"); shot("panel.png")
+P0 = pid(); size = (2340, 1080)
+def label(i): return json.loads(http_("GET", "/api/config")[1])
+def tap(x, y): sh(f"input tap {x} {y}")
+for x in (300, 700, 1100, 1500): tap(x, 250); time.sleep(0.25)
+time.sleep(1); shot("panel-pulsado.png"); check(pid() == P0, "pulsar teclas no la cierra")
+sh(f"dumpsys gfxinfo {PKG} reset"); time.sleep(12); g = sh(f"dumpsys gfxinfo {PKG}"); n = int((re.search(r"Total frames rendered: (\d+)", g) or [0, 999])[1]); check(n <= 6, "en reposo no redibuja sin parar", f"{n} fotogramas en 12 s")
+def cpu(): f = sh(f"cat /proc/{pid()}/stat").rsplit(")", 1)[1].split(); return (int(f[11]) + int(f[12])) / 100
+c0 = cpu(); time.sleep(20); c = (cpu() - c0) / 20 * 100; check(c < 6, "procesador en reposo (%)", f"{c:.1f}")
+sh(f"dumpsys gfxinfo {PKG} reset")
+for _ in range(6): sh("input swipe 1200 1050 1210 1050 40"); sh("input tap 1210 1050"); time.sleep(0.4); sh("input tap 1080 1050"); time.sleep(0.4)
+g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez al cambiar de página:", " · ".join(l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th|90th|99th", l))[:300])
+
+print("— Editor en el móvil"); tap(200, 1050); time.sleep(6); shot("editor.png"); f = sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"); check("EditorActivity" in f, "se abre", f[:120]); sh("input keyevent 4"); time.sleep(2); check("MainActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "y vuelve al panel")
+
+print("— Programas con root"); print("  ", adb("root")); time.sleep(4); adb("wait-for-device"); apk = sh(f"pm path {PKG}").replace("package:", "")
+sh("rm -f /data/local/tmp/k /data/local/tmp/m; touch /data/local/tmp/k /data/local/tmp/m")
+r = subprocess.run(["adb", "shell", f"CLASSPATH={apk} app_process /system/bin {PKG}.RootHid /data/local/tmp/k /data/local/tmp/m"], input=b"kbd 0800060000000000\ns 30\nkbd 0000000000000000\nmedia e900\nbasura\nkbd zz\n", capture_output=True, timeout=30)
+out = r.stdout.decode(); k = sh("xxd -p /data/local/tmp/k || od -An -tx1 /data/local/tmp/k").replace(" ", ""); check("READY" in out, "el escritor del teclado arranca", out.split("\n")[0]); check(out.count("__OK__") >= 2, "escribe las pulsaciones", (out.replace("\n", " ")[:120], k))
+p = subprocess.Popen(["adb", "shell", f"CLASSPATH={apk} timeout 8 app_process /system/bin {PKG}.RootDhcp lo /data/local/tmp/so"], stdout=subprocess.PIPE); time.sleep(6); p.terminate(); check(b"DHCP escuchando" in p.stdout.read(), "el servidor de direcciones arranca")
+lg = sh("cat /data/data/org.sdm.panel/files/sdm.log"); print("  registro:\n" + "\n".join("    " + l for l in lg.splitlines()[-14:]))
+crash = sh("logcat -d -b crash | grep -A12 org.sdm.panel"); check("FATAL" not in crash and "Fatal signal" not in crash, "ningún cierre inesperado", crash[:900])
+print("\nTODO CORRECTO" if not bad else "\nFALLOS: " + "; ".join(bad)); sys.exit(1 if bad else 0)

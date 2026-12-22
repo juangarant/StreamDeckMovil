@@ -283,45 +283,68 @@ class DeckView(ctx: Context) : View(ctx) {
     private val barText = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFakeBoldText = true }
     private val pill = RectF()
 
+    /** Un dato de la barra: texto, color y si va en una píldora de color. */
+    private data class BarItem(val text: String, val color: Int, val chip: Boolean)
+    private var barItems: List<BarItem> = emptyList()
+    private var barClock = ""
+    private val es = java.util.Locale("es", "ES")
+
+    /** Prepara lo que dice la barra; solo pide redibujar si ha cambiado algo (antes, 4 veces por segundo siempre). */
+    fun updateBar() {
+        val b = Obs.bar
+        val now = System.currentTimeMillis()
+        val gray = 0xFFA1A7B3.toInt()
+        val l = ArrayList<BarItem>(6)
+        fun item(t: String, color: Int = gray) { l.add(BarItem(t, color, false)) }
+        if (b == null) item("OBS sin conectar", 0xFF5C6370.toInt())
+        else {
+            // Píldora de color (EN DIRECTO / REC) y, después, datos en gris.
+            b.live?.let { l.add(BarItem("● EN DIRECTO  " + it.label(now), 0xFFE5322D.toInt(), true)) }
+            b.rec?.let { l.add(BarItem((if (it.paused) "⏸ REC  " else "● REC  ") + it.label(now), if (it.paused) 0xFF8E8E93.toInt() else 0xFFB3261E.toInt(), true)) }
+            if (b.live == null && b.rec == null) item("OBS ✓", 0xFF32D74B.toInt())
+            item("${Math.round(b.fps)} fps", if (b.fps > 0 && b.fps < 25) 0xFFFFD60A.toInt() else gray)
+            if (b.live != null) item(String.format(es, "%,d kbps", b.kbps), if (b.congestion > 0.5) 0xFFFF9F0A.toInt() else gray)
+            item("Perdidos ${b.dropped} (${String.format(es, "%.1f", b.droppedPct)} %)",
+                when { b.dropped == 0L -> gray; b.droppedPct < 1 -> 0xFFFFD60A.toInt(); else -> 0xFFFF453A.toInt() })
+            item("CPU ${Math.round(b.cpu)} %", if (b.cpu > 80) 0xFFFF9F0A.toInt() else gray)
+        }
+        val clock = clockFmt.format(java.util.Date(now))
+        if (l == barItems && clock == barClock) return
+        barItems = l; barClock = clock
+        invalidate()
+    }
+
+    /** Salvapantallas: se redibuja solo cuando cambia el minuto. */
+    fun tickClock() {
+        val clock = clockFmt.format(java.util.Date())
+        if (clock != barClock) { barClock = clock; invalidate() }
+    }
+
     private fun drawBar(canvas: Canvas) {
         if (!showBar) return
         val h = barH
         val y = h / 2 + 4.5f * dp
         barText.textSize = 12.5f * dp
         var x = gap + 2 * dp + cornerInset
-        val b = Obs.bar
-        val now = System.currentTimeMillis()
-        // Píldora de color (EN DIRECTO / REC) y, después, datos en gris.
-        fun chip(textStr: String, color: Int) {
-            val w = barText.measureText(textStr) + 16 * dp
-            pill.set(x, 4 * dp, x + w, h - 4 * dp)
-            fill.color = color
-            canvas.drawRoundRect(pill, pill.height() / 2, pill.height() / 2, fill)
-            barText.color = Color.WHITE
-            canvas.drawText(textStr, x + 8 * dp, y, barText)
-            x += w + 10 * dp
-        }
-        fun item(textStr: String, color: Int = 0xFFA1A7B3.toInt()) {
-            barText.color = color
-            canvas.drawText(textStr, x, y, barText)
-            x += barText.measureText(textStr) + 14 * dp
-        }
-        if (b == null) item("OBS sin conectar", 0xFF5C6370.toInt())
-        else {
-            b.live?.let { chip("● EN DIRECTO  " + it.label(now), 0xFFE5322D.toInt()) }
-            b.rec?.let { chip((if (it.paused) "⏸ REC  " else "● REC  ") + it.label(now), if (it.paused) 0xFF8E8E93.toInt() else 0xFFB3261E.toInt()) }
-            if (b.live == null && b.rec == null) item("OBS ✓", 0xFF32D74B.toInt())
-            item("${Math.round(b.fps)} fps", if (b.fps > 0 && b.fps < 25) 0xFFFFD60A.toInt() else 0xFFA1A7B3.toInt())
-            if (b.live != null) item(String.format(java.util.Locale("es", "ES"), "%,d kbps", b.kbps),
-                if (b.congestion > 0.5) 0xFFFF9F0A.toInt() else 0xFFA1A7B3.toInt())
-            val pct = String.format(java.util.Locale("es", "ES"), "%.1f", b.droppedPct)
-            item("Perdidos ${b.dropped} ($pct %)", when { b.dropped == 0L -> 0xFFA1A7B3.toInt(); b.droppedPct < 1 -> 0xFFFFD60A.toInt(); else -> 0xFFFF453A.toInt() })
-            item("CPU ${Math.round(b.cpu)} %", if (b.cpu > 80) 0xFFFF9F0A.toInt() else 0xFFA1A7B3.toInt())
+        for (it in barItems) {
+            val tw = barText.measureText(it.text)
+            if (it.chip) {
+                val w = tw + 16 * dp
+                pill.set(x, 4 * dp, x + w, h - 4 * dp)
+                fill.color = it.color
+                canvas.drawRoundRect(pill, pill.height() / 2, pill.height() / 2, fill)
+                barText.color = Color.WHITE
+                canvas.drawText(it.text, x + 8 * dp, y, barText)
+                x += w + 10 * dp
+            } else {
+                barText.color = it.color
+                canvas.drawText(it.text, x, y, barText)
+                x += tw + 14 * dp
+            }
         }
         // Hora a la derecha.
         barText.color = 0xFFD1D5DB.toInt()
-        val clock = clockFmt.format(java.util.Date(now))
-        canvas.drawText(clock, width - gap - 2 * dp - cornerInset - barText.measureText(clock), y, barText)
+        canvas.drawText(barClock, width - gap - 2 * dp - cornerInset - barText.measureText(barClock), y, barText)
     }
 
     private fun drawAll(canvas: Canvas) {
@@ -691,7 +714,11 @@ class DeckView(ctx: Context) : View(ctx) {
      * si en ese tiempo apoya un segundo dedo (gesto de cambiar de página), se anula y no se envía nada.
      */
     private val waiting = HashMap<Int, Runnable>()
-    private val TAP_WAIT = 60L
+    private val TAP_WAIT = 45L
+    /** Cambiar de página deslizando con dos dedos (Ajustes → Pantalla). Sin él, las teclas no esperan nada. */
+    var swipePages = true
+    /** Solo hay que esperar al segundo dedo si el gesto puede servir para algo. */
+    private fun tapWait() = if (swipePages && (folder != null || mainPages().size > 1)) TAP_WAIT else 0L
 
     /** Suelta las teclas pulsadas; las que aún no se habían enviado se anulan sin enviar nada. */
     private fun releaseAll() {
@@ -739,7 +766,7 @@ class DeckView(ctx: Context) : View(ctx) {
                 press(e, 0)
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                if (e.pointerCount == 2) {
+                if (e.pointerCount == 2 && tapWait() > 0) {
                     // Segundo dedo: empieza el gesto de cambiar de página; este dedo no pulsa teclas.
                     gesture = true
                     gestureDone = false
@@ -859,8 +886,10 @@ class DeckView(ctx: Context) : View(ctx) {
             logic[id] = l
             return
         }
+        val wait = tapWait()
+        if (wait == 0L) { onDown?.invoke(p, k); return }
         val send = Runnable { waiting.remove(id); onDown?.invoke(p, k) }
         waiting[id] = send
-        postDelayed(send, TAP_WAIT)
+        postDelayed(send, wait)
     }
 }

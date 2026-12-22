@@ -12,7 +12,7 @@ import kotlin.concurrent.thread
 
 /**
  * El editor vive en el propio móvil: un servidor web mínimo en el puerto 7880 (desde el móvil y por el cable)
- * que sirve la misma página que SDM Hub y guarda la configuración en el móvil.
+ * que sirve el editor y guarda la configuración en el móvil.
  */
 class EditorServer(private val ctx: Context, private val api: Api) {
     interface Api {
@@ -24,6 +24,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         fun test(a: JSONObject): String?
         fun obs(): JSONObject
         fun setCounter(id: String, value: Int)
+        /** Se ha subido un sonido nuevo. */
+        fun soundsChanged() {}
         /** {"action":"check"} busca versión nueva; {"action":"install"} la instala. */
         fun update(json: JSONObject)
         /** Pregunta a SDM Escritorio (la app del ordenador): «apps» o «recent». */
@@ -32,7 +34,22 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         fun wifi(): JSONObject
     }
 
-    companion object { const val PORT = 7880 }
+    companion object {
+        const val PORT = 7880
+        private const val MAX_BODY = 25 * 1024 * 1024
+        /** Tope de conexiones a la vez: un navegador usa 6; más es que algo va mal. */
+        private val slots = java.util.concurrent.Semaphore(32)
+    }
+
+    /** El editor, ya leído, y la política que solo deja ejecutar su propio código (nada añadido desde fuera). */
+    private val page: Pair<ByteArray, String> by lazy {
+        val b = ctx.assets.open("editor.html").use { it.readBytes() }
+        val t = String(b, Charsets.UTF_8)
+        val code = t.substring(t.indexOf("<script>") + 8, t.lastIndexOf("</script>")).replace("\r\n", "\n")
+        val hash = android.util.Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(code.toByteArray()), android.util.Base64.NO_WRAP)
+        b to "default-src 'none'; script-src 'self' 'sha256-$hash'; style-src 'unsafe-inline'; img-src 'self' data: blob:; " +
+            "connect-src 'self'; media-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
     private val servers = java.util.concurrent.CopyOnWriteArrayList<ServerSocket>()
     @Volatile private var running = true
 
@@ -60,7 +77,13 @@ class EditorServer(private val ctx: Context, private val api: Api) {
                                 // Escuchar en 192.168.77.1 no basta: Android también aceptaría a alguien del
                                 // mismo wifi que mandase ahí sus paquetes. Solo se atiende a la red del cable.
                                 if (addr != "127.0.0.1" && c.inetAddress.hostAddress?.startsWith("192.168.77.") != true) { c.close(); continue }
-                                thread(isDaemon = true) { try { handle(c) } catch (_: Exception) {} finally { try { c.close() } catch (_: Exception) {} } }
+                                if (!slots.tryAcquire()) { c.close(); continue }
+                                thread(name = "sdm-editor", isDaemon = true) {
+                                    try { handle(c) } catch (_: Exception) {} finally {
+                                        slots.release()
+                                        try { c.close() } catch (_: Exception) {}
+                                    }
+                                }
                             }
                         } finally { servers.remove(s) }
                     }
@@ -79,12 +102,14 @@ class EditorServer(private val ctx: Context, private val api: Api) {
             val c = i.read()
             if (c < 0 || c == '\n'.code) break
             if (c != '\r'.code) b.write(c)
+            if (b.size() > 16 * 1024) throw IllegalStateException("cabecera demasiado larga")
         }
         return b.toString("UTF-8")
     }
 
     private fun handle(sock: Socket) {
         sock.soTimeout = 15000
+        sock.tcpNoDelay = true
         val inp = BufferedInputStream(sock.getInputStream())
         val req = readLine(inp).split(" ")
         if (req.size < 2) return
@@ -94,23 +119,29 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         while (true) {
             val l = readLine(inp)
             if (l.isEmpty()) break
+            if (headers.size > 100) return
             val i = l.indexOf(':')
             if (i > 0) headers[l.substring(0, i).trim().lowercase()] = l.substring(i + 1).trim()
         }
-        val len = headers["content-length"]?.toIntOrNull() ?: 0
-        if (len > 25 * 1024 * 1024) return reply(sock, 413, json("error", "El archivo es demasiado grande (máx. 25 MB)"))
-        val body = ByteArray(len)
-        var n = 0
-        while (n < len) { val r = inp.read(body, n, len - n); if (r < 0) break; n += r }
-
         // Solo la propia página del editor (protege de webs que intenten cambiar tus teclas).
         val host = headers["host"] ?: ""
         if (host !in setOf("127.0.0.1:$PORT", "localhost:$PORT", "192.168.77.1:$PORT", "192.168.77.1")) return reply(sock, 403, json("error", "host"))
         if (method != "GET" && headers["x-sdm"] != "1") return reply(sock, 403, json("error", "origen"))
+        // El navegador dice si la petición la hace otra web: solo se le deja abrir el editor (seguir un enlace).
+        val site = headers["sec-fetch-site"] ?: "none"
+        if (site != "same-origin" && site != "none" && !(path == "/" && headers["sec-fetch-mode"] == "navigate")) return reply(sock, 403, json("error", "origen"))
+
+        // El contenido se lee después de comprobar quién lo manda.
+        val len = (headers["content-length"] ?: "0").toLongOrNull() ?: -1
+        if (len > MAX_BODY) return reply(sock, 413, json("error", "El archivo es demasiado grande (máx. 25 MB)"))
+        if (len < 0) return reply(sock, 400, json("error", "tamaño"))
+        val body = ByteArray(len.toInt())
+        var n = 0
+        while (n < body.size) { val r = inp.read(body, n, body.size - n); if (r < 0) return; n += r } // cortada a mitad: no vale
 
         when {
             method == "GET" && (path == "/" || path == "/index.html") ->
-                reply(sock, 200, ctx.assets.open("editor.html").use { it.readBytes() }, "text/html; charset=utf-8")
+                reply(sock, 200, page.first, "text/html; charset=utf-8", page.second)
             method == "GET" && path.startsWith("/sonidos/") -> {
                 // OBS descarga de aquí los sonidos para reproducirlos (fuente «SDM Sonidos»).
                 val name = java.net.URLDecoder.decode(path.removePrefix("/sonidos/"), "UTF-8").substringAfterLast('/')
@@ -147,13 +178,17 @@ class EditorServer(private val ctx: Context, private val api: Api) {
                 reply(sock, 200, json("ok", true))
             }
             method == "POST" && path == "/api/upload" -> {
-                // Sonido para una tecla: se guarda en el móvil (files/sonidos) y suena por su altavoz.
+                // Sonido para una tecla: se guarda en el móvil (files/sonidos) y suena en el ordenador.
                 val q = req[1].substringAfter("?", "")
                 val raw = q.split("&").firstOrNull { it.startsWith("name=") }?.substringAfter("=") ?: "sonido"
                 val name = java.net.URLDecoder.decode(raw, "UTF-8").substringAfterLast('/').substringAfterLast('\\')
-                    .replace(Regex("[^\\w. ()-]"), "_").ifBlank { "sonido" }
+                    .replace(Regex("[^\\p{L}\\p{N}_. ()-]"), "_").trim(' ', '.').takeLast(120).ifBlank { "sonido" }
                 val dir = java.io.File(ctx.filesDir, "sonidos").apply { mkdirs() }
-                java.io.File(dir, name).writeBytes(body)
+                // Se escribe aparte y se cambia de golpe: un sonido a medias nunca sustituye al bueno.
+                val tmp = java.io.File(dir, ".subida-${System.nanoTime()}")
+                tmp.writeBytes(body)
+                if (!tmp.renameTo(java.io.File(dir, name))) { tmp.delete(); return reply(sock, 400, json("error", "no se pudo guardar")) }
+                api.soundsChanged()
                 reply(sock, 200, JSONObject().put("ok", true).put("file", "sonidos/$name").toString().toByteArray())
             }
             else -> reply(sock, 404, json("error", "no existe"))
@@ -162,9 +197,12 @@ class EditorServer(private val ctx: Context, private val api: Api) {
 
     private fun json(k: String, v: Any) = JSONObject().put(k, v).toString().toByteArray()
 
-    private fun reply(sock: Socket, code: Int, body: ByteArray, type: String = "application/json; charset=utf-8") {
-        val text = when (code) { 200 -> "OK"; 400 -> "Bad Request"; 403 -> "Forbidden"; else -> "Not Found" }
+    private fun reply(sock: Socket, code: Int, body: ByteArray, type: String = "application/json; charset=utf-8",
+                      policy: String = "default-src 'none'; frame-ancestors 'none'") {
+        val text = when (code) { 200 -> "OK"; 400 -> "Bad Request"; 403 -> "Forbidden"; 413 -> "Payload Too Large"; else -> "Not Found" }
         val head = "HTTP/1.1 $code $text\r\nContent-Type: $type\r\nCache-Control: no-store\r\n" +
+            "Content-Security-Policy: $policy\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n" +
+            "Referrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\n" +
             "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
         val o = sock.getOutputStream()
         o.write(head.toByteArray())

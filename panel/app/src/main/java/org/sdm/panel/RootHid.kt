@@ -73,7 +73,8 @@ object RootHid {
     private val udc: File? = File("/sys/class/udc").listFiles()?.firstOrNull()
 
     private fun attached(): Boolean = try {
-        udc == null || File(udc, "state").readText().trim() == "configured"
+        // «suspended»: el ordenador está enchufado pero en reposo; la pulsación le llega al despertar.
+        udc == null || File(udc, "state").readText().trim().let { it == "configured" || it == "suspended" }
     } catch (_: Exception) { true }
 
     /**

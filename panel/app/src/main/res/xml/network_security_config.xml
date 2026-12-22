@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- El editor lo sirve SDM Hub en el ordenador y llega por el cable (adb reverse) a 127.0.0.1. -->
+<!-- El editor lo sirve la propia app en 127.0.0.1. Todo lo que va a internet, siempre cifrado. -->
 <network-security-config>
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">127.0.0.1</domain>

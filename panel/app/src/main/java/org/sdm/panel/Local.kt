@@ -13,14 +13,30 @@ import java.util.concurrent.Executors
  * atajos, texto y multimedia por el teclado USB; OBS mediante sus atajos de teclado; contador y reloj.
  */
 class Local(private val ctx: Context) {
-    private val pool = Executors.newSingleThreadExecutor()
+    /**
+     * Cada tipo de acción va por su carril: en cada uno se respeta el orden (pulsar antes que soltar), pero lo
+     * que tarda en uno no retrasa a los demás. Antes había un solo carril: con OBS cerrado, o mientras se
+     * abría un programa, la tecla de volumen tenía que esperar.
+     */
+    private val keyboard = lane("teclado")
+    private val obs = lane("obs")
+    private val computer = lane("ordenador")
+    private val sounds = lane("sonidos")
+    /** Las «varias acciones» llevan pausas: cada una en su propio hilo. */
+    private val multi = Executors.newCachedThreadPool { Thread(it, "sdm-varias").apply { isDaemon = true } }
+
+    private fun lane(name: String) = Executors.newSingleThreadExecutor { Thread(it, "sdm-$name").apply { isDaemon = true } }
+
+    private fun laneOf(a: JSONObject): java.util.concurrent.Executor = when (a.optString("type")) {
+        "obs" -> obs
+        "sound" -> sounds
+        "app", "url" -> computer
+        "system" -> if (a.optString("op") == "lock") keyboard else computer
+        "multi" -> multi
+        else -> keyboard
+    }
     private val countersFile = File(ctx.filesDir, "contadores.json")
     private val counters: JSONObject = try { JSONObject(countersFile.readText()) } catch (_: Exception) { JSONObject() }
-    /** Último error para mostrarlo en el editor («Probar»). */
-    @Volatile var lastError: String? = null
-
-    /** El contador y el reloj siempre los lleva el móvil (también con SDM Hub conectado). */
-    fun isPhoneOnly(a: JSONObject?) = a?.optString("type") in setOf("counter", "clock", "chat", "timer", "timer_reset", "app", "system")
 
     // ---------------------------------------------------------------- temporizadores
     /** Cuenta atrás o cronómetro de una tecla (en memoria): tocar = empezar/pausar, mantener = reiniciar. */
@@ -46,12 +62,19 @@ class Local(private val ctx: Context) {
 
     /** phase: "down" al tocar, "up" al soltar (teclas de «mantener pulsado»). Se ejecuta en orden, en segundo plano. */
     fun run(a: JSONObject, cfg: JSONObject, phase: String, keyId: String, done: ((String?) -> Unit)? = null) {
-        pool.execute {
-            if (phase == "down") Diag.log("Tecla $keyId: $a")
-            lastError = try { exec(a, cfg, phase, keyId); null } catch (e: Exception) { e.message ?: e.toString() }
-            lastError?.let { Diag.log("Error en la tecla $keyId: $it") }
-            done?.invoke(lastError)
+        laneOf(a).execute {
+            if (phase == "down") Diag.log("Tecla $keyId: ${describe(a)}")
+            val err = try { exec(a, cfg, phase, keyId); null } catch (e: Exception) { e.message ?: e.toString() }
+            err?.let { Diag.log("Error en la tecla $keyId: $it") }
+            done?.invoke(err)
         }
+    }
+
+    /** Para el registro: qué acción es, sin el texto que escribe (puede ser una contraseña). */
+    private fun describe(a: JSONObject): String = when (a.optString("type")) {
+        "text" -> "texto (${a.optString("text").length} caracteres)"
+        "multi" -> a.optJSONArray("actions")?.let { l -> "varias: " + (0 until l.length()).joinToString(", ") { i -> l.optJSONObject(i)?.let(::describe).orEmpty() } }.orEmpty()
+        else -> JSONObject(a.toString()).apply { for (k in listOf("doble", "mantener")) optJSONObject(k)?.let { put(k, describe(it)) } }.toString()
     }
 
     /** "auto" (o sin elegir) = lo que se ha detectado al enchufar. */
@@ -59,10 +82,8 @@ class Local(private val ctx: Context) {
         "mac", "windows", "linux" -> o
         else -> HostDetect.host
     }
-    private fun isMac(cfg: JSONObject) = system(cfg) == "mac"
-
     private fun exec(a: JSONObject, cfg: JSONObject, phase: String, keyId: String) {
-        HidOut.mac = isMac(cfg)
+        HidOut.os = system(cfg)
         val t = a.optString("type")
         val hold = a.optBoolean("hold") || a.optBoolean("ptt")
         if (phase == "up" && !hold) return
@@ -146,7 +167,7 @@ class Local(private val ctx: Context) {
         // Con SDM Escritorio: por la salida de audio del ordenador (tus auriculares). Si no, por OBS.
         if (AgentLink.connected) {
             val r = AgentLink.request(JSONObject().put("t", "sound").put("file", name).put("size", file.length())
-                .put("volume", a.optDouble("volume", 1.0)), 8000)
+                .put("mod", file.lastModified()).put("volume", a.optDouble("volume", 1.0)), 8000)
             if (r != null && !r.has("error")) return
             Diag.log("Sonido por SDM Escritorio: ${r?.optString("error") ?: "no responde"}; pruebo por OBS")
         }
@@ -155,12 +176,36 @@ class Local(private val ctx: Context) {
         catch (e: Exception) { throw IllegalStateException("los sonidos suenan por OBS: ${e.message}") }
     }
 
-    /** Estados que calcula el móvil: el número del contador y la hora del reloj. */
+    /** Sonidos que usan las teclas, para que SDM Escritorio los tenga copiados antes de pulsarlas. */
+    fun soundFiles(cfg: JSONObject): org.json.JSONArray {
+        val names = LinkedHashSet<String>()
+        fun look(a: JSONObject?) {
+            if (a == null) return
+            if (a.optString("type") == "sound" && !a.optBoolean("stop")) names.add(a.optString("file").substringAfterLast('/').substringAfterLast('\\'))
+            look(a.optJSONObject("doble")); look(a.optJSONObject("mantener"))
+            a.optJSONArray("actions")?.let { l -> for (i in 0 until l.length()) look(l.optJSONObject(i)) }
+        }
+        val pages = cfg.optJSONArray("pages")
+        if (pages != null) for (p in 0 until pages.length()) {
+            val keys = pages.optJSONObject(p)?.optJSONArray("keys") ?: continue
+            for (k in 0 until keys.length()) look(keys.optJSONObject(k)?.optJSONObject("action"))
+        }
+        val out = org.json.JSONArray()
+        for (n in names) {
+            val f = File(ctx.filesDir, "sonidos/$n")
+            if (n.isNotEmpty() && f.isFile) out.put(JSONObject().put("file", n).put("size", f.length()).put("mod", f.lastModified()))
+        }
+        return out
+    }
+
+    private val hhmmFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+
+    /** Estados que calcula el móvil: el número del contador y la hora del reloj. (Solo desde el hilo de la pantalla.) */
     fun states(deck: Deck): Map<String, KeyState> {
         val out = HashMap<String, KeyState>(Obs.states)
         val now = System.currentTimeMillis()
         for ((id, t) in Obs.timers) out[id] = KeyState(true, t.label(now), null)
-        val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val hhmm = hhmmFmt.format(Date(now))
         deck.pages.forEachIndexed { pi, p ->
             for (k in p.keys) {
                 val id = "$pi:${k.pos}"

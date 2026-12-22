@@ -3,7 +3,7 @@
 # Con SDM_NET=1 añade también una tarjeta de red USB (NCM, sin drivers en Mac/Windows/Linux)
 # para hablar con OBS por el cable: el móvil es 192.168.77.1 y el ordenador recibe 192.168.77.2.
 # Se ejecuta como root en el móvil. Al reenganchar el USB, adb se corta un segundo.
-D=/data/local/tmp/sdm
+D=${SDM_DIR:-/data/adb/sdm}
 NET=${SDM_NET:-0}
 # Con SDM_FORCE=1 se reengancha el USB aunque ya esté activado: el ordenador lo vuelve a detectar
 # como si se hubiera desenchufado (arregla el primer enchufe en Windows, que a veces no lo configura).
@@ -51,6 +51,10 @@ net() {
   done
   # El editor del móvil, desde el navegador del ordenador: http://192.168.77.1 (puerto 80 → 7880).
   iptables -C INPUT -i "$IF" -j ACCEPT 2>/dev/null || iptables -I INPUT -i "$IF" -j ACCEPT 2>/dev/null
+  # Y al revés: Android aceptaría por el wifi algo dirigido a 192.168.77.1. Esa dirección, solo por el cable.
+  # (Si la red hubiera cambiado de nombre, la regla antigua la cortaría: se quita.)
+  iptables -S INPUT 2>/dev/null | grep -e '-d 192.168.77.1/32 ! -i ' | grep -v -e " $IF " | sed 's/^-A/-D/' | while read -r r; do iptables $r; done
+  iptables -C INPUT ! -i "$IF" -d 192.168.77.1 -j DROP 2>/dev/null || iptables -I INPUT ! -i "$IF" -d 192.168.77.1 -j DROP 2>/dev/null
   iptables -t nat -C PREROUTING -i "$IF" -p tcp --dport 80 -j REDIRECT --to-ports 7880 2>/dev/null ||
     iptables -t nat -A PREROUTING -i "$IF" -p tcp --dport 80 -j REDIRECT --to-ports 7880 2>/dev/null
   echo "net -> $IF"

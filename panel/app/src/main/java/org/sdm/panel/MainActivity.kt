@@ -5,7 +5,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.util.Base64
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -15,22 +14,13 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
 
-    companion object { const val PORT = 7878; const val PROTO = 1 }
-
     private lateinit var view: DeckView
-    private lateinit var link: HostLink
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var deck: Deck? = null
     private lateinit var local: Local
     private lateinit var editor: EditorServer
-    /** SDM Hub conectado por el cable: si está, él ejecuta OBS (con estados en vivo); si no, todo lo hace el móvil. */
-    @Volatile private var hub = false
-    @Volatile private var hubStates: Map<String, KeyState> = emptyMap()
     private var ticks = 0
     private var lastToast = 0L
-    /** Peticiones del editor que espera respuesta de SDM Hub (lista de OBS, probar tecla). */
-    private val waiting = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ArrayBlockingQueue<JSONObject>>()
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -50,37 +40,19 @@ class MainActivity : Activity() {
         Obs.startPolling()
         // SDM Escritorio (opcional): perfiles automáticos según la app que el ordenador tiene delante.
         AgentLink.onActive = { app, _ -> main.post { autoProfile(app) } }
+        AgentLink.sounds = { local.soundFiles(cfg()) }
         AgentLink.start()
         updateWatch()
         editor = EditorServer(this, editorApi())
         editor.start()
 
-        link = HostLink(
-            port = PORT,
-            hello = {
-                JSONObject().put("t", "hello").put("app", "sdm-panel").put("proto", PROTO)
-                    .put("page", view.page).put("version", appVersion()).put("layout", JSONObject(deck!!.raw))
-            },
-            onMessage = { m -> main.post { handle(m) } },
-            onConnected = { c -> main.post { hub = c; view.connected = c || HidOut.ready; view.invalidate(); if (!c) hubStates = emptyMap(); refreshStates() } },
-        )
         view.onDown = { p, k ->
             val goto = k.gotoPage
             if (goto != null) {
                 if (goto == Key.BACK) view.back() else view.showPage(goto)
-                link.send(JSONObject().put("t", "page").put("page", view.page))
-            } else if (hub && !local.isPhoneOnly(k.action)) {
-                link.send(JSONObject().put("t", "down").put("page", p).put("pos", k.pos))
-            } else {
-                runLocal(k, p, "down")
-            }
+            } else runLocal(k, p, "down")
         }
-        view.onUp = { p, k ->
-            if (k.gotoPage == null) {
-                if (hub && !local.isPhoneOnly(k.action)) link.send(JSONObject().put("t", "up").put("page", p).put("pos", k.pos))
-                else runLocal(k, p, "up")
-            }
-        }
+        view.onUp = { p, k -> if (k.gotoPage == null) runLocal(k, p, "up") }
         // El editor se abre en la página (o carpeta) que se está viendo.
         view.onEdit = {
             startActivity(android.content.Intent(this, EditorActivity::class.java)
@@ -123,8 +95,8 @@ class MainActivity : Activity() {
                 }
             }
         }
-        view.onSwipePage = { p -> link.send(JSONObject().put("t", "page").put("page", p)) }
-        link.start()
+        Obs.onStates = { main.post { refreshStates() } }
+        watchUsb()
         main.postDelayed(ticker, 1000)
         main.postDelayed(fastTick, 250)
         // Actualizaciones por wifi: al enchufarlo a un ordenador, al arrancar y cada 6 horas.
@@ -136,6 +108,7 @@ class MainActivity : Activity() {
         }, 20_000)
         SelfUpdate.onNoWifi = { main.post { askWifi() } }
         view.version = "v${appVersion()}"
+        compileOnce()
         applyBar()
         // Todo el móvil en horizontal y sin reposo: así las pantallas de Android que salen mientras la app se
         // actualiza o arranca (el círculo de «cargando») también se ven en horizontal, como el panel.
@@ -149,22 +122,58 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Cada segundo: reloj y contadores; cada 5 s, comprueba que el teclado USB siga activo. */
+    /**
+     * Android avisa al enchufar y al desenchufar: poco después (cuando ha terminado de preparar el USB) se
+     * comprueba que el teclado y la red siguen puestos. Si llega otro aviso, se vuelve a esperar.
+     */
+    private val usbCheck = Runnable { HidOut.check(this) }
+    private val usbReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: android.content.Intent) {
+            main.removeCallbacks(usbCheck)
+            for (ms in longArrayOf(2_500, 6_000, 10_000)) main.postDelayed(usbCheck, ms)
+        }
+    }
+
+    private fun watchUsb() {
+        val f = android.content.IntentFilter("android.hardware.usb.action.USB_STATE")
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbReceiver, f, RECEIVER_NOT_EXPORTED) else registerReceiver(usbReceiver, f)
+    }
+
+    /**
+     * Android compila las apps poco a poco, según se usan. Aquí se le pide que compile la nuestra entera, una
+     * vez por versión: el panel va fluido desde el primer toque.
+     */
+    private fun compileOnce() {
+        val mark = java.io.File(filesDir, "compilada")
+        val v = appVersion().toString()
+        if (try { mark.readText() } catch (_: Exception) { "" } == v) return
+        thread(name = "sdm-compilar", isDaemon = true) {
+            try {
+                Thread.sleep(45_000) // sin molestar al arranque
+                val p = ProcessBuilder("su", "-c", "cmd package compile -m speed -f $packageName").redirectErrorStream(true).start()
+                val out = p.inputStream.bufferedReader().readText().trim()
+                p.waitFor()
+                Diag.log("App compilada para este móvil: $out")
+                if (out.contains("Success")) mark.writeText(v)
+            } catch (_: Exception) {}
+        }
+    }
+
+    /** Cada segundo: reloj y contadores; cada 15 s (5 si algo falla), comprueba que el teclado USB siga activo. */
     private val ticker = object : Runnable {
         override fun run() {
             refreshStates()
-            // Punto verde: el teclado USB está activo (o SDM Hub conectado).
-            val on = hub || HidOut.ready
+            // Punto verde: el teclado USB está activo.
+            val on = HidOut.ready
             if (view.connected != on) { view.connected = on; view.invalidate() }
-            if (++ticks % 5 == 0) HidOut.check(this@MainActivity)
+            if (++ticks % (if (HidOut.ready && ticks > 60) 15 else 5) == 0) HidOut.check(this@MainActivity)
             checkSleep()
-            if (view.sleeping) view.invalidate() // la hora del salvapantallas
+            if (view.sleeping) view.tickClock()
             if (ticks % (6 * 3600) == 0) SelfUpdate.check(this@MainActivity)
             main.postDelayed(this, 1000)
         }
     }
 
-    /** 4 veces por segundo: reloj, contadores y tiempo de grabación/directo sin saltos. */
     /** Escenas de OBS de las teclas que se ven ahora (página y carpeta abierta): solo de esas se piden miniaturas. */
     private fun visibleScenes(): Set<String> {
         val d = deck ?: return emptySet()
@@ -178,11 +187,12 @@ class MainActivity : Activity() {
         return out
     }
     private var levelsSeen = 0L
+    /** 4 veces por segundo: reloj, contadores y tiempo de grabación/directo sin saltos. Solo se redibuja si algo cambia. */
     private val fastTick = object : Runnable {
         override fun run() {
             refreshStates()
             Obs.visibleScenes = visibleScenes()
-            if (view.showBar && !view.sleeping) view.invalidate() // barra de estado: tiempos y datos de OBS
+            if (view.showBar && !view.sleeping) view.updateBar()
             // Niveles de audio: si acaban de empezar a llegar, se arranca el redibujado (luego sigue solo).
             if (Obs.levels.isNotEmpty() && !view.sleeping && Obs.levelsAt > levelsSeen) { levelsSeen = Obs.levelsAt; view.invalidate() }
             main.postDelayed(this, 250)
@@ -212,8 +222,7 @@ class MainActivity : Activity() {
 
     private fun refreshStates() {
         val d = deck ?: return
-        val merged = HashMap(hubStates)
-        merged.putAll(local.states(d))
+        val merged = local.states(d)
         if (merged != view.states) view.states = merged
     }
 
@@ -238,7 +247,6 @@ class MainActivity : Activity() {
         if (a.optString("type") == "page") {
             main.post {
                 if (a.optString("to") == "back") view.back() else view.showPage(a.optInt("to", 1) - 1)
-                link.send(JSONObject().put("t", "page").put("page", view.page))
             }
             return
         }
@@ -265,21 +273,12 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Pide algo a SDM Hub y espera la respuesta (máx. 5 s). */
-    private fun askHub(msg: JSONObject): JSONObject? {
-        if (!hub) return null
-        val id = java.util.UUID.randomUUID().toString()
-        val q = java.util.concurrent.ArrayBlockingQueue<JSONObject>(1)
-        waiting[id] = q
-        link.send(msg.put("id", id))
-        return try { q.poll(5, java.util.concurrent.TimeUnit.SECONDS) } finally { waiting.remove(id) }
-    }
-
     private fun applyDeck(d: Deck) {
         Store.save(this, d)
         deck = d
         Obs.deckCfg = cfg()
         updateWatch()
+        thread(isDaemon = true) { AgentLink.sendSounds() }
         main.post { view.deck = d; applyBrightness(d); applyBar(); refreshStates() }
     }
 
@@ -288,12 +287,11 @@ class MainActivity : Activity() {
         override fun saveConfig(json: JSONObject): String? {
             val d = Deck.parse(json.toString())
             applyDeck(d)
-            if (hub) link.send(JSONObject().put("t", "layout_changed").put("layout", JSONObject(d.raw)))
             return null
         }
         override fun status(): JSONObject {
             val os = local.system(cfg())
-            return JSONObject().put("connected", true).put("phone", true).put("hub", hub)
+            return JSONObject().put("connected", true).put("phone", true)
                 .put("hid", HidOut.ready).put("hid_problem", HidOut.problem)
                 .put("system", when (os) { "mac" -> "Darwin"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "" })
                 .put("detected", HostDetect.host)
@@ -305,10 +303,6 @@ class MainActivity : Activity() {
                 .put("saved", cfg().optLong("saved"))
         }
         override fun test(a: JSONObject): String? {
-            if (hub && !local.isPhoneOnly(a)) {
-                val r = askHub(JSONObject().put("t", "test").put("action", a)) ?: return "SDM Hub no responde"
-                return r.optString("error").ifEmpty { null }
-            }
             val q = java.util.concurrent.ArrayBlockingQueue<String>(1)
             local.run(a, cfg(), "down", "test") { q.offer(it ?: "") }
             val err = q.poll(5, java.util.concurrent.TimeUnit.SECONDS)?.ifEmpty { null }
@@ -319,14 +313,14 @@ class MainActivity : Activity() {
             return err
         }
         override fun obs(): JSONObject {
-            askHub(JSONObject().put("t", "obs_list"))?.let { return it }
-            // Sin SDM Hub: directo a OBS por la red del cable.
+            // Directo a OBS por la red del cable.
             if (!HidOut.netUp) return JSONObject().put("error", "La red por el cable no está activa: OBS se controla con sus atajos").put("standalone", true)
             return try { Obs.lists(cfg()) } catch (e: Exception) {
                 JSONObject().put("error", (e.message ?: "OBS no responde") +
                     ". Comprueba que OBS está abierto con el servidor WebSocket activado (Herramientas → Ajustes del servidor WebSocket).").put("standalone", true)
             }
         }
+        override fun soundsChanged() { AgentLink.sendSounds() }
         override fun setCounter(id: String, value: Int) { local.setCounter(id, value); main.post { refreshStates() } }
         override fun update(json: JSONObject) {
             when (json.optString("action")) {
@@ -339,7 +333,6 @@ class MainActivity : Activity() {
         }
         override fun pc(what: String): JSONObject {
             if (!AgentLink.connected) return JSONObject().put("error", "SDM Escritorio no está conectado")
-            // La lista de apps puede tardar (Windows la pide a PowerShell la primera vez).
             return AgentLink.request(JSONObject().put("t", what), 12_000) ?: JSONObject().put("error", "SDM Escritorio no responde")
         }
         override fun wifi(): JSONObject = try { SelfUpdate.scan(this@MainActivity) } catch (e: Exception) { JSONObject().put("error", e.message ?: "error") }
@@ -418,54 +411,6 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun handle(m: JSONObject) {
-        when (m.optString("t")) {
-            "layout" -> {
-                val raw = m.optJSONObject("layout") ?: return
-                try {
-                    val d = Deck.parse(raw.toString())
-                    Store.save(this, d)
-                    deck = d
-                    Obs.deckCfg = cfg()
-                    view.deck = d
-                    applyBrightness(d)
-                    applyBar()
-                    link.send(JSONObject().put("t", "layout_ok"))
-                } catch (e: Exception) {
-                    link.send(JSONObject().put("t", "error").put("msg", e.toString()))
-                }
-            }
-            "page" -> view.showPage(m.optInt("page", 0))
-            "state" -> {
-                val o = m.optJSONObject("keys") ?: return
-                val map = HashMap<String, KeyState>()
-                for (id in o.keys()) {
-                    val s = o.optJSONObject(id) ?: continue
-                    map[id] = KeyState(
-                        s.optBoolean("on"),
-                        if (s.has("label")) s.optString("label") else null,
-                        if (s.has("icon")) s.optString("icon") else null,
-                    )
-                }
-                hubStates = map
-                refreshStates()
-            }
-            "obs_list", "test_result" -> waiting[m.optString("id")]?.offer(m)
-            "update" -> {
-                val data = m.optString("apk")
-                if (data.isEmpty()) return
-                thread(name = "sdm-update") {
-                    try {
-                        Updater.install(this, Base64.decode(data, Base64.DEFAULT))
-                    } catch (e: Exception) {
-                        link.send(JSONObject().put("t", "error").put("msg", "actualización: $e"))
-                    }
-                }
-            }
-            "ping" -> link.send(JSONObject().put("t", "pong").put("id", m.opt("id")))
-        }
-    }
-
     override fun onResume() {
         super.onResume()
         Kiosk.enter(this)
@@ -477,7 +422,6 @@ class MainActivity : Activity() {
             main.post {
                 view.showPage(p)
                 if (f >= 0) view.openFolder(f, null)
-                link.send(JSONObject().put("t", "page").put("page", view.page))
             }
         }
     }
@@ -613,7 +557,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun applyBar() { view.showBar = cfg().optBoolean("barra", true) }
+    private fun applyBar() {
+        view.showBar = cfg().optBoolean("barra", true)
+        view.swipePages = cfg().optBoolean("gesto_paginas", true)
+    }
 
     private fun applyBrightness(d: Deck) {
         val lp = window.attributes
@@ -655,8 +602,9 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         main.removeCallbacks(ticker)
         main.removeCallbacks(fastTick)
+        main.removeCallbacks(usbCheck)
+        try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
         editor.stop()
-        link.stop()
         super.onDestroy()
     }
 }

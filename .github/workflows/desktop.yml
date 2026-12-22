@@ -78,6 +78,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           sudo ifconfig lo0 alias 127.0.0.2
+          defaults write -g AppleLanguages -array es-ES en; defaults write -g AppleLocale es_ES # como un Mac en español
           ditto -x -k ${{ matrix.out }} /Applications
           python3 desktop/pruebas/prueba.py /Applications/SDM.app/Contents/MacOS/sdm-escritorio
           bash desktop/pruebas/cable.sh /Applications/SDM.app/Contents/MacOS/sdm-escritorio
@@ -89,6 +90,17 @@ jobs:
           launchctl print gui/$(id -u)/org.sdm.escritorio | tee estado.txt | grep -E "state = running|spawn type"
           grep -q "spawn type = interactive" estado.txt && pgrep -x sdm-escritorio
           pkill -x sdm-escritorio
+      - name: "Mac: el editor en Safari"
+        if: runner.os == 'macOS'
+        run: python3 desktop/pruebas/safari.py
+      - name: "Mac: captura de Safari"
+        if: runner.os == 'macOS' && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: prueba-safari
+          path: safari.png
+          if-no-files-found: ignore
+          retention-days: 5
       - name: Probar en Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -132,6 +144,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
+          pattern: "*[Ss][Dd][Mm]-*"
           merge-multiple: true
       - name: Publicar como versión de desarrollo
         env:

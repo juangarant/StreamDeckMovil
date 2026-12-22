@@ -75,7 +75,13 @@ class EditorActivity : Activity() {
         web.settings.textZoom = 100
         web.settings.userAgentString = web.settings.userAgentString + " SDMPanel"
         web.addJavascriptInterface(Bridge(), "SDM")
+        // Solo la página del editor: ni archivos del móvil ni otras webs.
+        web.settings.allowFileAccess = false
+        web.settings.allowContentAccess = false
         web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest) =
+                !(req.url.scheme == "http" && req.url.host == "127.0.0.1" && req.url.port == EditorServer.PORT)
+
             override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
                 if (req.isForMainFrame) view.loadDataWithBaseURL(null, OFFLINE, "text/html", "utf-8", null)
             }
