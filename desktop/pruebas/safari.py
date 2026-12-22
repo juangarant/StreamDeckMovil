@@ -46,6 +46,7 @@ try:
     js("window.fallos=[]; addEventListener('error',e=>fallos.push(e.message)); addEventListener('securitypolicyviolation',e=>fallos.push(e.violatedDirective+' '+e.blockedURI));")
     check(js("return document.querySelectorAll('.slot').length") >= 15, "se ve la cuadrícula", js("return document.querySelectorAll('.slot').length"))
     check(js("return isSecureContext") is True, "Safari lo trata como seguro")
+    print("  · dibujo en Safari:", js("""const o={}; for (const [n,opt] of [['normal',undefined],['en memoria',{willReadFrequently:true}]]) { const c=document.createElement('canvas'); c.width=c.height=20; const x=c.getContext('2d',opt); x.fillRect(0,0,9,9); o[n]=c.toDataURL('image/png').length; } return o;"""))
     js("document.querySelector('.slot').click()"); time.sleep(0.6)
     js("[...document.querySelectorAll('#sheet .cat')].find(c=>c.textContent.includes('Aplicación')).click()"); time.sleep(1.2)
     js("[...document.querySelectorAll('.applist .row')].find(c=>c.textContent.includes('Safari')).click()"); time.sleep(1.5)

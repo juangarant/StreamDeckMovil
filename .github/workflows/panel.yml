@@ -39,6 +39,21 @@ jobs:
           name: sdm-panel
           path: sdm-panel.apk
 
+  # El código del móvil hablando con un OBS simulado, con Chrome y con la app del ordenador de verdad.
+  codigo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - run: cargo build --release --locked
+        working-directory: desktop
+      - run: npm install --no-save --ignore-scripts playwright@1.56.1
+        working-directory: panel/pruebas/pc
+      - run: sudo -E env "PATH=$PATH" CHROME=1 bash panel/pruebas/pc/pruebas.sh desktop/target/release/sdm-escritorio
+
   # El mismo APK que se publica, en un Android emulado: instalado encima de la versión que ya está publicada.
   probar:
     needs: build
@@ -76,7 +91,7 @@ jobs:
           retention-days: 5
 
   publish:
-    needs: probar
+    needs: [probar, codigo]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

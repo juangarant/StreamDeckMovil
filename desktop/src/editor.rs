@@ -4,7 +4,7 @@
 //! propia página. Solo escucha en este ordenador: nadie de la red puede entrar.
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -75,7 +75,7 @@ fn serve(mut browser: TcpStream) {
     } else {
         None
     };
-    let Some(mut phone) = phone else {
+    let Some(phone) = phone else {
         // Se lee la petición antes de contestar: si no, el navegador muestra un error de conexión.
         let _ = browser.set_read_timeout(Some(Duration::from_secs(5)));
         let _ = browser.read(&mut [0u8; 8192]);
@@ -84,20 +84,8 @@ fn serve(mut browser: TcpStream) {
         let _ = write!(browser, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         return;
     };
-    let (Ok(mut b2), Ok(mut p2)) = (browser.try_clone(), phone.try_clone()) else { return };
-    // Cada trozo sale en cuanto llega, y si se desenchufa el móvil a mitad la conexión no se queda colgada.
-    let _ = browser.set_nodelay(true);
-    let _ = phone.set_nodelay(true);
+    // Si se desenchufa el móvil a mitad, la conexión no se queda colgada.
     let _ = browser.set_read_timeout(Some(Duration::from_secs(60)));
     let _ = phone.set_read_timeout(Some(Duration::from_secs(60)));
-    let up = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
-        let _ = std::io::copy(&mut b2, &mut p2);
-        let _ = p2.shutdown(Shutdown::Write);
-    });
-    let _ = std::io::copy(&mut phone, &mut browser);
-    let _ = browser.shutdown(Shutdown::Both);
-    let _ = phone.shutdown(Shutdown::Both);
-    if let Ok(t) = up {
-        let _ = t.join();
-    }
+    crate::link::join(browser, phone);
 }

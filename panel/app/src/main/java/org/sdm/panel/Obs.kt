@@ -72,7 +72,8 @@ object Obs {
     fun playSound(cfg: JSONObject, file: String, volume: Double) {
         val input = SOUND_INPUT
         val url = "http://192.168.77.1:${EditorServer.PORT}/sonidos/" + java.net.URLEncoder.encode(file, "UTF-8").replace("+", "%20")
-        fun r(type: String, d: JSONObject? = null) = main.request(cfg, type, d, false)
+        // Por la conexión de los estados: son muchas peticiones seguidas y no deben retrasar una tecla.
+        fun r(type: String, d: JSONObject? = null) = bg.request(cfg, type, d, false)
         fun tryR(type: String, d: JSONObject? = null) = try { r(type, d) } catch (_: ObsError) { null }
         val settings = JSONObject().put("is_local_file", false).put("input", url)
             .put("restart_on_activate", false).put("close_when_inactive", false).put("clear_on_media_end", true)
@@ -106,15 +107,15 @@ object Obs {
     private fun addSoundTo(cfg: JSONObject, scene: String) {
         if (scene.isEmpty()) return
         val id = try {
-            main.request(cfg, "GetSceneItemId", JSONObject().put("sceneName", scene).put("sourceName", SOUND_INPUT), false).optInt("sceneItemId", -1)
+            bg.request(cfg, "GetSceneItemId", JSONObject().put("sceneName", scene).put("sourceName", SOUND_INPUT), false).optInt("sceneItemId", -1)
         } catch (_: ObsError) {
-            try { main.request(cfg, "CreateSceneItem", JSONObject().put("sceneName", scene).put("sourceName", SOUND_INPUT).put("sceneItemEnabled", true), false).optInt("sceneItemId", -1) }
+            try { bg.request(cfg, "CreateSceneItem", JSONObject().put("sceneName", scene).put("sourceName", SOUND_INPUT).put("sceneItemEnabled", true), false).optInt("sceneItemId", -1) }
             catch (_: ObsError) { -1 }
         }
         if (id < 0) return
         try {
-            main.request(cfg, "SetSceneItemEnabled", JSONObject().put("sceneName", scene).put("sceneItemId", id).put("sceneItemEnabled", true), false)
-            main.request(cfg, "SetSceneItemLocked", JSONObject().put("sceneName", scene).put("sceneItemId", id).put("sceneItemLocked", true), false)
+            bg.request(cfg, "SetSceneItemEnabled", JSONObject().put("sceneName", scene).put("sceneItemId", id).put("sceneItemEnabled", true), false)
+            bg.request(cfg, "SetSceneItemLocked", JSONObject().put("sceneName", scene).put("sceneItemId", id).put("sceneItemLocked", true), false)
         } catch (_: ObsError) {}
     }
 
@@ -213,9 +214,20 @@ object Obs {
         var s = Socket()
         var host = ""; var port = 0
         var err: Exception? = null
-        for ((h, p) in targets(cfg)) {
+        val port0 = targets(cfg).first().second
+        // Si la última vez solo se llegó a través de SDM Escritorio, se empieza por ahí.
+        if (viaAgent) {
+            val t = AgentLink.tunnel(port0)
+            if (t != null) { s = t; host = "127.0.0.1"; port = port0 } else viaAgent = false
+        }
+        if (host.isEmpty()) for ((h, p) in targets(cfg)) {
             try { s = Socket(); s.connect(InetSocketAddress(h, p), if (h == PC) 700 else 1500); host = h; port = p; err = null; break }
             catch (e: Exception) { err = e; try { s.close() } catch (_: Exception) {} }
+        }
+        if (err != null) AgentLink.tunnel(port0)?.let {
+            s = it; host = "127.0.0.1"; port = port0; err = null
+            if (!viaAgent) Diag.log("OBS: el ordenador no deja llegar directamente; va por SDM Escritorio")
+            viaAgent = true
         }
         err?.let { throw IllegalStateException(if (it.message?.contains("ECONNREFUSED") == true)
             "el ordenador no acepta la conexión en el puerto ${targets(cfg).first().second}: ¿está activado el servidor WebSocket en OBS?" else it.message ?: it.toString()) }
@@ -247,6 +259,9 @@ object Obs {
         if (subs == 0) Diag.log("OBS conectado en $host:$port")
         return c
     }
+
+    /** Se llega a OBS a través de SDM Escritorio (el firewall no deja ir directamente). */
+    @Volatile private var viaAgent = false
 
     private fun sha256(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray())
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
@@ -392,8 +407,8 @@ object Obs {
 
     /** Escenas y fuentes de audio/vídeo, para el editor. */
     fun lists(cfg: JSONObject): JSONObject {
-        val scenes = request(cfg, "GetSceneList").optJSONArray("scenes") ?: JSONArray()
-        val inputs = request(cfg, "GetInputList").optJSONArray("inputs") ?: JSONArray()
+        val scenes = bg.request(cfg, "GetSceneList", null, false).optJSONArray("scenes") ?: JSONArray()
+        val inputs = bg.request(cfg, "GetInputList", null, false).optJSONArray("inputs") ?: JSONArray()
         val sn = JSONArray()
         for (k in scenes.length() - 1 downTo 0) sn.put(scenes.getJSONObject(k).optString("sceneName"))
         val inn = JSONArray()
@@ -405,7 +420,7 @@ object Obs {
         for (k in 0 until inn.length()) all.add(inn.getString(k))
         for (src in all.take(60)) {
             try {
-                val fl = request(cfg, "GetSourceFilterList", JSONObject().put("sourceName", src)).optJSONArray("filters") ?: continue
+                val fl = bg.request(cfg, "GetSourceFilterList", JSONObject().put("sourceName", src), false).optJSONArray("filters") ?: continue
                 if (fl.length() == 0) continue
                 val names = JSONArray()
                 for (k in 0 until fl.length()) names.put(fl.getJSONObject(k).optString("filterName"))

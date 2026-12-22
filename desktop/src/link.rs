@@ -6,7 +6,7 @@
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -106,6 +106,11 @@ fn session(s: TcpStream) {
         *g = None;
     }
     if connected {
+        if let Ok(mut b) = BRIDGES.lock() {
+            for s in b.drain(..) {
+                let _ = s.shutdown(Shutdown::Both);
+            }
+        }
         crate::active::set_watch(false);
         set_connected(false);
     }
@@ -124,6 +129,41 @@ fn result(r: Result<(), String>) -> Value {
     }
 }
 
+/// Puentes abiertos con OBS: se cierran todos al desenchufar el móvil.
+static BRIDGES: Mutex<Vec<TcpStream>> = Mutex::new(Vec::new());
+
+/// Une al móvil con el OBS de este ordenador. Solo a programas de este mismo ordenador (127.0.0.1).
+fn bridge(port: u64, key: &str) -> Result<(), String> {
+    let port = u16::try_from(port).ok().filter(|p| *p >= 1024).ok_or("puerto no válido")?;
+    let obs = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(1)).map_err(|_| "OBS no está abierto o no tiene activado el servidor WebSocket")?;
+    let mut phone = crate::net::dial(7881, Duration::from_secs(2)).map_err(|e| e.to_string())?;
+    let hello = format!("{}\n", json!({ "t": "tunnel", "key": key }));
+    phone.write_all(hello.as_bytes()).map_err(|e| e.to_string())?;
+    if let (Ok(mut b), Ok(p)) = (BRIDGES.lock(), phone.try_clone()) {
+        b.retain(|s| s.peer_addr().is_ok());
+        b.push(p);
+    }
+    join(obs, phone);
+    Ok(())
+}
+
+/// Pasa los datos entre dos conexiones, en los dos sentidos, hasta que una se cierra.
+pub fn join(mut a: TcpStream, mut b: TcpStream) {
+    let _ = a.set_nodelay(true);
+    let _ = b.set_nodelay(true);
+    let (Ok(mut a2), Ok(mut b2)) = (a.try_clone(), b.try_clone()) else { return };
+    let up = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
+        let _ = std::io::copy(&mut a2, &mut b2);
+        let _ = b2.shutdown(Shutdown::Write);
+    });
+    let _ = std::io::copy(&mut b, &mut a);
+    let _ = a.shutdown(Shutdown::Both);
+    let _ = b.shutdown(Shutdown::Both);
+    if let Ok(t) = up {
+        let _ = t.join();
+    }
+}
+
 /// Cada petición en su propio hilo: leer la conexión nunca espera a abrir una app o bajar un sonido.
 fn handle(v: Value) {
     let t = v["t"].as_str().unwrap_or("").to_string();
@@ -139,6 +179,14 @@ fn handle(v: Value) {
         "sounds" => {
             #[cfg(feature = "audio")]
             std::thread::spawn(move || crate::audio::prepare(v["files"].as_array().map(Vec::as_slice).unwrap_or(&[])));
+        }
+        // El móvil no llega a OBS (p. ej. lo corta el firewall): la app le lleva la conexión por dentro del ordenador.
+        "obs" => {
+            std::thread::spawn(move || {
+                if let Err(e) = bridge(v["port"].as_u64().unwrap_or(0), id.as_str().unwrap_or("")) {
+                    reply(&id, json!({ "error": e }));
+                }
+            });
         }
         "apps" | "open" | "url" | "folder" | "sound" | "mic" | "recent" => {
             std::thread::spawn(move || {

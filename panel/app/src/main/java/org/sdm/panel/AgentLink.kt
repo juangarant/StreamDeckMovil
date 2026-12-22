@@ -53,8 +53,6 @@ object AgentLink {
                         while (true) {
                             val s = ss.accept()
                             if (s.inetAddress.hostAddress?.startsWith("192.168.77.") != true) { s.close(); continue }
-                            // Una conexión nueva sustituye a la anterior (p. ej. la app se ha reiniciado).
-                            synchronized(lock) { try { current?.close() } catch (_: Exception) {} ; current = s }
                             thread(name = "sdm-agente-con", isDaemon = true) { serve(s) }
                         }
                     }
@@ -84,37 +82,67 @@ object AgentLink {
         }
     }
 
+    /** Conexiones que se esperan hacia OBS a través de la app: petición -> dónde dejarla. */
+    private val tunnels = ConcurrentHashMap<String, ArrayBlockingQueue<Socket>>()
+
+    /**
+     * Conexión con un programa del ordenador (OBS) a través de SDM Escritorio, o null. Sirve cuando el firewall
+     * del ordenador no deja al móvil llegar directamente: la app le llama y une los dos extremos.
+     */
+    fun tunnel(port: Int): Socket? {
+        if (!connected) return null
+        val id = UUID.randomUUID().toString()
+        val q = ArrayBlockingQueue<Socket>(1)
+        val no = ArrayBlockingQueue<JSONObject>(1)
+        tunnels[id] = q; waiting[id] = no
+        try {
+            send(JSONObject().put("t", "obs").put("port", port).put("id", id))
+            for (i in 0 until 150) {
+                q.poll(20, TimeUnit.MILLISECONDS)?.let { return it }
+                if (no.isNotEmpty()) return null // no se puede: OBS está cerrado
+            }
+            return null
+        } finally { tunnels.remove(id); waiting.remove(id) }
+    }
+
     private fun serve(s: Socket) {
+        var mine = true // false: es una conexión para OBS y ya la lleva otro
         try {
             s.tcpNoDelay = true
+            s.soTimeout = 5_000
+            val hi = JSONObject(readLine(s.getInputStream(), java.io.ByteArrayOutputStream()) ?: return)
+            if (hi.optString("t") == "tunnel") {
+                mine = tunnels.remove(hi.optString("key"))?.offer(s) != true
+                return
+            }
+            if (hi.optString("t") != "hello") return
             s.soTimeout = 35_000
             val w = BufferedWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8))
-            synchronized(lock) { writer = w }
+            // Una conexión nueva sustituye a la anterior (p. ej. la app se ha reiniciado).
+            synchronized(lock) { try { current?.close() } catch (_: Exception) {}; current = s; writer = w }
+            os = hi.optString("os"); version = hi.optString("version"); build = hi.optInt("build")
+            HostDetect.confirm(os)
+            connected = true
+            Diag.log("SDM Escritorio conectado ($os, v$version, compilación $build)")
+            send(JSONObject().put("t", "watch").put("on", watch))
+            thread(isDaemon = true) { sendSounds() }
             val inp = java.io.BufferedInputStream(s.getInputStream(), 32 * 1024)
             val buf = java.io.ByteArrayOutputStream()
             while (true) {
                 val line = readLine(inp, buf) ?: break
                 val m = try { JSONObject(line) } catch (_: Exception) { continue }
                 when (m.optString("t")) {
-                    "hello" -> {
-                        os = m.optString("os"); version = m.optString("version"); build = m.optInt("build")
-                        connected = true
-                        Diag.log("SDM Escritorio conectado ($os, v$version)")
-                        HostDetect.confirm(os)
-                        send(JSONObject().put("t", "watch").put("on", watch))
-                        sendSounds()
-                    }
                     "reply" -> waiting[m.optString("id")]?.offer(m)
                     "active" -> onActive?.invoke(m.optString("app"), m.optString("name"))
                 }
             }
         } catch (_: Exception) {
         } finally {
-            synchronized(lock) {
-                if (current === s) { connected = false; writer = null; current = null }
+            if (mine) {
+                val gone = synchronized(lock) { (current === s).also { if (it) { connected = false; writer = null; current = null } } }
+                try { s.close() } catch (_: Exception) {}
+                if (gone) Diag.log("SDM Escritorio desconectado")
             }
-            try { s.close() } catch (_: Exception) {}
-            if (!connected) Diag.log("SDM Escritorio desconectado")
         }
     }
 
