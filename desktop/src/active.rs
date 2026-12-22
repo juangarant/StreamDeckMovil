@@ -143,18 +143,54 @@ impl Os {
     }
 }
 
-// ---------------------------------------------------------------- Linux (X11)
+// ---------------------------------------------------------------- Linux (X11 y GNOME con Wayland)
 
 #[cfg(all(unix, not(target_os = "macos")))]
 struct Os {
     conn: Option<(x11rb::rust_connection::RustConnection, u32, u32, u32)>, // (conexión, raíz, átomo activa, átomo WM_CLASS)
     tried: bool,
+    /// GNOME con Wayland: se pregunta a la extensión «SDM: app activa» (la instala la app).
+    gnome: Option<zbus::blocking::Connection>,
+    gnome_ok: bool,
+    gnome_retry: u32,
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
 impl Os {
     fn new() -> Self {
-        Os { conn: None, tried: false }
+        let gnome = if std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland")
+            && std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| v.to_uppercase().contains("GNOME"))
+        {
+            zbus::blocking::Connection::session().ok()
+        } else {
+            None
+        };
+        Os { conn: None, tried: false, gnome, gnome_ok: false, gnome_retry: 0 }
+    }
+    fn from_gnome(&mut self) -> Option<Option<(String, String)>> {
+        let c = self.gnome.as_ref()?;
+        if !self.gnome_ok && self.gnome_retry > 0 {
+            self.gnome_retry -= 1; // sin la extensión aún (falta cerrar sesión): se reintenta de vez en cuando
+            return None;
+        }
+        match c.call_method(Some("org.gnome.Shell"), "/org/sdm/Ventana", Some("org.sdm.Ventana"), "Actual", &()) {
+            Ok(m) => {
+                if !self.gnome_ok {
+                    self.gnome_ok = true;
+                    crate::log::line("App activa: uso la extensión de GNOME");
+                }
+                let (class, name): (String, String) = m.body().deserialize().ok()?;
+                Some(if class.is_empty() { None } else { Some((class.to_lowercase(), if name.is_empty() { class } else { name })) })
+            }
+            Err(_) => {
+                if self.gnome_ok {
+                    crate::log::line("App activa: la extensión de GNOME no responde");
+                }
+                self.gnome_ok = false;
+                self.gnome_retry = 40;
+                None
+            }
+        }
     }
     fn connect(&mut self) {
         use x11rb::connection::Connection;
@@ -172,6 +208,9 @@ impl Os {
     }
     fn current(&mut self) -> Option<(String, String)> {
         use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+        if let Some(r) = self.from_gnome() {
+            return r;
+        }
         self.connect();
         let (c, root, active, wm_class) = self.conn.as_ref()?;
         let win = c.get_property(false, *root, *active, AtomEnum::WINDOW, 0, 1).ok()?.reply().ok()?;

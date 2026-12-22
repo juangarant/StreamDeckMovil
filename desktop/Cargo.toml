@@ -45,6 +45,8 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 x11rb = "0.13"
 # Icono de la bandeja por D-Bus (StatusNotifierItem), sin GTK.
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+# Para preguntar a GNOME (Wayland) qué app tienes delante; ya viene con ksni.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 # Binario pequeño y rápido: optimizado, sin símbolos y con optimización entre crates.
 [profile.release]

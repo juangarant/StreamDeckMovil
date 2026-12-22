@@ -152,6 +152,55 @@ fn autostart(exe: &std::path::Path) {
     }
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
+const GNOME_UUID: &str = "sdm-ventana@streamdeckmovil";
+
+/// GNOME con Wayland no deja saber qué ventana tienes delante: se instala (y activa) una
+/// extensión mínima que se lo dice a SDM (perfiles automáticos). Solo la primera vez hace falta
+/// cerrar sesión y volver a entrar para que GNOME la cargue.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn gnome_extension() {
+    let gnome = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| v.to_uppercase().contains("GNOME"));
+    if !gnome {
+        return;
+    }
+    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share"));
+    let dir = data.join("gnome-shell/extensions").join(GNOME_UUID);
+    let files: [(&str, &str); 2] = [("metadata.json", include_str!("../gnome/metadata.json")), ("extension.js", include_str!("../gnome/extension.js"))];
+    let mut new = false;
+    for (name, body) in files {
+        let p = dir.join(name);
+        if fs::read_to_string(&p).ok().as_deref() != Some(body) {
+            let _ = fs::create_dir_all(&dir);
+            if fs::write(&p, body).is_ok() {
+                new = true;
+            }
+        }
+    }
+    // Activada en la configuración de GNOME (para este inicio de sesión y los siguientes).
+    let _ = Command::new("gnome-extensions").args(["enable", GNOME_UUID]).output();
+    if let Ok(out) = Command::new("gsettings").args(["get", "org.gnome.shell", "enabled-extensions"]).output() {
+        let cur = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if out.status.success() && !cur.contains(GNOME_UUID) {
+            let list = if cur.ends_with("[]") || cur.is_empty() {
+                format!("['{GNOME_UUID}']")
+            } else {
+                format!("{}, '{GNOME_UUID}']", cur.trim_end_matches(']'))
+            };
+            let _ = Command::new("gsettings").args(["set", "org.gnome.shell", "enabled-extensions", &list]).output();
+        }
+    }
+    if new {
+        crate::log::line("Instalada la extensión de GNOME «SDM: app activa»");
+        if std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland") {
+            crate::tray::notify(
+                "SDM: falta un paso para los perfiles automáticos",
+                "Cierra sesión y vuelve a entrar una vez: así Ubuntu deja a SDM saber qué app tienes delante.",
+            );
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn xml(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
@@ -191,6 +240,8 @@ pub fn uninstall() {
         let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share"));
         let _ = fs::remove_file(data.join("applications/sdm-escritorio.desktop"));
         let _ = fs::remove_file(data.join("icons/hicolor/256x256/apps/sdm-escritorio.png"));
+        let _ = Command::new("gnome-extensions").args(["disable", GNOME_UUID]).output();
+        let _ = fs::remove_dir_all(data.join("gnome-shell/extensions").join(GNOME_UUID));
         if let Some(t) = installed_exe() {
             let _ = fs::remove_file(t);
         }

@@ -99,6 +99,11 @@ fn run(lock: TcpListener, welcome: bool) {
         });
     }
     update::start();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(4)); // que el icono ya esté puesto (por el aviso)
+        install::gnome_extension();
+    });
     // La conexión con el móvil va en su hilo; el hilo principal atiende el icono (en Mac tiene que ser este).
     let _ = std::thread::Builder::new().name("sdm-movil".into()).spawn(|| link::run_forever());
     tray::run();
