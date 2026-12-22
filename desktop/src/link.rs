@@ -64,9 +64,10 @@ pub fn run_forever() -> ! {
                 Err(_) => fails = fails.saturating_add(1),
             }
         } else {
-            fails = fails.saturating_add(1);
+            // Sin red del cable no se intenta nada: mirar si ya hay cable no gasta (sin tráfico).
+            fails = 0;
         }
-        // Reintento rápido al principio; con el móvil desenchufado mucho rato, cada 5 s.
+        // Cada 1,5 s; solo si hay cable pero el móvil no contesta muchas veces, cada 5 s.
         std::thread::sleep(Duration::from_millis(if fails < 10 { 1500 } else { 5000 }));
     }
 }
