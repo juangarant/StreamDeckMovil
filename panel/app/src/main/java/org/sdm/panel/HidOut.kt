@@ -148,6 +148,7 @@ object HidOut {
 
     /** Una pulsación no llegó; si fallan varias seguidas, el teclado USB se reengancha solo. */
     private fun writeFailed(line: String) {
+        if (!hostAttached()) { errors = 0; problem = "El móvil no está conectado al ordenador"; return }
         problem = "Una pulsación no llegó al ordenador ($line)"
         // El ordenador no recoge las pulsaciones (p. ej. Windows la primera vez): se reengancha.
         if (++errors >= 4 && System.currentTimeMillis() - lastForce > 20_000) {
@@ -156,6 +157,12 @@ object HidOut {
             problem = "El ordenador no recibía las pulsaciones: reconectando el teclado USB"
         }
     }
+
+    /** ¿Hay un ordenador al otro lado del cable con el USB listo? (estado del controlador USB). */
+    fun hostAttached(): Boolean = try {
+        val st = File("/sys/class/udc").listFiles()?.firstOrNull()?.let { File(it, "state").readText().trim() }
+        st == null || st == "configured"
+    } catch (_: Exception) { true }
 
     // ---------------------------------------------------------------- escritor rápido (RootHid)
 
@@ -248,6 +255,9 @@ object HidOut {
      * no bloquea las pulsaciones siguientes y queda anotado en el registro. pause = pausa entre pulsar y soltar.
      */
     private fun write(dev: String, reports: List<ByteArray>, pause: Boolean = false) {
+        // Sin ordenador al otro lado del cable no se toca el teclado USB: escribir mientras Android
+        // desmonta el USB (al desenchufar) puede colgar el núcleo de este móvil.
+        if (!hostAttached()) throw IllegalStateException("el móvil no está conectado al ordenador")
         val sb = StringBuilder()
         val path = paths[dev] ?: return
         val hexes = reports.map { r -> r.joinToString("") { String.format("%02x", it.toInt() and 0xFF) } }

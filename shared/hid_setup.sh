@@ -17,6 +17,14 @@ if [ -z "$G" ]; then echo "ERROR: no hay ningún gadget USB activo"; exit 1; fi
 UDC=$(cat "$G/UDC")
 C=$(ls -d "$G"/configs/*/ | head -n 1); C=${C%/}
 
+# Red USB: el núcleo de este móvil solo admite UNA función NCM (crear otra deja el USB en mal estado y
+# puede colgar el móvil al desenchufar). Se usa la que ya trae el sistema (p. ej. ncm.gs6) y solo si no
+# hay ninguna se crea ncm.sdm.
+NF=""
+if [ -d "$G/functions/ncm.sdm" ]; then NF=$G/functions/ncm.sdm
+else for f in "$G"/functions/ncm.*; do [ -d "$f" ] && { NF=$f; break; }; done; fi
+[ -n "$NF" ] || NF=$G/functions/ncm.sdm
+
 paths() {
   for f in kbd media; do
     dev=$(cat "$G/functions/hid.$f/dev" 2>/dev/null)
@@ -32,7 +40,7 @@ paths() {
 
 net() {
   [ "$NET" = 1 ] || return 0
-  IF=$(cat "$G/functions/ncm.sdm/ifname" 2>/dev/null)
+  IF=$(cat "$NF/ifname" 2>/dev/null)
   case "$IF" in ""|*unnamed*) echo "ERROR: la red USB no tiene interfaz"; return 1;; esac
   ip addr replace 192.168.77.1/24 dev "$IF"
   ip link set "$IF" up
@@ -87,14 +95,15 @@ make() {  # nombre protocolo subclase longitud
 make kbd 1 1 8 || echo "ERROR creando el teclado"
 make media 0 0 2 || echo "ERROR creando las teclas multimedia"
 if [ "$NET" = 1 ]; then
-  F=$G/functions/ncm.sdm
-  if [ ! -d "$F" ]; then
-    mkdir "$F" || echo "ERROR creando la red USB"
-    # Direcciones fijas: el ordenador ve siempre la misma tarjeta de red.
+  F=$NF
+  if [ ! -d "$F" ]; then mkdir "$F" || echo "ERROR creando la red USB"; fi
+  if [ ! -e "$C/ncm.sdm" ]; then
+    # Direcciones fijas: el ordenador ve siempre la misma tarjeta de red (antes de enlazarla).
     echo 02:5d:4d:00:00:02 > "$F/host_addr" 2>/dev/null
     echo 02:5d:4d:00:00:01 > "$F/dev_addr" 2>/dev/null
+    ln -s "$F" "$C/ncm.sdm"
   fi
-  [ -e "$C/ncm.sdm" ] || ln -s "$F" "$C/ncm.sdm"
+  echo "ncm -> ${F##*/}"
   # Dispositivo compuesto con IAD: así Windows agrupa bien las dos interfaces de la red.
   echo 0xEF > "$G/bDeviceClass"; echo 0x02 > "$G/bDeviceSubClass"; echo 0x01 > "$G/bDeviceProtocol"
 fi
