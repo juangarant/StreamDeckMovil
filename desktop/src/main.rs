@@ -10,8 +10,10 @@
 //! - Es ella la que se conecta al móvil por la red del cable (192.168.77.1): no abre puertos hacia
 //!   fuera, así que el firewall no pregunta nada.
 //! - Sin motor web ni interfaz: hilos que esperan bloqueados (0 % de CPU en reposo).
-//! - La salida de audio solo se abre mientras suena algo; la app activa solo se vigila si el móvil
-//!   tiene perfiles automáticos.
+//! - La salida de audio solo se abre mientras suena algo; de la app activa avisan Windows y macOS.
+//!
+//! Seguridad: solo obedece al móvil que está al otro lado del cable (net.rs), solo abre programas de la
+//! lista de instalados, webs http(s) y carpetas locales, y solo escucha en este mismo ordenador.
 
 mod active;
 mod apps;
@@ -21,6 +23,7 @@ mod editor;
 mod install;
 mod link;
 mod log;
+mod net;
 mod system;
 mod tray;
 mod update;
@@ -34,9 +37,17 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const LOCK_PORT: u16 = 47881;
 
 fn main() {
+    harden();
+    // Un fallo inesperado deja rastro en el registro (la app no tiene consola).
+    std::panic::set_hook(Box::new(|i| log::line(&format!("Fallo interno: {i}"))));
+
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |a: &str| args.iter().any(|x| x == a);
 
+    if has("--red") {
+        println!("{}", net::describe());
+        return;
+    }
     if has("--desinstalar") {
         quit_running();
         install::uninstall();
@@ -90,6 +101,8 @@ fn run(lock: TcpListener, welcome: bool) {
             }
         })
         .ok();
+    #[cfg(target_os = "macos")]
+    let welcome = install::first_time() || welcome;
     if welcome {
         install::welcome();
     }
@@ -108,7 +121,19 @@ fn run(lock: TcpListener, welcome: bool) {
     });
     // La conexión con el móvil va en su hilo; el hilo principal atiende el icono (en Mac tiene que ser este).
     let _ = std::thread::Builder::new().name("sdm-movil".into()).spawn(|| link::run_forever());
+    #[cfg(all(unix, not(target_os = "macos")))]
+    active::start();
     tray::run();
+}
+
+/// Windows busca las bibliotecas primero en la carpeta de la app: si alguien deja una con el nombre de una
+/// del sistema en Descargas, se cargaría esa. Aquí se limita a las del sistema.
+fn harden() {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
+        let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    }
 }
 
 fn acquire_lock() -> Option<TcpListener> {

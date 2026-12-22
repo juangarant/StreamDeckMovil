@@ -1,32 +1,29 @@
-//! App que tienes delante (para los perfiles automáticos del móvil).
-//! Solo se vigila si el móvil lo pide (tiene alguna página con perfil): si no, este hilo duerme.
-//! - Windows: la ventana en primer plano → nombre del programa (p. ej. «obs64»).
-//! - Mac: la primera ventana normal de la lista de ventanas en pantalla → nombre de la app.
-//! - Linux (X11): la ventana activa → su clase (WM_CLASS). En Wayland solo se ven apps X11.
+//! App que tienes delante: para los perfiles automáticos del móvil («Mostrar esta página al usar…»).
+//! - Windows y Mac avisan ellos mismos cuando cambia la app de delante: no se vigila nada y la página
+//!   cambia al instante. El aviso llega al hilo del icono (tray.rs), que llama a `check()`.
+//! - Linux no avisa: un hilo lo mira cada 0,4 s si el móvil tiene perfiles, y cada 1,5 s si no.
+//!   En X11 es la ventana activa (WM_CLASS); en GNOME con Wayland lo dice la extensión que instala la app.
+//!
+//! Al móvil solo se le manda la app si tiene alguna página con perfil. Las últimas 20 se recuerdan (en
+//! memoria, sin guardarlas) para ofrecerlas en el editor.
 
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, Once};
-use std::time::Duration;
+use std::sync::Mutex;
 
 static WATCH: AtomicBool = AtomicBool::new(false);
-static START: Once = Once::new();
-/// Últimas apps vistas (id, nombre), la más reciente primero: el editor las ofrece para los perfiles.
+/// Últimas apps vistas (id, nombre), la más reciente primero.
 static RECENT: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
+/// El móvil pide (o deja de pedir) que se le avise. Al pedirlo se le manda ya la app actual.
 pub fn set_watch(on: bool) {
     WATCH.store(on, Ordering::Relaxed);
     if on {
-        start();
+        let cur = RECENT.lock().ok().and_then(|r| r.first().cloned());
+        if let Some((id, name)) = cur {
+            crate::link::send(&json!({ "t": "active", "app": id, "name": name }));
+        }
     }
-}
-
-/// Con el móvil conectado se apuntan las apps que usas (cada 1,5 s), para poder elegirlas en
-/// «Mostrar esta página al usar…» aunque aún no haya perfiles. Con perfiles, cada 0,4 s.
-pub fn start() {
-    START.call_once(|| {
-        let _ = std::thread::Builder::new().name("sdm-app-activa".into()).spawn(watch_loop);
-    });
 }
 
 pub fn recent() -> serde_json::Value {
@@ -34,113 +31,126 @@ pub fn recent() -> serde_json::Value {
     serde_json::Value::Array(r.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect())
 }
 
-fn watch_loop() {
-    let mut last: Option<String> = None;
-    let mut os = Os::new();
-    loop {
-        let watch = WATCH.load(Ordering::Relaxed);
-        if !crate::link::is_connected() {
-            last = None;
-            std::thread::sleep(Duration::from_millis(1500));
-            continue;
+/// Apunta la app que está delante y, si ha cambiado, avisa al móvil.
+fn seen(id: String, name: String) {
+    {
+        let Ok(mut r) = RECENT.lock() else { return };
+        if r.first().is_some_and(|x| x.0 == id) {
+            return;
         }
-        if let Some((id, name)) = os.current() {
-            if last.as_deref() != Some(id.as_str()) {
-                last = Some(id.clone());
-                if let Ok(mut r) = RECENT.lock() {
-                    r.retain(|x| x.0 != id);
-                    r.insert(0, (id.clone(), name.clone()));
-                    r.truncate(20);
-                }
-                if watch {
-                    crate::link::send(&json!({ "t": "active", "app": id, "name": name }));
-                }
-            }
-        }
-        if !watch {
-            last = None; // al activar los perfiles se manda la app actual
-        }
-        std::thread::sleep(Duration::from_millis(if watch { 400 } else { 1500 }));
+        r.retain(|x| x.0 != id);
+        r.insert(0, (id.clone(), name.clone()));
+        r.truncate(20);
     }
+    if WATCH.load(Ordering::Relaxed) {
+        crate::link::send(&json!({ "t": "active", "app": id, "name": name }));
+    }
+}
+
+/// Mira qué app está delante ahora (Windows y Mac: al avisar el sistema; en Mac, solo desde el hilo principal).
+#[cfg(any(windows, target_os = "macos"))]
+pub fn check() {
+    if let Some((id, name)) = current() {
+        seen(id, name);
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn start() {
+    use std::sync::Once;
+    use std::time::Duration;
+    static START: Once = Once::new();
+    START.call_once(|| {
+        let _ = std::thread::Builder::new().name("sdm-app-activa".into()).spawn(|| {
+            let mut os = Os::new();
+            loop {
+                if crate::link::is_connected() {
+                    if let Some((id, name)) = os.current() {
+                        seen(id, name);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(if WATCH.load(Ordering::Relaxed) && crate::link::is_connected() { 400 } else { 1500 }));
+            }
+        });
+    });
 }
 
 // ---------------------------------------------------------------- Windows
 
 #[cfg(windows)]
-struct Os;
-
-#[cfg(windows)]
-impl Os {
-    fn new() -> Self {
-        Os
+fn current() -> Option<(String, String)> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let mut stem = exe_name(pid)?;
+        // Las apps de la Store van dentro de un marco común de Windows: la app de verdad es la ventana de dentro.
+        if stem.eq_ignore_ascii_case("ApplicationFrameHost") {
+            stem = exe_name(inner_pid(hwnd, pid)?)?;
+        }
+        Some((stem.to_lowercase(), stem))
     }
-    fn current(&mut self) -> Option<(String, String)> {
-        use windows::core::PWSTR;
-        use windows::Win32::Foundation::CloseHandle;
-        use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
-        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
-        unsafe {
-            let hwnd = GetForegroundWindow();
-            if hwnd.0.is_null() {
-                return None;
-            }
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid == 0 {
-                return None;
-            }
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-            let mut buf = [0u16; 1024];
-            let mut len = buf.len() as u32;
-            let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
-            let _ = CloseHandle(h);
-            if !ok {
-                return None;
-            }
-            let path = String::from_utf16_lossy(&buf[..len as usize]);
-            let file = path.rsplit('\\').next().unwrap_or(&path).to_string();
-            let stem = file.strip_suffix(".exe").or_else(|| file.strip_suffix(".EXE")).unwrap_or(&file).to_string();
-            Some((stem.to_lowercase(), stem))
+}
+
+/// Nombre del programa de un proceso, sin «.exe» (p. ej. «obs64»).
+#[cfg(windows)]
+fn exe_name(pid: u32) -> Option<String> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    if pid == 0 {
+        return None;
+    }
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(h);
+        if !ok {
+            return None;
         }
     }
+    let path = String::from_utf16_lossy(&buf[..len as usize]);
+    let file = path.rsplit('\\').next().unwrap_or(&path);
+    let stem = if file.to_ascii_lowercase().ends_with(".exe") { &file[..file.len() - 4] } else { file };
+    Some(stem.to_string())
+}
+
+/// Proceso de la ventana que hay dentro del marco de una app de la Store.
+#[cfg(windows)]
+fn inner_pid(frame: windows::Win32::Foundation::HWND, frame_pid: u32) -> Option<u32> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetWindowThreadProcessId};
+    unsafe extern "system" fn each(h: HWND, p: LPARAM) -> BOOL {
+        let found = &mut *(p.0 as *mut (u32, u32)); // (proceso del marco, proceso encontrado)
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid != 0 && pid != found.0 {
+            found.1 = pid;
+            return false.into();
+        }
+        true.into()
+    }
+    let mut found = (frame_pid, 0u32);
+    unsafe {
+        let _ = EnumChildWindows(Some(frame), Some(each), LPARAM(&mut found as *mut _ as isize));
+    }
+    (found.1 != 0).then_some(found.1)
 }
 
 // ---------------------------------------------------------------- Mac
 
 #[cfg(target_os = "macos")]
-struct Os;
-
-#[cfg(target_os = "macos")]
-impl Os {
-    fn new() -> Self {
-        Os
-    }
-    fn current(&mut self) -> Option<(String, String)> {
-        use core_foundation::base::{CFType, TCFType};
-        use core_foundation::dictionary::CFDictionary;
-        use core_foundation::number::CFNumber;
-        use core_foundation::string::CFString;
-        use core_graphics::window::{copy_window_info, kCGNullWindowID, kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly};
-        // Ventanas en pantalla, de delante hacia atrás: la primera de capa 0 es la de la app activa.
-        let arr = copy_window_info(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID)?;
-        unsafe {
-            let arr: core_foundation::array::CFArray<CFDictionary<CFString, CFType>> = core_foundation::array::CFArray::wrap_under_get_rule(arr.as_concrete_TypeRef());
-            let layer_key = CFString::from_static_string("kCGWindowLayer");
-            let owner_key = CFString::from_static_string("kCGWindowOwnerName");
-            for d in arr.iter() {
-                let layer = d.find(&layer_key).and_then(|v| v.downcast::<CFNumber>()).and_then(|n| n.to_i64()).unwrap_or(-1);
-                if layer != 0 {
-                    continue;
-                }
-                let name = d.find(&owner_key).and_then(|v| v.downcast::<CFString>()).map(|s| s.to_string())?;
-                if name.is_empty() {
-                    continue;
-                }
-                return Some((name.to_lowercase(), name));
-            }
-            None
-        }
-    }
+fn current() -> Option<(String, String)> {
+    let app = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?;
+    let name = app.localizedName()?.to_string();
+    (!name.is_empty()).then(|| (name.to_lowercase(), name))
 }
 
 // ---------------------------------------------------------------- Linux (X11 y GNOME con Wayland)

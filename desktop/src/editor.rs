@@ -4,12 +4,15 @@
 //! propia página. Solo escucha en 127.0.0.1: nadie de la red puede entrar.
 
 use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 const PORT: u16 = 7880;
 static READY: AtomicBool = AtomicBool::new(false);
+/// Conexiones abiertas a la vez: un navegador usa 6 como mucho; el tope evita que otro programa agote la app.
+static OPEN: AtomicUsize = AtomicUsize::new(0);
+const MAX_OPEN: usize = 48;
 
 /// Dirección para abrir el editor; si el puerto está ocupado por otro programa, la del móvil.
 pub fn url() -> &'static str {
@@ -31,15 +34,29 @@ pub fn start() {
             return;
         };
         READY.store(true, Ordering::Relaxed);
-        for c in l.incoming().flatten() {
-            let _ = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || serve(c));
+        for c in l.incoming() {
+            let Ok(c) = c else {
+                std::thread::sleep(Duration::from_millis(50)); // p. ej. demasiados archivos abiertos
+                continue;
+            };
+            if OPEN.fetch_add(1, Ordering::Relaxed) >= MAX_OPEN {
+                OPEN.fetch_sub(1, Ordering::Relaxed);
+                continue;
+            }
+            let ok = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
+                serve(c);
+                OPEN.fetch_sub(1, Ordering::Relaxed);
+            });
+            if ok.is_err() {
+                OPEN.fetch_sub(1, Ordering::Relaxed);
+            }
         }
     });
 }
 
 fn serve(mut browser: TcpStream) {
     let phone = if crate::link::is_connected() {
-        TcpStream::connect_timeout(&SocketAddr::new(crate::link::phone_ip(), PORT), Duration::from_secs(3)).ok()
+        crate::net::dial(PORT, Duration::from_secs(3)).ok()
     } else {
         None
     };
@@ -53,7 +70,10 @@ fn serve(mut browser: TcpStream) {
         return;
     };
     let (Ok(mut b2), Ok(mut p2)) = (browser.try_clone(), phone.try_clone()) else { return };
-    // Si se desenchufa el móvil a mitad, la conexión no se queda colgada.
+    // Cada trozo sale en cuanto llega, y si se desenchufa el móvil a mitad la conexión no se queda colgada.
+    let _ = browser.set_nodelay(true);
+    let _ = phone.set_nodelay(true);
+    let _ = browser.set_read_timeout(Some(Duration::from_secs(60)));
     let _ = phone.set_read_timeout(Some(Duration::from_secs(60)));
     let up = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
         let _ = std::io::copy(&mut b2, &mut p2);

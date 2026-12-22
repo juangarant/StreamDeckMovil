@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>SDM</string>
+<key>CFBundleDisplayName</key><string>SDM Escritorio</string>
+<key>CFBundleIdentifier</key><string>org.sdm.escritorio</string>
+<key>CFBundleExecutable</key><string>sdm-escritorio</string>
+<key>CFBundleIconFile</key><string>sdm</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+<key>CFBundleShortVersionString</key><string>0.1.COMPILACION</string>
+<key>CFBundleVersion</key><string>COMPILACION</string>
+<key>CFBundleDevelopmentRegion</key><string>es</string>
+<!-- Los nombres de las apps, en el idioma del Mac y no en el de esta app. -->
+<key>CFBundleAllowMixedLocalizations</key><true/>
+<!-- Solo en la barra de menús: sin icono en el Dock. -->
+<key>LSUIElement</key><true/>
+<!-- Que macOS no la «duerma» por no tener ventanas: las teclas tienen que responder al momento. -->
+<key>LSAppNapIsDisabled</key><true/>
+<key>LSMinimumSystemVersion</key><string>11.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSLocalNetworkUsageDescription</key><string>Para hablar con el móvil, que está conectado por el cable USB.</string>
+</dict></plist>

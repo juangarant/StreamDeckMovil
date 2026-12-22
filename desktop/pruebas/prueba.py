@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Pruebas de SDM Escritorio de principio a fin, con un móvil simulado, en Windows, macOS y Linux.
+
+  python3 prueba.py <programa> [dirección del móvil simulado, por defecto 127.0.0.2]
+
+Abre la app de verdad (la misma que se publica), hace de móvil y comprueba lo que contesta, lo que tarda,
+lo que gasta y que rechaza lo que tiene que rechazar. Sale con error si algo falla: así no se publica.
+"""
+import http.client, io, json, math, os, platform, re, socket, struct, subprocess, sys, tempfile, threading, time, wave
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+SYS = {"Windows": "windows", "Darwin": "mac"}.get(platform.system(), "linux")
+EXE, PHONE = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "127.0.0.2")
+HOME = Path(os.environ["LOCALAPPDATA"]) / "SDM" if SYS == "windows" else Path.home() / ("Library/Application Support/SDM" if SYS == "mac" else ".local/share/sdm")
+LOG = HOME / "sdm.log"
+fails, notes = [], []
+try: sys.stdout.reconfigure(encoding="utf-8")
+except Exception: pass
+
+
+def check(ok, what, extra=""):
+    print(("  ✓ " if ok else "  ✗ ") + what + (f"  [{extra}]" if extra != "" else ""), flush=True)
+    if not ok: fails.append(what)
+    return ok
+
+
+def measure(what, value, limit=None):
+    notes.append((what, value))
+    if limit is None: print(f"  · {what}: {value}", flush=True)
+    else: check(float(str(value).split()[0]) <= limit, what, f"{value}, máximo {limit}")
+
+
+def tone(seconds=0.4):
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
+        w.writeframes(b"".join(struct.pack("<h", int(3000 * math.sin(i / 20))) for i in range(int(44100 * seconds))))
+    return b.getvalue()
+
+
+class Web(BaseHTTPRequestHandler):
+    """Lo que sirve el móvil en el puerto 7880: el editor, los sonidos y las peticiones del editor."""
+    hits, sounds = [], {}
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def answer(self, code, body, kind="application/json"):
+        self.send_response(code); self.send_header("Content-Type", kind); self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close"); self.end_headers(); self.wfile.write(body); self.close_connection = True
+    def allowed(self):
+        if self.headers.get("Host") in ("localhost:7880", "127.0.0.1:7880", "192.168.77.1:7880", "192.168.77.1"): return True
+        self.answer(403, b'{"error":"host"}'); return False
+    def do_GET(self):
+        Web.hits.append(self.path)
+        if not self.allowed(): return
+        if self.path.startswith("/sonidos/"):
+            d = Web.sounds.get(self.path[9:]); return self.answer(200, d, "audio/wav") if d else self.answer(404, b"{}")
+        self.answer(200, b"<!doctype html><title>SDM</title>editor", "text/html")
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0)); left = n
+        while left > 0:
+            d = self.rfile.read(min(65536, left))
+            if not d: return
+            left -= len(d)
+        if self.allowed(): self.answer(200, json.dumps({"n": n}).encode())
+
+
+class Phone:
+    """El otro extremo de la conexión de la app (puerto 7881)."""
+    def __init__(self):
+        self.srv = socket.socket(); self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.srv.bind((PHONE, 7881)); self.srv.listen(4); self.c = None; self.id = 0
+    def accept(self, timeout=20):
+        self.srv.settimeout(timeout); c, _ = self.srv.accept(); c.settimeout(20); c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.c, self.f, self.waiting, self.active, self.pongs = c, c.makefile("rb"), {}, [], threading.Semaphore(0)
+        hello = json.loads(self.f.readline()); self.send(t="watch", on=False)
+        threading.Thread(target=self.read, args=(self.f, self.waiting, self.active, self.pongs), daemon=True).start()
+        return hello
+    @staticmethod
+    def read(f, waiting, active, pongs):
+        try:
+            for l in f:
+                m = json.loads(l)
+                if m["t"] == "reply": waiting[m["id"]] = m
+                elif m["t"] == "active": active.append((time.perf_counter(), m))
+                elif m["t"] == "pong": pongs.release()
+        except Exception: pass
+    def send(self, **m): self.c.sendall((json.dumps(m) + "\n").encode())
+    def ask(self, timeout=15, **m):
+        self.id += 1; k = str(self.id); w = self.waiting; t = time.perf_counter(); self.send(id=k, **m)
+        while k not in w:
+            if time.perf_counter() - t > timeout: return {"error": "sin respuesta"}, (time.perf_counter() - t) * 1000
+            time.sleep(0.0005)
+        return w.pop(k), (time.perf_counter() - t) * 1000
+    def wait_active(self, since, want=None, timeout=12):
+        t = time.perf_counter()
+        while time.perf_counter() - t < timeout:
+            for at, m in self.active:
+                if at >= since and (want is None or want(m)): return at, m
+            time.sleep(0.005)
+        return None, None
+
+
+def sh(*a, timeout=60): return subprocess.run(a, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout).stdout
+def pids():
+    if SYS == "windows": return [int(l.split('","')[1]) for l in sh("tasklist", "/FO", "CSV", "/NH", "/FI", f"IMAGENAME eq {APP.name}").splitlines() if l.startswith('"')]
+    return [int(p) for p in sh("pgrep", "-x", "sdm-escritorio").split()]
+def usage(pid):
+    """(segundos de procesador, MB de memoria)"""
+    if SYS == "windows":
+        a = sh("powershell", "-NoProfile", "-Command", f"$p=Get-Process -Id {pid}; [string]::Format([cultureinfo]::InvariantCulture,'{{0}} {{1}}',$p.TotalProcessorTime.TotalSeconds,$p.PrivateMemorySize64/1MB)").split()
+        return float(a[0]), float(a[1])
+    if SYS == "linux":
+        s = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split(); st = Path(f"/proc/{pid}/status").read_text()
+        return (int(s[11]) + int(s[12])) / os.sysconf("SC_CLK_TCK"), int(re.search(r"RssAnon:\s+(\d+)", st)[1]) / 1024
+    t, rss = sh("ps", "-o", "time=,rss=", "-p", str(pid)).split(); parts = [float(x) for x in t.split(":")]
+    return sum(v * 60 ** i for i, v in enumerate(reversed(parts))), int(rss) / 1024
+def logtext(): return LOG.read_text(encoding="utf-8", errors="replace") if LOG.exists() else ""
+def web(method="GET", path="/", host="localhost:7880", body=None, timeout=20, port_ip="127.0.0.1"):
+    c = http.client.HTTPConnection(port_ip, 7880, timeout=timeout); t = time.perf_counter()
+    try:
+        c.putrequest(method, path, skip_host=True); c.putheader("Host", host)
+        if body is not None: c.putheader("Content-Length", str(len(body))); c.putheader("X-SDM", "1")
+        c.endheaders(body); r = c.getresponse(); d = r.read(); return r.status, d, (time.perf_counter() - t) * 1000
+    finally: c.close()
+def start(*args):
+    env = {**os.environ, "SDM_MOVIL": PHONE}
+    return subprocess.Popen([str(APP), *args], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+APP = Path(EXE).resolve()
+print(f"== {platform.platform()} · {APP}")
+threading.Thread(target=ThreadingHTTPServer((PHONE, 7880), Web).serve_forever, daemon=True).start()
+ph = Phone()
+
+print("— Instalar y conectar")
+t0 = time.perf_counter(); start()
+hello = ph.accept(40)
+measure("de abrir la app por primera vez a conectada (ms)", f"{(time.perf_counter() - t0) * 1000:.0f}", 15000)
+check(hello.get("app") == "sdm-escritorio" and hello.get("os") == SYS, "saluda con su sistema", json.dumps(hello))
+time.sleep(1.5)
+if SYS == "windows": APP = HOME / "sdm-escritorio.exe"
+elif SYS == "linux": APP = Path.home() / ".local/bin/sdm-escritorio"
+check(len(pids()) == 1, "queda una sola copia funcionando", pids())
+if SYS == "windows":
+    run = sh("reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "SDM")
+    check(str(APP).lower() in run.lower(), "arranca con Windows")
+    lnk = Path(os.environ["APPDATA"]) / r"Microsoft\Windows\Start Menu\Programs\SDM Escritorio.lnk"
+    target = sh("powershell", "-NoProfile", "-Command", f"(New-Object -ComObject WScript.Shell).CreateShortcut('{lnk}').TargetPath").strip()
+    check(target.lower() == str(APP).lower(), "acceso directo en el menú Inicio", target)
+    zone = sh("powershell", "-NoProfile", "-Command", f"[bool](Get-Item -LiteralPath '{APP}' -Stream Zone.Identifier -ErrorAction SilentlyContinue)").strip()
+    check(zone == "False", "la copia instalada no arrastra la marca de «descargado de internet»", zone)
+elif SYS == "mac":
+    pl = Path.home() / "Library/LaunchAgents/org.sdm.escritorio.plist"
+    txt = pl.read_text() if pl.exists() else ""
+    check(str(APP) in txt and "Interactive" in txt, "arranca con el Mac y sin ir frenada")
+    check(subprocess.run(["plutil", "-lint", str(pl)], capture_output=True).returncode == 0, "el archivo de arranque es válido")
+else: check((Path.home() / ".config/autostart/sdm-escritorio.desktop").exists(), "arranca con la sesión")
+
+print("— Rapidez")
+rtt = []
+for _ in range(300):
+    t = time.perf_counter(); ph.send(t="ping"); ph.pongs.acquire(timeout=5); rtt.append((time.perf_counter() - t) * 1000)
+rtt.sort(); measure("ida y vuelta de un mensaje, mediana (ms)", f"{rtt[150]:.2f}", 5); measure("ida y vuelta, el 1 % peor (ms)", f"{rtt[297]:.2f}", 40)
+r, ms = ph.ask(t="apps"); apps = r.get("apps", [])
+measure("lista de aplicaciones (ms)", f"{ms:.0f}", 1500)
+names = {a["name"]: a["id"] for a in apps}
+check(len(apps) >= (15 if SYS != "linux" else 0) and all(a["id"] and a["name"] for a in apps), "lista de aplicaciones", len(apps))
+print("   ", ", ".join(sorted(names)[:60]))
+if SYS == "mac": check(any(n in names for n in ("Safari",)) and "Finder" in names and not any(n.endswith(".app") for n in names), "están Safari y Finder, sin «.app»")
+
+print("— Abrir aplicaciones y saber cuál está delante")
+ph.send(t="watch", on=True); time.sleep(0.5)
+if SYS != "linux":
+    pick = [n for n in (("TextEdit", "Editor de Texto", "Calculator", "Calculadora", "Stickies", "Notas adhesivas") if SYS == "mac" else ("Notepad", "Calculator", "Character Map", "Paint", "WordPad", "Task Manager")) if n in names][:3]
+    check(len(pick) >= 2, "hay aplicaciones con las que probar", pick)
+    for n in pick:
+        t = time.perf_counter(); r, ms = ph.ask(t="open", app=names[n]); at, m = ph.wait_active(t)
+        check(r.get("ok") is True, f"abre «{n}»", r); measure(f"contesta al abrir «{n}» (ms)", f"{ms:.0f}", 2500)
+        check(at is not None, f"avisa de que está delante", (m or {}).get("name")); 
+        if at: measure(f"de pulsar a «{n}» delante (ms)", f"{(at - t) * 1000:.0f}")
+        time.sleep(1)
+    # Volver a una ya abierta: es el caso de los perfiles automáticos.
+    t = time.perf_counter(); ph.ask(t="open", app=names[pick[0]]); at, m = ph.wait_active(t)
+    check(at is not None, "avisa al volver a una app ya abierta", (m or {}).get("name"))
+    if at: measure("de pulsar a app ya abierta delante (ms)", f"{(at - t) * 1000:.0f}", 3000)
+    rec = ph.ask(t="recent")[0].get("apps", []); check(len(rec) >= 2, "recuerda las últimas aplicaciones", [a["name"] for a in rec][:6])
+
+print("— Lo que no debe hacer")
+bad = [("open", {"app": "/bin/sh"}), ("open", {"app": "..\\..\\cmd.exe"}), ("open", {"app": ""}), ("open", {}), ("open", {"app": 5}),
+       ("url", {"url": "file:///etc/passwd"}), ("url", {"url": "javascript:alert(1)"}), ("url", {"url": "steam://run/1"}), ("url", {"url": "-a Calculator"}), ("url", {"url": "http://a b"}),
+       ("folder", {"path": "\\\\127.0.0.1\\C$"} if SYS == "windows" else {"path": "relativa"}), ("folder", {"path": "/no/existe"}), ("folder", {"path": "-a"}), ("folder", {"path": str(APP)}),
+       ("sound", {"file": "../../../etc/passwd"}), ("sound", {"file": "a.wav:oculto"}), ("sound", {"file": "x\r\nHost: y"}), ("sound", {"file": "noexiste.wav"})]
+for t, a in bad:
+    r, _ = ph.ask(t=t, **a); check("error" in r and r["error"] != "sin respuesta", f"rechaza {t} {json.dumps(a)[:50]}", r.get("error", r))
+ph.c.sendall(b'no es json\n{"t":5}\n[]\n"x"\n{"t":"raro","id":1}\n' + b"[" * 5000 + b"\n")
+check("error" not in ph.ask(t="recent")[0], "sigue bien tras mensajes sin sentido")
+
+print("— Sonidos")
+Web.sounds["uno.wav"] = tone(); Web.sounds["dos%20%C3%B1.wav"] = tone(0.2); Web.hits.clear()
+f1, f2 = dict(file="uno.wav", size=len(tone()), mod=111), dict(file="dos ñ.wav", size=len(tone(0.2)), mod=222)
+ph.send(t="sounds", files=[f1, f2])
+for _ in range(100):
+    if len([h for h in Web.hits if "sonidos" in h]) >= 2: break
+    time.sleep(0.05)
+time.sleep(0.4); check(sorted(h for h in Web.hits if "sonidos" in h) == ["/sonidos/dos%20%C3%B1.wav", "/sonidos/uno.wav"], "copia los sonidos al conectar", Web.hits)
+Web.hits.clear(); r, ms = ph.ask(t="sound", volume=0.2, **f1); audio = r.get("ok") is True
+check(audio or SYS != "mac", "suena", r); check(not Web.hits, "sin volver a pedirlo al móvil", Web.hits); measure("primer sonido: abrir la salida de audio y empezar (ms)", f"{ms:.0f}")
+if audio:
+    many = sorted(ph.ask(t="sound", volume=0.05, **f2)[1] for _ in range(12)); measure("siguientes sonidos, mediana (ms)", f"{many[6]:.1f}", 30)
+else: check("error" in r, "si no hay salida de audio lo dice (y el móvil prueba por OBS)", r)
+ph.ask(t="sound", volume=0.2, file="uno.wav", size=f1["size"], mod=333); check(len(Web.hits) == 1, "si el sonido cambia en el móvil, lo pide otra vez", Web.hits)
+Web.sounds["roto.mp3"] = b"esto no es un sonido" * 50; r, _ = ph.ask(t="sound", file="roto.mp3", size=1000, mod=1); check("error" in r, "un archivo roto da error y nada más", r.get("error"))
+ph.send(t="stop_sounds"); time.sleep(0.5)
+ph.send(t="sounds", files=[f1]); time.sleep(0.6); left = os.listdir(HOME / "sonidos"); check(len(left) == 1, "borra los que ya no se usan", left)
+
+print("— Micrófono")
+a, ms = ph.ask(t="mic"); b, _ = ph.ask(t="mic")
+if SYS == "mac": check(a.get("ok") and b.get("ok") and a["muted"] != b["muted"], "silencia y vuelve a activar", [a, b]); measure("silenciar el micrófono (ms)", f"{ms:.0f}", 100)
+else: print("  · en esta máquina:", a, b)
+
+print("— Editor en localhost")
+s, d, ms = web(); check(s == 200 and b"editor" in d, "abre el editor"); measure("editor a través de la app (ms)", f"{ms:.1f}", 300)
+check(web(host="malo.com")[0] == 403 and web(host="malo.com:7880")[0] == 403, "rechaza a una web ajena")
+big = os.urandom(12_000_000); s, d, ms = web("POST", "/api/upload", body=big); check(s == 200 and json.loads(d)["n"] == len(big), "sube 12 MB enteros", f"{ms:.0f} ms")
+def one(_):
+    try: return web(timeout=15)[0]
+    except Exception as e: return type(e).__name__
+with ThreadPoolExecutor(30) as ex: res = list(ex.map(one, range(300)))
+check(res.count(200) == 300, "300 peticiones seguidas, 30 a la vez", {x: res.count(x) for x in set(res)})
+idle = []
+for _ in range(200):
+    try: x = socket.create_connection(("127.0.0.1", 7880), 3); idle.append(x)
+    except OSError: break
+time.sleep(0.5); [x.close() for x in idle]; time.sleep(0.7); check(web()[0] == 200, "aguanta 200 conexiones que no dicen nada")
+try: lan = socket.create_connection((socket.gethostbyname(socket.gethostname()), 7880), 2); lan.close(); check(socket.gethostbyname(socket.gethostname()).startswith("127."), "no escucha en la red")
+except OSError: check(True, "no escucha en la red")
+
+print("— Gasto en reposo")
+time.sleep(22); p = pids()[0]; c0, _ = usage(p); time.sleep(15); c1, mem = usage(p)
+measure("procesador en reposo, conectada (%)", f"{(c1 - c0) / 15 * 100:.2f}", 0.7); measure("memoria propia (MB)", f"{mem:.0f}", 90 if SYS == "mac" else 40)
+
+print("— Reconexión y cierre")
+old = ph.c; t = time.perf_counter(); old.shutdown(socket.SHUT_RDWR); old.close(); ph.accept(10); measure("vuelve a conectar tras un corte (ms)", f"{(time.perf_counter() - t) * 1000:.0f}", 4000)
+try: ph.c.sendall(b"x" * 3_000_000)
+except OSError: pass
+try: ph.accept(10); check(True, "corta una línea desmesurada y vuelve a conectar")
+except Exception as e: check(False, "corta una línea desmesurada y vuelve a conectar", e)
+check(usage(pids()[0])[1] < mem + 30, "sin que crezca la memoria")
+before = pids(); start(); ph.accept(20); time.sleep(1.5); after = pids(); check(len(after) == 1 and after != before, "abrirla otra vez sustituye a la anterior", [before, after])
+ph.c.shutdown(socket.SHUT_RDWR); ph.c.close(); ph.srv.close(); time.sleep(1)
+s, d, _ = web(); check(s == 503 and "Enchufa" in d.decode(), "sin móvil, el editor lo dice")
+start("--desinstalar"); time.sleep(5)
+check(not pids(), "al desinstalar se cierra", pids())
+if SYS == "windows": check("SDM" not in sh("reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run") and not APP.exists(), "y no deja rastro")
+elif SYS == "mac": check(not pl.exists(), "y no deja el arranque")
+else: check(not APP.exists(), "y no deja rastro")
+check("Fallo interno" not in logtext(), "sin fallos internos", [l for l in logtext().splitlines() if "Fallo" in l][:3])
+
+print("\n— Registro de la app"); print("\n".join("    " + l for l in logtext().splitlines()[-40:]))
+if os.environ.get("GITHUB_STEP_SUMMARY"):
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+        f.write(f"### {platform.platform()}\n\n| Medida | Valor |\n|---|---|\n" + "".join(f"| {a} | {b} |\n" for a, b in notes) + ("\n**Fallos:** " + "; ".join(fails) if fails else "\nTodo correcto.") + "\n")
+print(f"\n{'FALLOS: ' + str(len(fails)) if fails else 'TODO CORRECTO'}"); [print("  ✗", x) for x in fails]
+os._exit(1 if fails else 0)

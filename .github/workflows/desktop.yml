@@ -5,13 +5,15 @@ on:
     paths: ["desktop/**", "assets/icono/**", ".github/workflows/desktop.yml"]
   workflow_dispatch:
 
+# Solo el paso que publica puede escribir en el repositorio.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: desktop-dev
   cancel-in-progress: false
 
+# Las acciones van fijadas a una versión exacta (el código del commit): nadie puede cambiarlas por detrás.
 jobs:
   build:
     strategy:
@@ -25,10 +27,13 @@ jobs:
           - os: ubuntu-22.04 # glibc antigua: el binario funciona en cualquier Linux actual
             out: sdm-escritorio-linux
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     env:
       SDM_BUILD: ${{ github.run_number }} # para que la app sepa si hay una versión más nueva
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Rust al día
         run: rustup update stable --no-self-update && rustup default stable
       - name: Dependencias de audio (Linux)
@@ -39,49 +44,92 @@ jobs:
         working-directory: desktop
         shell: bash
         run: |
-          cargo build --release --locked || cargo build --release
+          cargo build --release --locked
           if [ "$RUNNER_OS" = "Windows" ]; then cp target/release/sdm-escritorio.exe ../${{ matrix.out }}; else cp target/release/sdm-escritorio ../${{ matrix.out }}; fi
       - name: "Compilar app universal para Mac (Apple Silicon e Intel)"
         if: runner.os == 'macOS'
         working-directory: desktop
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          cargo build --release --target aarch64-apple-darwin
-          cargo build --release --target x86_64-apple-darwin
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
           mkdir -p SDM.app/Contents/MacOS SDM.app/Contents/Resources
           cp ../assets/icono/sdm.icns SDM.app/Contents/Resources/sdm.icns
           lipo -create -output SDM.app/Contents/MacOS/sdm-escritorio \
             target/aarch64-apple-darwin/release/sdm-escritorio target/x86_64-apple-darwin/release/sdm-escritorio
-          cat > SDM.app/Contents/Info.plist <<'PLIST'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-          <key>CFBundleName</key><string>SDM</string>
-          <key>CFBundleDisplayName</key><string>SDM Escritorio</string>
-          <key>CFBundleIdentifier</key><string>org.sdm.escritorio</string>
-          <key>CFBundleExecutable</key><string>sdm-escritorio</string>
-          <key>CFBundleIconFile</key><string>sdm</string>
-          <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleShortVersionString</key><string>0.1.0</string>
-          <key>CFBundleVersion</key><string>1</string>
-          <key>LSUIElement</key><true/>
-          <key>LSMinimumSystemVersion</key><string>11.0</string>
-          <key>NSLocalNetworkUsageDescription</key><string>SDM habla con el móvil por el cable USB.</string>
-          </dict></plist>
-          PLIST
-          sed -i '' 's/^          //' SDM.app/Contents/Info.plist
-          codesign --force --deep -s - SDM.app
+          sed "s/COMPILACION/$SDM_BUILD/" mac/Info.plist > SDM.app/Contents/Info.plist
+          plutil -lint SDM.app/Contents/Info.plist
+          # «runtime»: macOS no deja que otro programa meta código dentro de la app.
+          codesign --force --options runtime -s - SDM.app
+          codesign --verify --strict --verbose=2 SDM.app
           ditto -c -k --keepParent SDM.app ../${{ matrix.out }}
-      - uses: actions/upload-artifact@v4
+      - name: Pruebas sueltas
+        working-directory: desktop
+        run: cargo test --release --locked
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.out }}
           path: ${{ matrix.out }}
 
-  publish:
-    needs: build
+      # Con el mismo archivo que se publica, en un ordenador de verdad de cada sistema.
+      - name: Probar en Mac
+        if: runner.os == 'macOS'
+        run: |
+          sudo ifconfig lo0 alias 127.0.0.2
+          ditto -x -k ${{ matrix.out }} /Applications
+          python3 desktop/pruebas/prueba.py /Applications/SDM.app/Contents/MacOS/sdm-escritorio
+          bash desktop/pruebas/cable.sh /Applications/SDM.app/Contents/MacOS/sdm-escritorio
+      - name: "Mac: que arranque sin ir frenada"
+        if: runner.os == 'macOS'
+        run: |
+          open /Applications/SDM.app; sleep 4; pkill -x sdm-escritorio; sleep 1
+          launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.sdm.escritorio.plist; sleep 4
+          launchctl print gui/$(id -u)/org.sdm.escritorio | tee estado.txt | grep -E "state = running|spawn type"
+          grep -q "spawn type = interactive" estado.txt && pgrep -x sdm-escritorio
+          pkill -x sdm-escritorio
+      - name: Probar en Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python desktop/pruebas/prueba.py ${{ matrix.out }}
+          if ($LASTEXITCODE) { exit 1 }
+          powershell -NoProfile -ExecutionPolicy Bypass -File desktop/pruebas/cable.ps1 ${{ matrix.out }}
+          if ($LASTEXITCODE) { exit 1 }
+      - name: "Windows: ¿qué opina el antivirus?"
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File "$PWD\${{ matrix.out }}" -DisableRemediation
+      - name: Probar en Linux
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x ${{ matrix.out }}
+          python3 desktop/pruebas/prueba.py ${{ matrix.out }}
+          bash desktop/pruebas/cable.sh ./${{ matrix.out }}
+
+  # ¿Alguna biblioteca que usa la app tiene un fallo de seguridad conocido?
+  bibliotecas:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit
+        working-directory: desktop
+
+  publish:
+    needs: [build, bibliotecas]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           merge-multiple: true
@@ -89,6 +137,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # La app comprueba esta suma antes de instalar una actualización.
+          (cd dist && sha256sum sdm-escritorio-windows.exe SDM-mac.zip sdm-escritorio-linux > sumas-escritorio.txt && cat sumas-escritorio.txt)
           echo "$GITHUB_RUN_NUMBER" > dist/build-escritorio.txt
           gh release delete desktop-dev --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
           gh release create desktop-dev dist/* -R "$GITHUB_REPOSITORY" --prerelease \

@@ -1,8 +1,8 @@
-//! Se actualiza sola: al minuto de arrancar y luego cada 6 horas mira si hay una compilación nueva
-//! en GitHub; si la hay, la descarga, se sustituye y se vuelve a abrir. Sin preguntar nada.
+//! Se actualiza sola (Windows y Linux): cada hora y al enchufar el móvil mira si hay una compilación nueva
+//! en GitHub; si la hay, la descarga, comprueba que es exactamente la publicada, se sustituye y se vuelve a
+//! abrir, siempre con el móvil desenchufado. Si la versión nueva no arranca, se vuelve a la anterior.
 //! Para no meter una biblioteca de internet dentro de la app, usa `curl` (viene con Windows 10/11,
-//! macOS y Ubuntu; en Linux, si no está, `wget`). En Mac solo avisa en el registro: cambiar el
-//! programa dentro de la .app rompería su firma.
+//! macOS y Ubuntu; en Linux, si no está, `wget`). En Mac solo avisa: se descarga a mano.
 
 use std::path::Path;
 use std::process::Command;
@@ -29,6 +29,8 @@ pub fn check_now() {
     }
 }
 
+/// Versión que no arrancó y se deshizo: no se vuelve a intentar.
+static BAD: AtomicU32 = AtomicU32::new(0);
 static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// «Actualizar ahora» del menú del icono (Windows y Linux).
@@ -50,15 +52,15 @@ pub fn build() -> u32 {
 }
 
 pub fn start() {
-    // Restos de una actualización anterior.
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::fs::remove_file(exe.with_extension("old"));
-    }
     if build() == 0 {
         return;
     }
     let _ = std::thread::Builder::new().name("sdm-actualizar".into()).spawn(|| {
         std::thread::sleep(Duration::from_secs(60));
+        // Un minuto funcionando bien: la copia anterior ya no hace falta.
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::fs::remove_file(exe.with_extension("old"));
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         if let Ok(mut g) = ASK.lock() {
             *g = Some(tx);
@@ -101,7 +103,7 @@ pub fn start() {
 }
 
 fn fetch_text(url: &str) -> Result<String, String> {
-    for c in [command("curl", &["-fsSL", "--max-time", "20", url]), command("wget", &["-qO-", "--timeout=20", url])] {
+    for c in [tool("curl", &["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "20", url]), tool("wget", &["--no-config", "--https-only", "-qO-", "--timeout=20", url])] {
         let mut c = c;
         if let Ok(out) = c.output() {
             if out.status.success() {
@@ -114,32 +116,42 @@ fn fetch_text(url: &str) -> Result<String, String> {
 
 fn fetch_file(url: &str, dest: &Path) -> Result<(), String> {
     let d = dest.display().to_string();
-    let ok = command("curl", &["-fsSL", "--max-time", "300", "-o", &d, url]).status().map(|s| s.success()).unwrap_or(false)
-        || command("wget", &["-q", "--timeout=60", "-O", &d, url]).status().map(|s| s.success()).unwrap_or(false);
+    let ok = tool("curl", &["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "300", "-o", &d, url]).status().map(|s| s.success()).unwrap_or(false)
+        || tool("wget", &["--no-config", "--https-only", "-q", "--timeout=60", "-O", &d, url]).status().map(|s| s.success()).unwrap_or(false);
     if ok { Ok(()) } else { Err("no se pudo descargar la versión nueva".into()) }
 }
 
-fn command(prog: &str, args: &[&str]) -> Command {
-    let mut c = Command::new(prog);
+fn tool(prog: &str, args: &[&str]) -> Command {
+    let mut c = crate::system::tool(prog);
     c.args(args);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000); // sin ventana
-    }
     c
+}
+
+/// Suma SHA-256 que GitHub publica para un archivo de la versión: «<suma>  <archivo>» en cada línea.
+fn published_sum(list: &str, asset: &str) -> Option<String> {
+    list.lines().find_map(|l| {
+        let (sum, name) = l.split_once(char::is_whitespace)?;
+        (name.trim().trim_start_matches('*') == asset && sum.len() == 64).then(|| sum.to_ascii_lowercase())
+    })
+}
+
+fn file_sum(p: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let data = std::fs::read(p).map_err(|e| e.to_string())?;
+    Ok(Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Mira si hay versión nueva. `manual`: lo ha pedido el usuario, así que se le contesta siempre.
 fn check(manual: bool) -> Result<(), String> {
     let latest: u32 = fetch_text(&format!("{BASE}build-escritorio.txt"))?.trim().parse().map_err(|_| "versión publicada no válida")?;
-    if latest <= build() {
+    if latest <= build() || latest == BAD.load(Ordering::Relaxed) {
         if manual {
             crate::tray::notify("SDM Escritorio está al día", &format!("Tienes la última versión (compilación {}).", build()));
         }
         return Ok(());
     }
     let first = AVAILABLE.swap(latest, Ordering::Relaxed) != latest;
+    crate::tray::changed();
     if !first && !manual {
         return Ok(());
     }
@@ -170,32 +182,62 @@ fn install(latest: u32) -> Result<(), String> {
     let new = exe.with_extension("new");
     let _ = std::fs::remove_file(&new);
     fetch_file(&format!("{BASE}{asset}"), &new)?;
-    // Una descarga cortada o una página de error no puede sustituir a la app.
-    let size = std::fs::metadata(&new).map(|m| m.len()).unwrap_or(0);
-    if size < 500_000 {
+    // Tiene que ser exactamente el archivo publicado: ni cortado, ni de otra versión, ni una página de error.
+    let want = fetch_text(&format!("{BASE}sumas-escritorio.txt")).ok().and_then(|t| published_sum(&t, asset));
+    let got = file_sum(&new)?;
+    if want.as_deref() != Some(got.as_str()) {
         let _ = std::fs::remove_file(&new);
-        return Err(format!("descarga incompleta ({size} bytes)"));
+        return Err("la descarga no coincide con la versión publicada".into());
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755));
     }
-    // Windows no deja sobrescribir un programa en marcha, pero sí renombrarlo: el viejo pasa a .old.
+    // La copia que está funcionando no se puede sobrescribir, pero sí cambiar de nombre: pasa a .old, y de
+    // ahí se recupera si algo sale mal.
     let old = exe.with_extension("old");
     let _ = std::fs::remove_file(&old);
-    if cfg!(windows) {
-        std::fs::rename(&exe, &old).map_err(|e| e.to_string())?;
-    }
+    std::fs::rename(&exe, &old).map_err(|e| e.to_string())?;
+    let undo = |why: String| {
+        let _ = std::fs::remove_file(&exe);
+        let _ = std::fs::rename(&old, &exe);
+        BAD.store(latest, Ordering::Relaxed);
+        AVAILABLE.store(0, Ordering::Relaxed);
+        crate::tray::changed();
+        why
+    };
     if let Err(e) = std::fs::rename(&new, &exe) {
-        if cfg!(windows) {
-            let _ = std::fs::rename(&old, &exe); // deja todo como estaba
-        }
-        return Err(e.to_string());
+        return Err(undo(e.to_string()));
     }
     crate::log::line(&format!("Actualización: instalada la versión {latest}; reiniciando"));
-    // La nueva copia pide a esta que se cierre (por el puerto de control) y sigue ella.
-    Command::new(&exe).arg("--actualizado").spawn().map_err(|e| e.to_string())?;
-    std::thread::sleep(Duration::from_secs(5));
+    // La nueva copia pide a esta que se cierre (por el puerto de control) y sigue ella. Si se cierra ella
+    // antes, es que no funciona: se vuelve a la anterior.
+    let mut child = Command::new(&exe).arg("--actualizado").spawn().map_err(|e| undo(e.to_string()))?;
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(100));
+        if let Ok(Some(st)) = child.try_wait() {
+            return Err(undo(format!("la versión {latest} no arranca ({st}); sigo con la {}", build())));
+        }
+    }
     std::process::exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sumas() {
+        let h = "a".repeat(64);
+        let t = format!("{h}  sdm-escritorio-linux\n{}  otro\ncorta  sdm-mal\n", "B".repeat(64));
+        assert_eq!(published_sum(&t, "sdm-escritorio-linux"), Some(h));
+        assert_eq!(published_sum(&t, "otro"), Some("b".repeat(64)));
+        assert_eq!(published_sum(&t, "sdm-mal"), None);
+        assert_eq!(published_sum(&t, "sdm-escritorio"), None);
+        let p = std::env::temp_dir().join(format!("sdm-suma-{}", std::process::id()));
+        std::fs::write(&p, b"abc").unwrap();
+        assert_eq!(file_sum(&p).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let _ = std::fs::remove_file(p);
+    }
 }

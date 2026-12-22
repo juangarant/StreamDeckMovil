@@ -3,19 +3,22 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
+
+#[cfg(unix)]
+use crate::system::tool;
 
 pub enum Next {
     /// Ya está en su sitio: seguir.
     Continue,
     /// Se ha copiado a su sitio: abrir esa copia y cerrar esta.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Relaunch(PathBuf),
     /// No se puede seguir (p. ej. en Mac, abierta desde una carpeta temporal).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Stop,
 }
 
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 
@@ -36,16 +39,13 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// Dónde queda la app instalada (en Mac se usa donde esté: dentro de su .app).
+#[cfg(not(target_os = "macos"))]
 fn installed_exe() -> Option<PathBuf> {
     #[cfg(windows)]
     {
         Some(data_dir().join("sdm-escritorio.exe"))
     }
-    #[cfg(target_os = "macos")]
-    {
-        None
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(unix)]
     {
         Some(home().join(".local/bin/sdm-escritorio"))
     }
@@ -65,9 +65,9 @@ pub fn ensure() -> Next {
             return Next::Stop;
         }
         autostart(&cur);
-        return Next::Continue;
+        Next::Continue
     }
-    #[allow(unreachable_code)]
+    #[cfg(not(target_os = "macos"))]
     {
         let target = match installed_exe() {
             Some(t) => t,
@@ -81,7 +81,7 @@ pub fn ensure() -> Next {
         if let Some(dir) = target.parent() {
             let _ = fs::create_dir_all(dir);
         }
-        if let Err(e) = fs::copy(&cur, &target) {
+        if let Err(e) = copy_app(&cur, &target) {
             crate::log::line(&format!("No se pudo instalar en {}: {e}", target.display()));
             return Next::Continue;
         }
@@ -96,26 +96,39 @@ pub fn ensure() -> Next {
     }
 }
 
+/// Copia la app a su sitio. Se escribe aparte y se cambia de golpe: nunca queda a medias. La copia anterior
+/// puede tardar un momento en soltar su archivo al cerrarse (o tenerlo cogido el antivirus): se reintenta.
+#[cfg(not(target_os = "macos"))]
+fn copy_app(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    let data = fs::read(from)?;
+    let tmp = to.with_extension("instalar");
+    let mut last = Ok(());
+    for i in 0..20 {
+        if i > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        last = fs::write(&tmp, &data).and_then(|_| fs::rename(&tmp, to));
+        if last.is_ok() {
+            break;
+        }
+    }
+    if last.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    last
+}
+
 /// Que se abra sola al encender el ordenador.
 fn autostart(exe: &std::path::Path) {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let _ = Command::new("reg")
-            .args(["add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "SDM", "/t", "REG_SZ", "/f", "/d"])
-            .arg(format!("\"{}\"", exe.display()))
-            .creation_flags(0x0800_0000)
-            .output();
+        if let Err(e) = win::autostart(exe) {
+            crate::log::line(&format!("No se pudo poner a arrancar con Windows: {}", e.message()));
+        }
         // Acceso directo en el menú Inicio (con su icono), para abrirla de nuevo si se cierra con «Salir».
-        if let Some(appdata) = std::env::var_os("APPDATA") {
-            let lnk = PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\SDM Escritorio.lnk");
-            if !lnk.exists() {
-                let ps = format!(
-                    "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}'); $s.TargetPath='{}'; $s.Description='SDM Escritorio'; $s.Save()",
-                    lnk.display().to_string().replace('\'', "''"),
-                    exe.display().to_string().replace('\'', "''")
-                );
-                let _ = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &ps]).creation_flags(0x0800_0000).output();
+        if let Some(lnk) = win::start_menu_link().filter(|l| !l.exists()) {
+            if let Err(e) = win::shortcut(exe, &lnk) {
+                crate::log::line(&format!("No se pudo crear el acceso directo: {}", e.message()));
             }
         }
     }
@@ -127,10 +140,14 @@ fn autostart(exe: &std::path::Path) {
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
 <plist version=\"1.0\"><dict>\n<key>Label</key><string>org.sdm.escritorio</string>\n\
 <key>ProgramArguments</key><array><string>{}</string></array>\n<key>RunAtLoad</key><true/>\n\
-<key>ProcessType</key><string>Background</string>\n</dict></plist>\n",
+<key>ProcessType</key><string>Interactive</string>\n</dict></plist>\n",
             xml(&exe.display().to_string())
         );
-        let _ = fs::write(dir.join("org.sdm.escritorio.plist"), plist);
+        // Solo si cambia: macOS avisa de «elementos en segundo plano» cada vez que se toca.
+        let file = dir.join("org.sdm.escritorio.plist");
+        if fs::read_to_string(&file).ok().as_deref() != Some(plist.as_str()) {
+            let _ = fs::write(file, plist);
+        }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -178,8 +195,8 @@ pub fn gnome_extension() {
         }
     }
     // Activada en la configuración de GNOME (para este inicio de sesión y los siguientes).
-    let _ = Command::new("gnome-extensions").args(["enable", GNOME_UUID]).output();
-    if let Ok(out) = Command::new("gsettings").args(["get", "org.gnome.shell", "enabled-extensions"]).output() {
+    let _ = tool("gnome-extensions").args(["enable", GNOME_UUID]).output();
+    if let Ok(out) = tool("gsettings").args(["get", "org.gnome.shell", "enabled-extensions"]).output() {
         let cur = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if out.status.success() && !cur.contains(GNOME_UUID) {
             let list = if cur.ends_with("[]") || cur.is_empty() {
@@ -187,7 +204,7 @@ pub fn gnome_extension() {
             } else {
                 format!("{}, '{GNOME_UUID}']", cur.trim_end_matches(']'))
             };
-            let _ = Command::new("gsettings").args(["set", "org.gnome.shell", "enabled-extensions", &list]).output();
+            let _ = tool("gsettings").args(["set", "org.gnome.shell", "enabled-extensions", &list]).output();
         }
     }
     if new {
@@ -209,22 +226,13 @@ fn xml(s: &str) -> String {
 pub fn uninstall() {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let _ = Command::new("reg")
-            .args(["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "SDM", "/f"])
-            .creation_flags(0x0800_0000)
-            .output();
-        if let Some(appdata) = std::env::var_os("APPDATA") {
-            let _ = fs::remove_file(PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\SDM Escritorio.lnk"));
+        win::remove_autostart();
+        if let Some(lnk) = win::start_menu_link() {
+            let _ = fs::remove_file(lnk);
         }
-        // El propio .exe no se puede borrar mientras se ejecuta: se borra al reiniciar con un truco
-        // sencillo (cmd espera un poco y lo borra).
+        // El propio .exe no se puede borrar mientras se ejecuta: cmd espera un poco y lo borra.
         if let Some(t) = installed_exe() {
-            let _ = Command::new("cmd")
-                .args(["/C", "ping", "127.0.0.1", "-n", "3", ">", "nul", "&", "del", "/f", "/q"])
-                .arg(&t)
-                .creation_flags(0x0800_0000)
-                .spawn();
+            let _ = crate::system::tool("cmd").args(["/D", "/C", "ping", "127.0.0.1", "-n", "3", ">", "nul", "&", "del", "/f", "/q"]).arg(&t).spawn();
         }
         message("SDM se ha desinstalado.");
     }
@@ -240,19 +248,35 @@ pub fn uninstall() {
         let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share"));
         let _ = fs::remove_file(data.join("applications/sdm-escritorio.desktop"));
         let _ = fs::remove_file(data.join("icons/hicolor/256x256/apps/sdm-escritorio.png"));
-        let _ = Command::new("gnome-extensions").args(["disable", GNOME_UUID]).output();
+        let _ = tool("gnome-extensions").args(["disable", GNOME_UUID]).output();
         let _ = fs::remove_dir_all(data.join("gnome-shell/extensions").join(GNOME_UUID));
         if let Some(t) = installed_exe() {
             let _ = fs::remove_file(t);
         }
-        let _ = Command::new("notify-send").args(["SDM", "SDM se ha desinstalado."]).spawn();
+        let _ = tool("notify-send").args(["SDM", "SDM se ha desinstalado."]).spawn();
     }
+}
+
+/// En Mac no hay «instalación»: la primera vez es cuando aún no existe esta marca.
+#[cfg(target_os = "macos")]
+pub fn first_time() -> bool {
+    let mark = data_dir().join("bienvenida");
+    let first = !mark.exists();
+    if first {
+        let _ = fs::create_dir_all(data_dir());
+        let _ = fs::write(mark, "");
+    }
+    first
 }
 
 /// Aviso de bienvenida la primera vez (sin bloquear: la app sigue arrancando).
 pub fn welcome() {
-    let text = "SDM está funcionando en segundo plano y se abrirá solo al encender el ordenador.\n\n\
-Enchufa el móvil por el cable: en el editor del móvil verás «Ordenador: SDM conectado».";
+    #[cfg(target_os = "macos")]
+    let text = "SDM ya está funcionando y se abrirá solo al encender el Mac. Lo tienes arriba a la derecha, en la barra de menús.\n\n\
+Enchufa el móvil por el cable. Si el Mac pregunta si SDM puede buscar dispositivos en la red local, pulsa «Permitir»: es para hablar con el móvil.";
+    #[cfg(not(target_os = "macos"))]
+    let text = "SDM está funcionando en segundo plano y se abrirá solo al encender el ordenador. Lo tienes junto al reloj.\n\n\
+Enchufa el móvil por el cable y el icono se pondrá en color.";
     #[cfg(windows)]
     {
         std::thread::spawn(move || message(text));
@@ -263,7 +287,7 @@ Enchufa el móvil por el cable: en el editor del móvil verás «Ordenador: SDM 
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let _ = Command::new("notify-send").args(["SDM", text]).spawn();
+        let _ = tool("notify-send").args(["SDM", text]).spawn();
     }
 }
 
@@ -282,5 +306,41 @@ fn dialog(text: &str) {
         "display dialog \"{}\" with title \"SDM\" buttons {{\"OK\"}} default button \"OK\"",
         text.replace('\\', "\\\\").replace('"', "\\\"")
     );
-    let _ = Command::new("osascript").args(["-e", &script]).spawn();
+    let _ = tool("osascript").args(["-e", &script]).spawn();
+}
+
+/// Arranque automático y acceso directo con las funciones de Windows (sin lanzar «reg» ni PowerShell).
+#[cfg(windows)]
+mod win {
+    use std::path::{Path, PathBuf};
+    use windows::core::{w, Interface, HSTRING, PCWSTR};
+    use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
+
+    const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    const NAME: PCWSTR = w!("SDM");
+
+    pub fn autostart(exe: &Path) -> windows::core::Result<()> {
+        let v: Vec<u16> = format!("\"{}\"", exe.display()).encode_utf16().chain([0]).collect();
+        unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, RUN, NAME, REG_SZ.0, Some(v.as_ptr() as *const _), (v.len() * 2) as u32).ok() }
+    }
+
+    pub fn remove_autostart() {
+        let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME) };
+    }
+
+    pub fn start_menu_link() -> Option<PathBuf> {
+        std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs\SDM Escritorio.lnk"))
+    }
+
+    pub fn shortcut(exe: &Path, lnk: &Path) -> windows::core::Result<()> {
+        use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER};
+        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+        let _com = crate::system::Com::new();
+        unsafe {
+            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            l.SetPath(&HSTRING::from(exe))?;
+            l.SetDescription(w!("SDM Escritorio"))?;
+            l.cast::<IPersistFile>()?.Save(&HSTRING::from(lnk), true)
+        }
+    }
 }

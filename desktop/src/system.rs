@@ -1,6 +1,11 @@
-//! Sistema: abrir webs y carpetas, y el micrófono del ordenador.
+//! Sistema: abrir webs y carpetas, lanzar programas del sistema y el micrófono del ordenador.
 
+#[cfg(unix)]
+use std::path::Path;
+use std::path::{Component, PathBuf, Prefix};
 use std::process::Command;
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 pub const OS: &str = if cfg!(windows) {
     "windows"
@@ -10,46 +15,95 @@ pub const OS: &str = if cfg!(windows) {
     "linux"
 };
 
-/// Lanza un programa sin esperar y sin dejar procesos «zombis».
-pub fn spawn_detached(mut cmd: Command) -> Result<(), String> {
+/// Programa del propio sistema, siempre por su ruta completa. Buscarlo solo por el nombre haría que
+/// Windows ejecutase antes uno que estuviera en la misma carpeta que la app (p. ej. en Descargas).
+pub fn tool(name: &str) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // sin ventana de consola
+        let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let mut c = Command::new(root.join("System32").join(name).with_extension("exe"));
+        c.creation_flags(0x0800_0000); // sin ventana de consola
+        c
     }
-    // Sin la terminal de SDM: si no, el programa escribe en ella (y falla si se cierra).
-    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    #[cfg(unix)]
+    #[cfg(not(windows))]
     {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0); // sigue abierto aunque se cierre SDM o la terminal
+        let p = Path::new("/usr/bin").join(name);
+        if p.exists() { Command::new(p) } else { Command::new(name) }
     }
+}
+
+/// Lanza un programa y comprueba durante un momento que no falle. Si tarda más, sigue por su cuenta.
+#[cfg(unix)]
+pub fn spawn_detached(mut cmd: Command) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    // Sin la terminal de SDM: si no, el programa escribe en ella (y falla si se cierra).
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.process_group(0); // sigue abierto aunque se cierre SDM o la terminal
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let until = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < until {
+        match child.try_wait() {
+            Ok(Some(st)) if st.success() => return Ok(()),
+            Ok(Some(_)) => return Err("el ordenador no ha podido abrirlo".into()),
+            _ => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
     std::thread::spawn(move || {
-        let _ = child.wait();
+        let _ = child.wait(); // para no dejar procesos «zombis»
     });
     Ok(())
 }
 
 /// Abre una web en el navegador del ordenador (solo http/https).
 pub fn open_url(url: &str) -> Result<(), String> {
-    let u = url.trim();
-    if !(u.starts_with("http://") || u.starts_with("https://")) || u.chars().any(|c| c.is_control()) {
-        return Err("solo se pueden abrir direcciones http:// o https://".into());
-    }
-    open_with_system(u)
+    open_with_system(checked_url(url)?)
 }
 
-/// Abre una carpeta del ordenador (tiene que existir).
+fn checked_url(url: &str) -> Result<&str, String> {
+    let u = url.trim();
+    let low = u.to_ascii_lowercase();
+    let rest = low.strip_prefix("https://").or_else(|| low.strip_prefix("http://")).unwrap_or("");
+    if rest.is_empty() || rest.starts_with('/') || u.len() > 4000 || u.chars().any(|c| c.is_control() || c.is_whitespace() || "\"<>\\^`{|}".contains(c)) {
+        return Err("solo se pueden abrir direcciones http:// o https://".into());
+    }
+    Ok(u)
+}
+
+/// Abre una carpeta de este ordenador (tiene que existir). Vale «~» para la carpeta personal.
 pub fn open_folder(path: &str) -> Result<(), String> {
-    let p = std::path::Path::new(path.trim());
+    let p = local_folder(path)?;
     if !p.is_dir() {
         return Err(format!("no existe la carpeta «{}» en el ordenador", path.trim()));
     }
-    open_with_system(&p.display().to_string())
+    let mut s = p.display().to_string();
+    // Con la barra final, Windows abre la carpeta «juego» y no un «juego.exe» que haya al lado.
+    if cfg!(windows) && !s.ends_with('\\') {
+        s.push('\\');
+    }
+    open_with_system(&s)
 }
 
-/// Abre un archivo o carpeta con su programa (p. ej. el registro).
+/// Solo rutas completas de un disco de este ordenador. Una ruta de red (\\servidor\…) haría que Windows
+/// se identificase ante ese servidor con el usuario y la clave cifrada de la sesión.
+fn local_folder(path: &str) -> Result<PathBuf, String> {
+    let t = path.trim();
+    let home = crate::install::home();
+    let p = match t.strip_prefix('~') {
+        Some("") => home,
+        Some(r) if r.starts_with(['/', '\\']) => home.join(r.trim_start_matches(['/', '\\'])),
+        _ => PathBuf::from(t),
+    };
+    let ok = match p.components().next() {
+        Some(Component::Prefix(x)) => matches!(x.kind(), Prefix::Disk(_)) && p.is_absolute(),
+        Some(Component::RootDir) => cfg!(unix),
+        _ => false,
+    };
+    if ok && !t.contains('\0') { Ok(p) } else { Err("escribe la ruta completa de una carpeta de este ordenador".into()) }
+}
+
+/// Abre un archivo propio con su programa (el registro).
 pub fn open_path(path: &str) -> Result<(), String> {
     open_with_system(path)
 }
@@ -57,63 +111,76 @@ pub fn open_path(path: &str) -> Result<(), String> {
 fn open_with_system(target: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
-        use windows::core::{HSTRING, PCWSTR};
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let r = unsafe { ShellExecuteW(None, &HSTRING::from("open"), &HSTRING::from(target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
-        // ShellExecute devuelve un valor > 32 si ha ido bien.
-        if r.0 as isize > 32 { Ok(()) } else { Err(format!("Windows no pudo abrir «{target}»")) }
+        shell_open(target)
     }
     #[cfg(target_os = "macos")]
     {
-        let mut c = Command::new("open");
+        let mut c = tool("open");
         c.arg(target);
         spawn_detached(c)
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let mut c = Command::new("xdg-open");
+        let mut c = tool("xdg-open");
         c.arg(target);
         spawn_detached(c)
     }
+}
+
+/// COM iniciado en este hilo mientras exista (lo necesitan las funciones de escritorio de Windows).
+#[cfg(windows)]
+pub struct Com(bool);
+
+#[cfg(windows)]
+impl Com {
+    pub fn new() -> Self {
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+        Com(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok())
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Com {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { windows::Win32::System::Com::CoUninitialize() }
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn shell_open(target: &str) -> Result<(), String> {
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let _com = Com::new();
+    let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    // ShellExecute devuelve un valor > 32 si ha ido bien.
+    if r.0 as isize > 32 { Ok(()) } else { Err("Windows no ha podido abrirlo".into()) }
 }
 
 /// Silencia o activa el micrófono del ordenador. Devuelve si queda silenciado.
 pub fn mic_toggle() -> Result<bool, String> {
     #[cfg(windows)]
     {
-        win_mic_toggle().map_err(|e| format!("no se pudo cambiar el micrófono: {e}"))
+        win_mic_toggle().map_err(|e| format!("no se pudo cambiar el micrófono: {}", e.message()))
     }
     #[cfg(target_os = "macos")]
     {
-        // macOS no tiene «silenciar micro»: se baja el volumen de entrada a 0 y se recuerda el anterior.
-        let out = Command::new("osascript").args(["-e", "input volume of (get volume settings)"]).output().map_err(|e| e.to_string())?;
-        let cur: i64 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap_or(0);
-        let store = crate::install::data_dir().join("micro.txt");
-        if cur > 0 {
-            let _ = std::fs::create_dir_all(crate::install::data_dir());
-            let _ = std::fs::write(&store, cur.to_string());
-            Command::new("osascript").args(["-e", "set volume input volume 0"]).output().map_err(|e| e.to_string())?;
-            Ok(true)
-        } else {
-            let prev: i64 = std::fs::read_to_string(&store).ok().and_then(|s| s.trim().parse().ok()).filter(|v| *v > 0).unwrap_or(75);
-            Command::new("osascript").args(["-e", &format!("set volume input volume {prev}")]).output().map_err(|e| e.to_string())?;
-            Ok(false)
-        }
+        mac_mic::toggle()
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         // PipeWire / PulseAudio (Ubuntu): pactl; si no está, wpctl.
-        if Command::new("pactl").args(["set-source-mute", "@DEFAULT_SOURCE@", "toggle"]).status().map(|s| s.success()).unwrap_or(false) {
-            let out = Command::new("pactl").args(["get-source-mute", "@DEFAULT_SOURCE@"]).output().map_err(|e| e.to_string())?;
-            let s = String::from_utf8_lossy(&out.stdout).to_lowercase();
-            return Ok(s.contains("yes") || s.contains("sí") || s.contains("si"));
+        if tool("pactl").args(["set-source-mute", "@DEFAULT_SOURCE@", "toggle"]).status().map(|s| s.success()).unwrap_or(false) {
+            let out = tool("pactl").env("LC_ALL", "C").args(["get-source-mute", "@DEFAULT_SOURCE@"]).output().map_err(|e| e.to_string())?;
+            return Ok(String::from_utf8_lossy(&out.stdout).to_lowercase().contains("yes"));
         }
-        let ok = Command::new("wpctl").args(["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]).status().map(|s| s.success()).unwrap_or(false);
+        let ok = tool("wpctl").args(["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]).status().map(|s| s.success()).unwrap_or(false);
         if !ok {
             return Err("no encuentro pactl ni wpctl para el micrófono".into());
         }
-        let out = Command::new("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SOURCE@"]).output().map_err(|e| e.to_string())?;
+        let out = tool("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SOURCE@"]).output().map_err(|e| e.to_string())?;
         Ok(String::from_utf8_lossy(&out.stdout).contains("MUTED"))
     }
 }
@@ -122,14 +189,134 @@ pub fn mic_toggle() -> Result<bool, String> {
 fn win_mic_toggle() -> windows::core::Result<bool> {
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{eCapture, eConsole, IMMDeviceEnumerator, MMDeviceEnumerator};
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    let _com = Com::new();
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let dev = en.GetDefaultAudioEndpoint(eCapture, eConsole)?;
         let vol: IAudioEndpointVolume = dev.Activate(CLSCTX_ALL, None)?;
         let muted = !vol.GetMute()?.as_bool();
         vol.SetMute(muted, std::ptr::null())?;
         Ok(muted)
+    }
+}
+
+/// Micrófono en Mac, directamente con CoreAudio (con AppleScript tardaba 0,2 s). Se usa el silencio del
+/// propio micrófono; los que no lo tienen se silencian bajando su volumen a 0 y recordando el que había.
+#[cfg(target_os = "macos")]
+mod mac_mic {
+    use std::ffi::c_void;
+    use std::ptr::null;
+    use std::sync::Mutex;
+
+    #[repr(C)]
+    struct Address {
+        selector: u32,
+        scope: u32,
+        element: u32,
+    }
+
+    #[link(name = "CoreAudio", kind = "framework")]
+    extern "C" {
+        fn AudioObjectHasProperty(id: u32, a: *const Address) -> u8;
+        fn AudioObjectIsPropertySettable(id: u32, a: *const Address, out: *mut u8) -> i32;
+        fn AudioObjectGetPropertyData(id: u32, a: *const Address, qsize: u32, q: *const c_void, size: *mut u32, data: *mut c_void) -> i32;
+        fn AudioObjectSetPropertyData(id: u32, a: *const Address, qsize: u32, q: *const c_void, size: u32, data: *const c_void) -> i32;
+    }
+
+    const fn code(s: &[u8; 4]) -> u32 {
+        u32::from_be_bytes(*s)
+    }
+    const SYSTEM: u32 = 1;
+    const GLOBAL: u32 = code(b"glob");
+    const INPUT: u32 = code(b"inpt");
+    const DEFAULT_INPUT: u32 = code(b"dIn ");
+    const MUTE: u32 = code(b"mute");
+    const VOLUME: u32 = code(b"volm");
+
+    fn get<T: Default>(id: u32, a: &Address) -> Option<T> {
+        let mut v = T::default();
+        let mut size = std::mem::size_of::<T>() as u32;
+        let r = unsafe { AudioObjectGetPropertyData(id, a, 0, null(), &mut size, &mut v as *mut T as *mut c_void) };
+        (r == 0).then_some(v)
+    }
+
+    fn set<T>(id: u32, a: &Address, v: T) -> bool {
+        unsafe { AudioObjectSetPropertyData(id, a, 0, null(), std::mem::size_of::<T>() as u32, &v as *const T as *const c_void) == 0 }
+    }
+
+    /// Mandos que se pueden cambiar: el general (0) o, si no hay, el de cada canal.
+    fn controls(id: u32, selector: u32) -> Vec<Address> {
+        let usable = |element: u32| {
+            let a = Address { selector, scope: INPUT, element };
+            let mut can = 0u8;
+            (unsafe { AudioObjectHasProperty(id, &a) != 0 && AudioObjectIsPropertySettable(id, &a, &mut can) == 0 } && can != 0).then_some(a)
+        };
+        match usable(0) {
+            Some(a) => vec![a],
+            None => (1..=8).filter_map(usable).collect(),
+        }
+    }
+
+    /// Volumen que tenía el micrófono (aparato, volumen) antes de silenciarlo bajándolo a 0.
+    static BEFORE: Mutex<Option<(u32, f32)>> = Mutex::new(None);
+
+    pub fn toggle() -> Result<bool, String> {
+        let id: u32 = get(SYSTEM, &Address { selector: DEFAULT_INPUT, scope: GLOBAL, element: 0 }).filter(|d| *d != 0).ok_or("este Mac no tiene micrófono")?;
+        let mutes = controls(id, MUTE);
+        if !mutes.is_empty() {
+            let muted = !mutes.iter().all(|a| get::<u32>(id, a).unwrap_or(0) != 0);
+            if mutes.iter().map(|a| set(id, a, muted as u32)).fold(true, |x, y| x && y) {
+                return Ok(muted);
+            }
+        }
+        let vols = controls(id, VOLUME);
+        if vols.is_empty() {
+            return Err("este micrófono no deja silenciarse desde el Mac".into());
+        }
+        let cur = vols.iter().filter_map(|a| get::<f32>(id, a)).fold(0.0, f32::max);
+        let mut before = BEFORE.lock().map_err(|_| "micrófono ocupado")?;
+        let to = if cur > 0.0 {
+            *before = Some((id, cur));
+            0.0
+        } else {
+            before.filter(|b| b.0 == id).map(|b| b.1).unwrap_or(0.75)
+        };
+        for a in &vols {
+            set(id, a, to);
+        }
+        Ok(to == 0.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webs() {
+        for ok in ["https://www.twitch.tv", " http://a.b/c?d=e&f=%20#g ", "HTTPS://X.com/~yo"] {
+            assert!(checked_url(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "file:///etc/passwd", "javascript:alert(1)", "https://", "https:///x", "http://a b", "http://a\" --x", "http://a\r\nb", "-a", "steam://run/1"] {
+            assert!(checked_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn carpetas() {
+        assert_eq!(local_folder("~").unwrap(), crate::install::home());
+        assert_eq!(local_folder("~/x").unwrap(), crate::install::home().join("x"));
+        for bad in ["", "x/y", "-a", ".", "~otro", r"\\servidor\carpeta", "//servidor/carpeta", r"\\?\UNC\s\c", r"\\.\pipe\x"] {
+            // En Mac y Linux «//servidor» es una carpeta local normal; en Windows es de red.
+            if cfg!(windows) || !bad.starts_with("//") {
+                assert!(local_folder(bad).is_err(), "{bad}");
+            }
+        }
+        if cfg!(windows) {
+            assert!(local_folder(r"C:\Windows").is_ok());
+            assert!(local_folder("C:relativa").is_err());
+            assert!(local_folder(r"\Windows").is_err());
+        }
     }
 }

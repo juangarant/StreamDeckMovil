@@ -9,14 +9,24 @@ fn connected() -> bool {
     crate::link::is_connected()
 }
 
+// Abrir algo puede tardar: siempre en otro hilo, para que el menú nunca se quede parado.
+
 fn open_editor() {
-    if let Err(e) = crate::system::open_url(crate::editor::url()) {
-        crate::log::line(&format!("Icono: no se pudo abrir el editor: {e}"));
-    }
+    std::thread::spawn(|| {
+        if let Err(e) = crate::system::open_url(crate::editor::url()) {
+            crate::log::line(&format!("Icono: no se pudo abrir el editor: {e}"));
+        }
+    });
 }
 
 fn open_log() {
-    let _ = crate::system::open_path(&crate::install::data_dir().join("sdm.log").display().to_string());
+    std::thread::spawn(|| crate::system::open_path(&crate::install::data_dir().join("sdm.log").display().to_string()));
+}
+
+/// Ha cambiado algo de lo que enseña el icono (el móvil o una actualización): que se redibuje.
+/// Se puede llamar desde cualquier hilo. Sin esto habría que estar mirándolo cada segundo.
+pub fn changed() {
+    imp::wake();
 }
 
 /// Texto al pasar el ratón por el icono.
@@ -28,7 +38,7 @@ fn tip(on: bool) -> String {
 
 #[allow(dead_code)]
 fn open_update_page() {
-    let _ = crate::system::open_url(crate::update::PAGE);
+    std::thread::spawn(|| crate::system::open_url(crate::update::PAGE));
 }
 
 /// Notificación del sistema (sin ventanas propias): globo en Windows, centro de notificaciones en Mac
@@ -41,11 +51,15 @@ pub fn notify(title: &str, text: &str) {
     {
         let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
         let script = format!("display notification \"{}\" with title \"{}\"", esc(text), esc(title));
-        let _ = std::process::Command::new("osascript").args(["-e", &script]).spawn();
+        let mut c = crate::system::tool("osascript");
+        c.args(["-e", &script]);
+        std::thread::spawn(move || crate::system::spawn_detached(c));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let _ = std::process::Command::new("notify-send").args(["-i", "sdm-escritorio", title, text]).spawn();
+        let mut c = crate::system::tool("notify-send");
+        c.args(["-i", "sdm-escritorio", title, text]);
+        std::thread::spawn(move || crate::system::spawn_detached(c));
     }
 }
 
@@ -111,9 +125,11 @@ mod imp {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW};
+    use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     const WM_TRAY: u32 = WM_APP + 1;
+    const WM_CHANGED: u32 = WM_APP + 2;
     const ID_EDITOR: usize = 1;
     const ID_LOG: usize = 2;
     const ID_QUIT: usize = 3;
@@ -244,8 +260,7 @@ mod imp {
             }
             return LRESULT(0);
         }
-        if msg == WM_TIMER {
-            // Cada segundo: si ha cambiado el estado del móvil, se cambia el icono.
+        if msg == WM_CHANGED {
             if SHOWN.load(Ordering::Relaxed) != super::state() {
                 notify(hwnd, NIM_MODIFY);
             }
@@ -257,6 +272,19 @@ mod imp {
             return LRESULT(0);
         }
         DefWindowProcW(hwnd, msg, wp, lp)
+    }
+
+    unsafe extern "system" fn foreground(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+        crate::active::check();
+    }
+
+    pub fn wake() {
+        let h = HWND_TRAY.load(Ordering::Relaxed);
+        if h != 0 {
+            unsafe {
+                let _ = PostMessageW(Some(HWND(h as _)), WM_CHANGED, WPARAM(0), LPARAM(0));
+            }
+        }
     }
 
     pub fn run() {
@@ -271,7 +299,13 @@ mod imp {
             TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
             HWND_TRAY.store(hwnd.0 as isize, Ordering::Relaxed);
             notify(hwnd, NIM_ADD);
-            SetTimer(Some(hwnd), 1, 1000, None);
+            // Windows avisa cada vez que cambia la ventana de delante (perfiles automáticos).
+            let hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(foreground), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            if hook.is_invalid() {
+                crate::log::line("App activa: Windows no avisa de los cambios de ventana");
+            }
+            crate::active::check();
+            wake(); // por si el móvil se ha conectado mientras se creaba el icono
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 let _ = TranslateMessage(&msg);
@@ -288,9 +322,14 @@ mod imp {
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, NSObject};
     use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
-    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
-    use objc2_foundation::{NSString, NSTimer};
+    use objc2_app_kit::{
+        NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSWorkspace,
+        NSWorkspaceDidActivateApplicationNotification,
+    };
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
     use std::cell::{Cell, RefCell};
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     thread_local! {
         static ITEM: RefCell<Option<Retained<NSStatusItem>>> = const { RefCell::new(None) };
@@ -300,7 +339,7 @@ mod imp {
     }
 
     define_class!(
-        // Recibe los clics del menú y el aviso de cada segundo.
+        // Recibe los clics del menú y los avisos de macOS.
         #[unsafe(super(NSObject))]
         #[thread_kind = MainThreadOnly]
         #[name = "SDMBandeja"]
@@ -328,12 +367,31 @@ mod imp {
                 crate::log::line("Cerrada desde el icono");
                 std::process::exit(0);
             }
-            #[unsafe(method(tick:))]
-            fn tick(&self, _timer: Option<&AnyObject>) {
-                refresh();
+            #[unsafe(method(appActiva:))]
+            fn app_activa(&self, _aviso: Option<&AnyObject>) {
+                crate::active::check();
             }
         }
     );
+
+    #[link(name = "System", kind = "dylib")]
+    extern "C" {
+        static _dispatch_main_q: c_void;
+        fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
+    }
+    /// El icono ya existe (antes no hay nada que redibujar).
+    static READY: AtomicBool = AtomicBool::new(false);
+
+    extern "C" fn on_main(_: *mut c_void) {
+        refresh();
+    }
+
+    /// El icono solo se puede tocar desde el hilo principal: se le encarga a él.
+    pub fn wake() {
+        if READY.load(Ordering::Acquire) {
+            unsafe { dispatch_async_f(std::ptr::addr_of!(_dispatch_main_q), std::ptr::null_mut(), on_main) };
+        }
+    }
 
     /// Título del icono de la barra de menús: punto lleno con el móvil conectado, vacío si no.
     fn refresh() {
@@ -397,8 +455,23 @@ mod imp {
         item.setMenu(Some(&menu));
         ITEM.with(|i| *i.borrow_mut() = Some(item));
         STATUS.with(|s| *s.borrow_mut() = Some(status));
+        READY.store(true, Ordering::Release);
         refresh();
-        let _timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(1.0, &target, sel!(tick:), None, true) };
+        // macOS avisa cada vez que cambia la app de delante (perfiles automáticos).
+        unsafe {
+            NSWorkspace::sharedWorkspace().notificationCenter().addObserver_selector_name_object(
+                &target,
+                sel!(appActiva:),
+                Some(NSWorkspaceDidActivateApplicationNotification),
+                None,
+            );
+        }
+        crate::active::check();
+        // Sin esto, macOS «duerme» las apps sin ventanas (App Nap) y las teclas responderían tarde.
+        let _awake = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+            NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+            &NSString::from_str("Responder al momento a las teclas del móvil"),
+        );
         app.run();
     }
 }
@@ -409,10 +482,20 @@ mod imp {
 mod imp {
     use ksni::blocking::TrayMethods;
     use ksni::menu::StandardItem;
+    use std::sync::{Condvar, Mutex};
     use std::time::Duration;
 
     struct Bandeja {
         on: bool,
+    }
+
+    static CHANGED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+    pub fn wake() {
+        if let Ok(mut c) = CHANGED.0.lock() {
+            *c = true;
+            CHANGED.1.notify_one();
+        }
     }
 
     /// ksni quiere ARGB (orden de red); los píxeles están en RGBA.
@@ -501,7 +584,11 @@ mod imp {
             }
         };
         loop {
-            std::thread::sleep(Duration::from_secs(1));
+            if let Ok(g) = CHANGED.0.lock() {
+                if let Ok(mut g) = CHANGED.1.wait_while(g, |c| !*c) {
+                    *g = false;
+                }
+            }
             let now = (super::connected(), crate::update::available());
             if now != last {
                 last = now;
