@@ -79,7 +79,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
                                 if (addr != "127.0.0.1" && c.inetAddress.hostAddress?.startsWith("192.168.77.") != true) { c.close(); continue }
                                 if (!slots.tryAcquire()) { c.close(); continue }
                                 thread(name = "sdm-editor", isDaemon = true) {
-                                    try { handle(c) } catch (_: Exception) {} finally {
+                                    // Throwable: ni un contenido imposible (miles de corchetes, sin memoria) puede cerrar el panel.
+                                    try { handle(c) } catch (_: Throwable) {} finally {
                                         slots.release()
                                         try { c.close() } catch (_: Exception) {}
                                     }

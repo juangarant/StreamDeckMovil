@@ -89,7 +89,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   });
 
   await caso('elegir página', async () => {
-    await poner([{ name: 'Inicio', keys: [tecla(0, media({ doble: { type: 'page', to: 3 } }))] }, { name: 'C', folder: true, keys: [] }, { name: 'Página 3', keys: [] }]);
+    await poner([{ name: 'Inicio', keys: [tecla(0, media({ doble: { type: 'page', to: 3 } })), tecla(1, carpeta(2))] }, { name: 'C', folder: true, keys: [] }, { name: 'Página 3', keys: [] }]);
     await abrir(0); ck(await p.locator('#sheet').getByText('Ir a «Página 3»').count() === 1, 'el doble toque dice a qué página va');
     await p.locator('#sheet .cat', { hasText: 'Página' }).click(); let g = await leer(); ck(g.pages[0].keys[0].action.to === 3, 'una tecla de página no lleva a una carpeta', g.pages[0].keys[0].action.to);
     await p.evaluate(() => { closeSheet(true); addPage(); }); g = await leer(); ck(g.pages[3].name === 'Página 4', 'una página nueva no repite nombre', g.pages[3].name);
@@ -131,6 +131,13 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     await poner([{ name: 'Inicio', keys: [] }]); await p.evaluate(() => change(() => { cfg.pages[0].name = 'Aquí'; })); const g = await leer();
     g.pages[0].name = 'Móvil'; g.saved = Date.now() - 3600e3; await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1' }, data: g }); await p.waitForTimeout(2600);
     ck(await p.locator('#pages .sel').innerText() === 'Móvil', 'un cambio hecho en el móvil sale en el ordenador aunque sus relojes no coincidan', await p.locator('#pages .sel').innerText());
+  });
+  await caso('configuración estropeada', async () => {  // un archivo dañado o tocado a mano: el editor se abre y no se pierde ninguna tecla
+    await poner([null, { name: 'Inicio', keys: [tecla(0, media()), tecla(0, media(), { label: 'encima' }), { label: 'sin sitio', action: media() }, 7, tecla(3, media(), { label: 'larga', w: 9 }), tecla(5, undefined, { label: 'Juegos' })] },
+      { name: 'Suelta', folder: true, keys: [tecla(0, media(), { label: 'dentro' })] }, { name: 'Juegos', folder: true, keys: [tecla(0, carpeta(3), { label: 'mala' })] }]);
+    const v = await p.evaluate(() => { const i = cfg.pages.findIndex(q => q.name === 'Inicio'), t = cfg.pages.flatMap(q => q.keys); return { teclas: t.map(k => k.label).sort().join(), sitios: new Set(cfg.pages[i].keys.map(k => k.pos)).size === cfg.pages[i].keys.length, suelta: cfg.pages[2].folder, juegos: (cfg.pages[i].keys.find(k => k.label === 'Juegos').action || {}).page, mala: t.find(k => k.label === 'mala').action }; });
+    ck(!errs.length && v.teclas.split(',').length === 7 && v.sitios, 'con la configuración estropeada, el editor se abre y están todas las teclas, cada una en un sitio', errs[0] || JSON.stringify(v));
+    ck(v.juegos === 4 && !v.suelta && !v.mala, 'una carpeta que perdió su tecla vuelve a ella; si no la hay, se ve como una página', JSON.stringify(v));
   });
   await caso('copia de seguridad', async () => {
     await poner([{ name: 'Inicio', keys: [] }]); await p.click('#settingsBtn');

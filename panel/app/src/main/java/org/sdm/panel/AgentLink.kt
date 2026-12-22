@@ -144,7 +144,7 @@ object AgentLink {
                     "active" -> onActive?.invoke(m.optString("app"), m.optString("name"))
                 }
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) { // también un mensaje imposible (miles de corchetes): se cierra y ya está
         } finally {
             if (mine) {
                 val gone = synchronized(lock) { (current === s).also { if (it) { connected = false; writer = null; current = null } } }

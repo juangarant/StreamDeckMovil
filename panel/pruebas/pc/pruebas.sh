@@ -28,8 +28,9 @@ declare -A P; lanza() { "${@:2}" > "paso-$1.log" 2>&1 & P[$1]=$!; }
 recoge() { wait "${P[$1]}" || mal=1; echo "== $2"; cat "paso-$1.log"; }
 lanza dhcp red; lanza teclas movil teclas; lanza reposo movil reposo; lanza toques toques; lanza obs con_obs
 recoge dhcp "Direcciones de red (DHCP)"; recoge teclas "Teclado y acciones"; recoge reposo "Teclado con el ordenador en reposo"; recoge toques "Toques en el panel"
-for e in editor edicion; do ip netns add "sdm-$e" 2>/dev/null; lanza $e ip netns exec "sdm-$e" bash -c "chrome $e"; done
-recoge obs "OBS"; recoge editor "Editor en Chrome"; recoge edicion "Editor: editar sin perder nada"; ip netns del sdm-editor; ip netns del sdm-edicion
+export SEMILLA=${GITHUB_RUN_NUMBER:-1} # cada vez, un recorrido distinto
+for e in editor edicion azar; do ip netns add "sdm-$e" 2>/dev/null; lanza $e ip netns exec "sdm-$e" bash -c "chrome $e"; done
+recoge obs "OBS"; recoge editor "Editor en Chrome"; recoge edicion "Editor: editar sin perder nada"; recoge azar "Editor: usado al azar"; for e in editor edicion azar; do ip netns del "sdm-$e"; done
 echo "== El móvil y SDM Escritorio, por el cable"
 # La dirección física, ya al crear la tarjeta: si se pone después, Ubuntu (udev) puede cambiarla por otra un instante más tarde.
 ip netns add movil 2>/dev/null && { ip link add sdm0 address 02:5d:4d:00:00:02 type veth peer name sdm1 netns movil; ip addr add 192.168.77.2/24 dev sdm0; ip link set sdm0 up

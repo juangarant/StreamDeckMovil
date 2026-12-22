@@ -98,8 +98,11 @@ class Local(private val ctx: Context) {
     /** phase: "down" al tocar, "up" al soltar (teclas de «mantener pulsado»). Se ejecuta en orden, en segundo plano. */
     fun run(a: JSONObject, cfg: JSONObject, phase: String, keyId: String, done: ((String?) -> Unit)? = null) {
         laneOf(a).execute {
-            if (phase == "down") Diag.log("Tecla $keyId: ${describe(a)}")
-            val err = try { exec(a, cfg, phase, keyId); null } catch (e: Exception) { e.message ?: e.toString() }
+            // Throwable: ninguna tecla, por rara que sea su configuración, puede cerrar el panel.
+            val err = try {
+                if (phase == "down") Diag.log("Tecla $keyId: ${describe(a)}")
+                exec(a, cfg, phase, keyId); null
+            } catch (e: Throwable) { e.message ?: e.toString() }
             err?.let { Diag.log("Error en la tecla $keyId: $it") }
             done?.invoke(err)
         }

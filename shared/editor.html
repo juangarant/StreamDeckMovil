@@ -456,22 +456,79 @@ function defaults() {
   return { version: 1, cols: 6, rows: 3, obs: { host: "localhost", port: 4455, password: "" },
     pages: [{ name: "Inicio", keys: [] }] };
 }
-// Completa lo que falte (una copia antigua o hecha a mano puede no traerlo todo).
+const isObj = x => !!x && typeof x === "object" && !Array.isArray(x);
+// Cada dato, con la forma que espera el editor. Lo que no se entiende se quita.
+function tidy(o, { text = [], num = [], obj = [] }) {
+  for (const n of text) if (n in o && typeof o[n] !== "string") { if (typeof o[n] === "number") o[n] = String(o[n]); else delete o[n]; }
+  for (const n of num) if (n in o && !Number.isFinite(o[n])) { if (typeof o[n] === "string" && o[n].trim() && Number.isFinite(+o[n])) o[n] = +o[n]; else delete o[n]; }
+  for (const n of obj) if (n in o && !isObj(o[n])) delete o[n];
+}
+function tidyAction(a, second) {
+  if (!isObj(a) || (second && a.type === "folder")) return false; // una carpeta solo puede ser lo principal de la tecla
+  tidy(a, { text: ["type", "keys", "mac", "text", "key", "request", "hotkey", "id", "app", "name", "url", "path", "file", "channel", "op", "mode"],
+    num: ["page", "step", "seconds", "ms", "delay_ms", "volume"], obj: ["data", "en", "doble", "mantener"] });
+  if (a.to !== "back") tidy(a, { num: ["to"] });
+  if (a.data) tidy(a.data, { text: ["inputName", "sceneName", "sourceName", "filterName"] });
+  for (const s of Object.keys(a.en || {})) if (isObj(a.en[s])) tidy(a.en[s], { text: ["app", "name"] }); else delete a.en[s];
+  for (const n of ["doble", "mantener"]) if (a[n] && !tidyAction(a[n], true)) delete a[n];
+  if ("actions" in a) a.actions = Array.isArray(a.actions) ? a.actions.filter(x => tidyAction(x, true)) : [];
+  return true;
+}
+// Deja la configuración como la espera el editor, venga de donde venga (una copia antigua, un archivo tocado a mano…):
+// el editor tiene que abrirse siempre. Lo que está bien no se toca.
 function normalize(c) {
-  if (!c || !Array.isArray(c.pages) || !c.pages.length) return defaults();
-  c.cols = c.cols || 6; c.rows = c.rows || 3;
+  if (!isObj(c) || !Array.isArray(c.pages) || !c.pages.length) return defaults();
+  tidy(c, { text: ["ordenador"], num: ["cols", "rows", "saved", "brightness", "salvapantallas"], obj: ["obs", "twitch"] });
+  const size = (v, max, def) => v ? Math.min(Math.max(Math.trunc(v), 1), max) : def; // como el móvil
+  c.cols = size(c.cols, 12, 6); c.rows = size(c.rows, 8, 3);
+  if (c.obs) tidy(c.obs, { text: ["host", "password"], num: ["port"] });
+  if (c.twitch) tidy(c.twitch, { text: ["channel"] });
+  const texts = (o, n) => { if (n in o) o[n] = Array.isArray(o[n]) ? o[n].filter(x => typeof x === "string") : []; };
+  texts(c, "mis_iconos");
+  c.pages = c.pages.map(p => isObj(p) ? p : { name: "", keys: [] }); // sin quitarla: las teclas dicen el número de su página
   if (c.pages.every(p => p.folder)) c.pages.push({ name: "Inicio", keys: [] });
   c.pages.forEach((p, i) => {
-    p.keys = Array.isArray(p.keys) ? p.keys : [];
-    // Contadores y temporizadores llevan un nombre propio: así conservan su número al mover la tecla. El de los de antes es su sitio.
-    for (const k of p.keys) if (k.action && ["counter", "timer"].includes(k.action.type) && !k.action.id) k.action.id = `${i}:${k.pos}`;
+    tidy(p, { text: ["name", "overflow_of"] }); texts(p, "perfil");
+    if ("folder" in p && typeof p.folder !== "boolean") delete p.folder;
+    p.keys = Array.isArray(p.keys) ? p.keys.filter(isObj) : [];
+    for (const k of p.keys) {
+      tidy(k, { text: ["label", "icon", "color", "text_color", "image", "svg"], num: ["pos", "w", "h", "orig_r", "orig_c", "orig_w", "orig_h"] });
+      if ("action" in k && !tidyAction(k.action)) delete k.action;
+      const int = (n, min) => Number.isInteger(k[n]) && k[n] >= min;
+      if (!int("pos", 0)) k.pos = c.cols * c.rows; // fuera: adopt() le busca sitio
+      for (const n of ["w", "h", "orig_w", "orig_h"]) if (!int(n, 1)) delete k[n];
+      if (!int("orig_r", 0) || !int("orig_c", 0)) for (const n of ["orig_r", "orig_c", "orig_w", "orig_h"]) delete k[n];
+      // Contadores y temporizadores llevan un nombre propio: así conservan su número al mover la tecla. El de los de antes es su sitio.
+      if (k.action && ["counter", "timer"].includes(k.action.type) && !k.action.id) k.action.id = `${i}:${k.pos}`;
+    }
   });
   return c;
+}
+// Pone en uso una configuración. Además de su forma, comprueba lo que siempre tiene que cumplirse.
+function adopt(c) {
+  cfg = normalize(c);
+  // Cada carpeta, con la tecla que la abre. Una suelta (las versiones anteriores podían dejarlas así al agrandar la
+  // cuadrícula) se une a la tecla de su nombre que se quedó sin acción; si no la hay, pasa a ser una página: no se pierde nada.
+  const seen = new Set();
+  const walk = i => { for (const k of cfg.pages[i].keys) if (k.action && k.action.type === "folder") {
+    const j = k.action.page - 1; if (isFolderPage(j) && !seen.has(j)) { seen.add(j); walk(j); } else delete k.action; } };
+  cfg.pages.forEach((p, i) => { if (!p.folder) walk(i); });
+  cfg.pages.forEach((p, i) => {
+    if (!p.folder || seen.has(i)) return;
+    const k = cfg.pages.filter((q, n) => !q.folder || seen.has(n)).flatMap(q => q.keys).find(x => !x.action && (x.label || "Carpeta") === p.name);
+    if (k) { k.action = { type: "folder", page: i + 1 }; seen.add(i); } else delete p.folder;
+    walk(i);
+  });
+  // Teclas fuera de la cuadrícula o una encima de otra: a un hueco libre o, si no lo hay, a una página extra.
+  const C = cols(), R = rows();
+  if (cfg.pages.some(p => { const occ = new Set(); return p.keys.some(k => { const w = k.w || 1, hh = k.h || 1;
+    if (k.pos % C + w > C || Math.floor(k.pos / C) + hh > R) return true;
+    const cells = cellsOf(k.pos, w, hh), hit = cells.some(n => occ.has(n)); cells.forEach(n => occ.add(n)); return hit; }); })) remapGrid(C, R);
 }
 async function load() {
   const c = await api("GET", "/api/config");
   if (!c || c.error) throw new Error("el móvil no da la configuración");
-  cfg = normalize(c); loaded = true; dirty = false; document.body.classList.remove("waiting");
+  adopt(c); loaded = true; dirty = false; document.body.classList.remove("waiting");
   // El móvil abre el editor en la página (o carpeta) que se estaba viendo.
   const qs = new URLSearchParams(location.search), pg = +qs.get("pagina"), fo = qs.has("carpeta") ? +qs.get("carpeta") : -1;
   page = cfg.pages[fo] ? fo : cfg.pages[pg] && !isFolderPage(pg) ? pg : firstMain();
@@ -511,7 +568,7 @@ async function status() {
     const quiet = () => !dirty && !saving && !$("#sheet").classList.contains("open");
     if (s.saved && s.saved !== cfg.saved && quiet()) {
       const was = cfg.saved, c = await api("GET", "/api/config").catch(() => null);
-      if (c && !c.error && c.saved !== cfg.saved && cfg.saved === was && quiet()) { cfg = normalize(c); if (!cfg.pages[page]) page = firstMain(); render(); }
+      if (c && !c.error && c.saved !== cfg.saved && cfg.saved === was && quiet()) { adopt(c); if (!cfg.pages[page]) page = firstMain(); render(); }
     }
     if ("detected" in s) detected = s.detected;
     if (s.update) { const was = JSON.stringify(updInfo); updInfo = s.update; if (was !== JSON.stringify(updInfo) && sheetMode === "settings") stale = true; }
@@ -1403,7 +1460,7 @@ function addPage() {
   toast("Página creada · Doble clic en su nombre para renombrarla");
 }
 function remapGrid(nc, nr) {
-  // Cada tecla recuerda su fila y columna originales (orig_r/orig_c) y la página de donde salió (orig_page).
+  // Cada tecla recuerda su fila y columna originales (orig_r/orig_c), y cada página extra, de cuál es (overflow_of).
   // Al reducir, las que no caben van a un hueco libre o a una página extra; al ampliar, vuelven solas a su sitio.
   const oc = cols(), report = [];
   const rc = k => k.orig_r !== undefined ? [k.orig_r, k.orig_c] : [Math.floor(k.pos / oc), k.pos % oc];
@@ -1636,7 +1693,7 @@ function drawSettings(keepScroll) {
         const obj = JSON.parse(await f.text());
         if (!Array.isArray(obj.pages) || !obj.pages.length) throw new Error("no es una copia de SDM");
         if (!confirm(`¿Sustituir tu configuración por la de «${f.name}» (${obj.pages.length} páginas)? Se puede deshacer con Ctrl+Z.`)) return;
-        change(() => { cfg = normalize(obj); page = firstMain(); }); closeSheet(true); toast("Copia restaurada ✓");
+        change(() => { adopt(obj); page = firstMain(); }); closeSheet(true); toast("Copia restaurada ✓");
       } catch (err) { toast("⚠️ No se pudo leer: " + err.message); }
     } });
     body.append(h("div", { class: "section" }, h("label", {}, "Copia de seguridad"),
