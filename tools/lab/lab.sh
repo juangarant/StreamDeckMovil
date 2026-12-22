@@ -46,7 +46,7 @@ compilar() { SDM_BUILD=$1 SDM_BASE=http://127.0.0.1:8099/ cargo build --release 
 export MACOSX_DEPLOYMENT_TARGET=11.0; rustup update stable --no-self-update >/dev/null 2>&1; rustup default stable >/dev/null 2>&1
 compilar 1; mkdir -p $A/Contents/MacOS $A/Contents/Helpers $A/Contents/Resources; cp ../assets/icono/sdm.icns $A/Contents/Resources/; for f in MacOS/sdm-escritorio Helpers/SDM; do cp target/aarch64-apple-darwin/release/sdm-escritorio $A/Contents/$f; done; sed "s/COMPILACION/1/" mac/Info.plist > $A/Contents/Info.plist
 codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - $A/Contents/Helpers/SDM; codesign --force --options runtime -s - $A; codesign --verify --strict --deep --verbose=2 $A
-[ "${1:-}" = permiso ] || { compilar 2; mkdir -p $L/web; cp target/aarch64-apple-darwin/release/sdm-escritorio $L/web/sdm-escritorio-mac; codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - $L/web/sdm-escritorio-mac; }
+[ "${1:-}" != normal ] || { compilar 2; mkdir -p $L/web; cp target/aarch64-apple-darwin/release/sdm-escritorio $L/web/sdm-escritorio-mac; codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - $L/web/sdm-escritorio-mac; }
 xattr -w com.apple.quarantine "01c3;$(printf %x $(date +%s));Safari;$(uuidgen)" $A # descargada de internet y aprobada por el usuario
 echo "== $(sw_vers -productVersion) $(uname -m) · $(spctl --status 2>&1)"; defaults write -g AppleLanguages -array es-ES en; defaults write -g AppleLocale es_ES
 sudo ifconfig feth0 create; sudo ifconfig feth1 create; sudo ifconfig feth0 peer feth1; sudo ifconfig feth1 up; sudo ifconfig feth0 ether 02:5d:4d:00:00:02; sudo ifconfig feth0 inet 192.168.77.2/24 up
@@ -87,6 +87,15 @@ if [ "${1:-}" = permiso ]; then
   for i in 1 2 3 4 5 6; do p=$(leer | grep -i "Red local$" | tail -1); [ -n "$p" ] && break; $L/dedo bajar 717 512 200; sleep 1; done; echo "  $p"; $L/dedo pulsar ${p%% Red*}; sleep 4; foto red-local
   leer | sed 's/^/     /' | tail -25; y=$(leer | awk '$1 > 420 && $2 > 100 && $3 == "SDM" {print $2; exit}'); echo "  SDM en $y"; $L/dedo pulsar 948 $y; date -u +"  pulsado a las %T"
   espera '"build":1' 30 0 "conecta al dar el permiso"; foto activado; menu ""; sleep 1; foto menu2; echo "######## registro"; cat "$D/sdm.log"; exit 0
+fi
+descargada() { xattr -w com.apple.quarantine "01c3;$(printf %x $(date +%s));Safari;$(uuidgen)" $A; }
+if [ "${1:-}" = cambio ]; then
+  echo "— La versión publicada hasta ahora"; mv $A $L/nueva.app; curl -fsSL -o $L/v.zip https://github.com/juangarant/StreamDeckMovil/releases/download/desktop-dev/SDM-mac.zip; ditto -x -k $L/v.zip /Applications; descargada; plutil -p $A/Contents/Info.plist | grep ShortVersion
+  open $A; sleep 6; echo "  $(permitir)"; espera '"os":"mac"' 15 0 "conecta"; procesos; pkill -x osascript; cp ~/Library/LaunchAgents/org.sdm.escritorio.plist $L/antes.plist
+  echo "— Salir de SDM, cambiarla por la nueva y abrirla"; menu "Salir de SDM"; sleep 2; echo "  (cerrada:)"; procesos; rm -rf $A; ditto $L/nueva.app $A; descargada; time open $A; sleep 7; foto cambio; echo "  $(permitir)"; espera '"build":1,' 20 0 "conecta la nueva"; procesos; ventanas
+  cmp $L/antes.plist ~/Library/LaunchAgents/org.sdm.escritorio.plist && echo "  ✓ el arranque con el Mac no cambia"
+  echo "— Y otra vez, sin haber salido antes"; n=$(saludos 1,); rm -rf $A; ditto $L/nueva.app $A; descargada; open $A; echo "  open: $?"; sleep 7; ventanas; echo "  $(permitir)"; sleep 3; echo "  saludos nuevos: $(($(saludos 1,) - n))"; procesos; foto sin-salir
+  echo "######## registro"; cat "$D/sdm.log"; exit 0
 fi
 P2="$D/versiones/2/SDM"; programa() { pgrep -x SDM | tail -1; }
 echo "— 1. Primera vez: doble clic en la app descargada"; open $A; sleep 6; foto 1-primera; echo "  $(permitir)"; espera '"build":1' 15 0 "conecta con el móvil por el cable"; procesos; pkill -x osascript
