@@ -34,3 +34,9 @@ No hay que configurar nada. Se actualiza sola (Windows y Linux; en Mac, descarga
 
 Registro: Windows `%LOCALAPPDATA%\SDM\sdm.log` · Mac `~/Library/Application Support/SDM/sdm.log` · Linux `~/.local/share/sdm/sdm.log`.
 Perfiles automáticos en Linux: solo con apps X11 (en Wayland, GNOME no dice qué app está delante).
+
+## Editor en localhost
+
+Con SDM Escritorio, «Abrir el editor» usa `http://localhost:7880`: la app pasa los datos al móvil por el
+cable y el navegador no muestra «No es seguro». Solo escucha en el propio ordenador. Sin la app, el editor
+sigue estando en `http://192.168.77.1`. El móvil solo atiende conexiones que vengan de la red del cable.

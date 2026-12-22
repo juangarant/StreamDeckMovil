@@ -17,6 +17,7 @@ mod active;
 mod apps;
 #[cfg(feature = "audio")]
 mod audio;
+mod editor;
 mod install;
 mod link;
 mod log;
@@ -99,6 +100,7 @@ fn run(lock: TcpListener, welcome: bool) {
         });
     }
     update::start();
+    editor::start();
     #[cfg(all(unix, not(target_os = "macos")))]
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(4)); // que el icono ya esté puesto (por el aviso)

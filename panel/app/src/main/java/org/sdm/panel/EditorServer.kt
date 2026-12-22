@@ -11,7 +11,7 @@ import java.net.Socket
 import kotlin.concurrent.thread
 
 /**
- * El editor vive en el propio móvil: un servidor web mínimo en 127.0.0.1:7880 (solo accesible desde el móvil)
+ * El editor vive en el propio móvil: un servidor web mínimo en el puerto 7880 (desde el móvil y por el cable)
  * que sirve la misma página que SDM Hub y guarda la configuración en el móvil.
  */
 class EditorServer(private val ctx: Context, private val api: Api) {
@@ -57,6 +57,9 @@ class EditorServer(private val ctx: Context, private val api: Api) {
                         try {
                             while (running) {
                                 val c = s.accept()
+                                // Escuchar en 192.168.77.1 no basta: Android también aceptaría a alguien del
+                                // mismo wifi que mandase ahí sus paquetes. Solo se atiende a la red del cable.
+                                if (addr != "127.0.0.1" && c.inetAddress.hostAddress?.startsWith("192.168.77.") != true) { c.close(); continue }
                                 thread(isDaemon = true) { try { handle(c) } catch (_: Exception) {} finally { try { c.close() } catch (_: Exception) {} } }
                             }
                         } finally { servers.remove(s) }

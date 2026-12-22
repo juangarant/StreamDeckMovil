@@ -399,8 +399,9 @@ const MEDIA = [
   { k: "volume_down", n: "Bajar volumen", i: "🔉" }, { k: "mute", n: "Silenciar", i: "🔇" },
 ];
 
-// REMOTE: el editor del móvil abierto desde el navegador del ordenador (http://192.168.77.1, por el cable).
-const REMOTE = location.hostname === "192.168.77.1";
+// REMOTE: el editor del móvil abierto desde el navegador del ordenador (http://192.168.77.1 por el cable, o
+// http://localhost:7880 a través de SDM Escritorio).
+const REMOTE = !/SDMPanel/.test(navigator.userAgent) && (location.hostname === "192.168.77.1" || location.port === "7880");
 const PHONE = /SDMPanel/.test(navigator.userAgent) || location.search.includes("movil") || REMOTE;
 if (PHONE) document.body.classList.add("phone");
 let build = "", pendingReload = false;

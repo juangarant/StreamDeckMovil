@@ -5,14 +5,12 @@
 
 use std::time::Duration;
 
-const EDITOR: &str = "http://192.168.77.1";
-
 fn connected() -> bool {
     crate::link::is_connected()
 }
 
 fn open_editor() {
-    if let Err(e) = crate::system::open_url(EDITOR) {
+    if let Err(e) = crate::system::open_url(crate::editor::url()) {
         crate::log::line(&format!("Icono: no se pudo abrir el editor: {e}"));
     }
 }
