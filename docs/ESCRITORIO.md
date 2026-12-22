@@ -57,7 +57,7 @@ cerrar sesión y volver a entrar.
    tecla, toca su botón en el editor (*Ajustes → Asistente de teclado del Mac*). Al final elige **ISO**. Así salen
    bien `< > º ª \`.
 3. **Red local**: al abrir SDM, pulsa *Permitir*. Si pulsaste «No permitir», el icono sale como «⚠️ SDM»: en su menú,
-   «Darle permiso» abre los Ajustes en el sitio justo; activa ahí *SDM*.
+   «Dar permiso» abre los Ajustes; baja hasta *Red local* y activa *SDM*.
 
 El teclado del Mac tiene que estar en **Español - ISO** (*Ajustes del Sistema → Teclado → Fuentes de entrada*) para que
 las teclas de texto escriban bien los símbolos.

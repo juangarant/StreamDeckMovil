@@ -116,7 +116,7 @@ jobs:
           launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.sdm.escritorio.plist; sleep 4
           launchctl print gui/$(id -u)/org.sdm.escritorio | tee estado.txt | grep -E "state = running|spawn type"
           grep -q "spawn type = interactive" estado.txt && pgrep -x SDM
-          pkill -x sdm-escritorio
+          launchctl bootout gui/$(id -u)/org.sdm.escritorio; sleep 1
       - name: "Mac: que se actualice sola, y todo otra vez ya actualizada"
         if: runner.os == 'macOS'
         run: |

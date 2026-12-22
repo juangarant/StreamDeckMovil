@@ -326,7 +326,7 @@ pub fn opened_again() {
     dialog(if crate::link::is_connected() {
         "SDM ya está funcionando y conectado con el móvil. Lo tienes arriba a la derecha, en la barra de menús."
     } else if crate::link::permission::missing() {
-        "SDM ya está funcionando, pero macOS no le deja hablar con el móvil. Arriba a la derecha, en «⚠️ SDM», pulsa «Darle permiso»."
+        "SDM ya está funcionando, pero macOS no le deja hablar con el móvil. Arriba a la derecha, en «⚠️ SDM», pulsa «Dar permiso»."
     } else {
         "SDM ya está funcionando, esperando a que enchufes el móvil. Lo tienes arriba a la derecha, en la barra de menús."
     });

@@ -41,10 +41,10 @@ pub mod permission {
         }
     }
 
-    /// Ajustes del Sistema → Privacidad y seguridad → Red local.
+    /// Ajustes del Sistema → Privacidad y seguridad. (macOS 26 no tiene manera de ir directo a «Red local».)
     pub fn open_settings() {
         let mut c = crate::system::tool("open");
-        c.arg("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork");
+        c.arg("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_LocalNetwork");
         std::thread::spawn(move || crate::system::spawn_detached(c));
     }
 }

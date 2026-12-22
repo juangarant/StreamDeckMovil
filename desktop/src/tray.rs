@@ -463,7 +463,7 @@ mod imp {
         let menu = NSMenu::new(mtm);
         add(&menu, &super::version_text(), None, &target, mtm);
         let status = add(&menu, "Esperando al móvil…", None, &target, mtm);
-        let perm = add(&menu, "⚠️ Darle permiso: activa «SDM» en «Red local»…", Some(sel!(permiso:)), &target, mtm);
+        let perm = add(&menu, "⚠️ Dar permiso: baja a «Red local» y activa «SDM»…", Some(sel!(permiso:)), &target, mtm);
         perm.setHidden(true);
         PERMISSION.with(|p| *p.borrow_mut() = Some(perm));
         menu.addItem(&NSMenuItem::separatorItem(mtm));
