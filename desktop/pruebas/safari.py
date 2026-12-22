@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """El editor del móvil en el Safari de verdad (macOS): se sirve igual que el móvil, con sus mismas protecciones."""
-import base64, hashlib, json, os, subprocess, sys, threading, time, urllib.request
+import base64, hashlib, json, os, subprocess, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 

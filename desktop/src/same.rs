@@ -3,6 +3,7 @@
 //!  1. por una lista de aplicaciones conocidas que se llaman distinto según el sistema o el idioma;
 //!  2. por tener el mismo nombre, sin mirar mayúsculas, acentos ni espacios;
 //!  3. por tener el mismo nombre quitando la versión («Blender 4.5» es «Blender»).
+//!
 //! Ante la duda, ninguna: es mejor decir «no está instalada» que abrir otra cosa.
 
 use std::sync::OnceLock;

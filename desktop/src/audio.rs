@@ -96,8 +96,11 @@ pub fn prepare(files: &[Value]) {
         }
     }
     let Ok(rd) = std::fs::read_dir(cache_dir()) else { return };
+    let mine = format!("descarga-{}-", std::process::id()); // la que esté guardando otra tecla ahora mismo
     for e in rd.flatten() {
-        if !keep.contains(&*e.file_name().to_string_lossy()) && e.file_type().is_ok_and(|t| t.is_file()) {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if !keep.contains(&*name) && !name.starts_with(&mine) && e.file_type().is_ok_and(|t| t.is_file()) {
             let _ = std::fs::remove_file(e.path());
         }
     }

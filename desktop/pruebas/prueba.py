@@ -6,7 +6,7 @@
 Abre la app de verdad (la misma que se publica), hace de móvil y comprueba lo que contesta, lo que tarda,
 lo que gasta y que rechaza lo que tiene que rechazar. Sale con error si algo falla: así no se publica.
 """
-import http.client, io, json, math, os, platform, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time, wave
+import http.client, io, json, math, os, platform, re, shutil, socket, struct, subprocess, sys, threading, time, wave
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -301,17 +301,34 @@ if SYS == "windows":  # el aviso que manda Windows al despertar
     t = time.perf_counter()
     try: ph.accept(8); check("ha despertado" in logtext(), "al despertar el ordenador, reconecta enseguida", f"{time.perf_counter() - t:.1f} s")
     except Exception as e: check(False, "al despertar el ordenador, reconecta enseguida", e)
+    # El icono junto al reloj, también si el Explorador se cierra y se vuelve a abrir.
+    def icon(): return sh("powershell", "-NoProfile", "-Command", '''Add-Type -Name I -Namespace U -MemberDefinition '[StructLayout(LayoutKind.Sequential)]public struct ID{public int cb;public IntPtr h;public uint id;public Guid g;}
+[DllImport("user32.dll")]public static extern IntPtr FindWindow(string c,string n);[DllImport("shell32.dll")]public static extern int Shell_NotifyIconGetRect(ref ID i,int[] r);'
+$i=New-Object U.I+ID; $i.cb=[Runtime.InteropServices.Marshal]::SizeOf($i); $i.h=[U.I]::FindWindow('SDMBandeja','SDM'); $i.id=1; [U.I]::Shell_NotifyIconGetRect([ref]$i,(New-Object int[] 4))''').strip()
+    check(icon() == "0", "el icono está junto al reloj", icon())
+    sh("taskkill", "/F", "/IM", "explorer.exe"); time.sleep(3); gone = icon()
+    if "explorer.exe" not in sh("tasklist"): subprocess.Popen(["explorer.exe"])
+    for _ in range(20):
+        time.sleep(1)
+        if icon() == "0": break
+    check(icon() == "0", "y vuelve si el Explorador se reinicia", [gone, icon()])
+for junk in (b"", b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\nsalir\r\n", b"x" * 300_000):  # cosas raras en el puerto de control: ni caso
+    try:
+        with socket.create_connection(("127.0.0.1", 47881), 3) as x: x.sendall(junk)
+    except OSError: pass
+time.sleep(1); check(len(pids()) == 1, "solo se cierra si se lo pide otra copia de SDM")
 before = pids(); start(); ph.accept(20); time.sleep(1.5); after = pids(); check(len(after) == 1 and after != before, "abrirla otra vez sustituye a la anterior", [before, after])
 hang(ph.c); ph.srv.close(); time.sleep(1)
 s, d, _ = web(); check(s == 503 and "Enchufa" in d.decode(), "sin móvil, el editor lo dice")
-start("--desinstalar", "--silencio"); time.sleep(6)
+text = logtext(); start("--desinstalar", "--silencio"); time.sleep(6)
 check(not pids(), "al desinstalar se cierra", pids())
 if SYS == "windows": check("SDM" not in sh("reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run") and not APP.exists(), "y no deja rastro")
 elif SYS == "mac": check(not pl.exists() and not (HOME / "versiones").exists(), "y no deja el arranque ni las versiones descargadas")
-else: check(not APP.exists(), "y no deja rastro")
-check("Fallo interno" not in logtext(), "sin fallos internos", [l for l in logtext().splitlines() if "Fallo" in l][:3])
+else: check(not APP.exists() and not (Path.home() / ".config/autostart/sdm-escritorio.desktop").exists(), "y no deja rastro")
+check(not HOME.exists(), "ni los sonidos copiados, ni el registro", [str(x) for x in HOME.rglob("*")][:9])
+text += logtext(); check("Fallo interno" not in text, "sin fallos internos", [l for l in text.splitlines() if "Fallo" in l][:3])
 
-print("\n— Registro de la app"); print("\n".join("    " + l for l in logtext().splitlines()[-40:]))
+print("\n— Registro de la app"); print("\n".join("    " + l for l in text.splitlines()[-40:]))
 if os.environ.get("GITHUB_STEP_SUMMARY"):
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
         f.write(f"### {platform.platform()}\n\n| Medida | Valor |\n|---|---|\n" + "".join(f"| {a} | {b} |\n" for a, b in notes) + ("\n**Fallos:** " + "; ".join(fails) if fails else "\nTodo correcto.") + "\n")

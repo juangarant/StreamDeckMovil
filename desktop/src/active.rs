@@ -178,7 +178,8 @@ fn current() -> Option<(String, String)> {
 #[cfg(all(unix, not(target_os = "macos")))]
 struct Os {
     conn: Option<(x11rb::rust_connection::RustConnection, u32, u32, u32)>, // (conexión, raíz, átomo activa, átomo WM_CLASS)
-    tried: bool,
+    /// Vueltas que faltan para volver a probar (al abrir la sesión, X11 puede no estar listo todavía).
+    x11_retry: u32,
     /// GNOME con Wayland: se pregunta a la extensión «SDM: app activa» (la instala la app).
     gnome: Option<zbus::blocking::Connection>,
     gnome_ok: bool,
@@ -195,9 +196,9 @@ impl Os {
         } else {
             None
         };
-        Os { conn: None, tried: false, gnome, gnome_ok: false, gnome_retry: 0 }
+        Os { conn: None, x11_retry: 0, gnome, gnome_ok: false, gnome_retry: 0 }
     }
-    fn from_gnome(&mut self) -> Option<Option<(String, String)>> {
+    fn ask_gnome(&mut self) -> Option<Option<(String, String)>> {
         let c = self.gnome.as_ref()?;
         if !self.gnome_ok && self.gnome_retry > 0 {
             self.gnome_retry -= 1; // sin la extensión aún (falta cerrar sesión): se reintenta de vez en cuando
@@ -225,10 +226,14 @@ impl Os {
     fn connect(&mut self) {
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::ConnectionExt;
-        if self.tried {
+        if self.conn.is_some() {
             return;
         }
-        self.tried = true;
+        if self.x11_retry > 0 {
+            self.x11_retry -= 1;
+            return;
+        }
+        self.x11_retry = 40;
         let Ok((c, screen)) = x11rb::connect(None) else { return };
         let root = c.setup().roots[screen].root;
         let active = c.intern_atom(false, b"_NET_ACTIVE_WINDOW").ok().and_then(|r| r.reply().ok()).map(|r| r.atom);
@@ -238,12 +243,16 @@ impl Os {
     }
     fn current(&mut self) -> Option<(String, String)> {
         use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
-        if let Some(r) = self.from_gnome() {
+        if let Some(r) = self.ask_gnome() {
             return r;
         }
         self.connect();
         let (c, root, active, wm_class) = self.conn.as_ref()?;
-        let win = c.get_property(false, *root, *active, AtomEnum::WINDOW, 0, 1).ok()?.reply().ok()?;
+        let Ok(ask) = c.get_property(false, *root, *active, AtomEnum::WINDOW, 0, 1) else {
+            self.conn = None; // se ha cortado: se vuelve a conectar
+            return None;
+        };
+        let win = ask.reply().ok()?;
         let w = win.value32()?.next()?;
         if w == 0 {
             return None;

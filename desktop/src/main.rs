@@ -31,7 +31,7 @@ mod system;
 mod tray;
 mod update;
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
@@ -63,7 +63,7 @@ fn main() {
         return;
     }
     if has("--desinstalar") {
-        quit_running();
+        let _lock = acquire_lock(); // cierra la que esté funcionando y espera a que acabe
         install::uninstall(has("--silencio"));
         return;
     }
@@ -111,14 +111,16 @@ fn run(lock: TcpListener, welcome: bool) {
     // Otra copia (una versión nueva o el desinstalador) puede pedir que esta se cierre.
     std::thread::Builder::new()
         .name("sdm-control".into())
-        .spawn(move || {
-            for s in lock.incoming().flatten() {
-                let mut line = String::new();
-                let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
-                if BufReader::new(&s).read_line(&mut line).is_ok() && line.trim() == "salir" {
-                    log::line("Cerrando: lo pide otra copia de SDM");
-                    quit(0);
-                }
+        .spawn(move || loop {
+            let Ok((s, _)) = lock.accept() else {
+                std::thread::sleep(Duration::from_millis(100)); // un fallo que se repite no puede ocupar el procesador
+                continue;
+            };
+            let mut line = String::new();
+            let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+            if BufReader::new((&s).take(64)).read_line(&mut line).is_ok() && line.trim() == "salir" {
+                log::line("Cerrando: lo pide otra copia de SDM");
+                quit(0);
             }
         })
         .ok();
@@ -141,7 +143,11 @@ fn run(lock: TcpListener, welcome: bool) {
         install::gnome_extension();
     });
     // La conexión con el móvil va en su hilo; el hilo principal atiende el icono (en Mac tiene que ser este).
-    let _ = std::thread::Builder::new().name("sdm-movil".into()).spawn(|| link::run_forever());
+    // Un fallo interno queda en el registro y se vuelve a empezar: nunca se queda sin conexión para siempre.
+    let _ = std::thread::Builder::new().name("sdm-movil".into()).spawn(|| loop {
+        let _ = std::panic::catch_unwind(link::run_forever);
+        std::thread::sleep(Duration::from_secs(1));
+    });
     #[cfg(all(unix, not(target_os = "macos")))]
     active::start();
     tray::run();

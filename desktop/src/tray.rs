@@ -137,7 +137,7 @@ mod imp {
         if h != 0 {
             return h;
         }
-        let h = make_icon(st % 2 == 0, st > 2);
+        let h = make_icon(st.is_multiple_of(2), st > 2);
         ICONS[i].store(h, Ordering::Relaxed);
         h
     }
@@ -182,9 +182,9 @@ mod imp {
         unsafe { CreateIcon(None, 32, 32, 1, 32, and_mask.as_ptr(), bgra.as_ptr()).map(|h| h.0 as isize).unwrap_or(0) }
     }
 
-    fn notify(hwnd: HWND, action: windows::Win32::UI::Shell::NOTIFY_ICON_MESSAGE) {
+    fn notify(hwnd: HWND, action: windows::Win32::UI::Shell::NOTIFY_ICON_MESSAGE) -> bool {
         let st = super::state();
-        let on = st % 2 == 0;
+        let on = st.is_multiple_of(2);
         let mut nid = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: hwnd,
@@ -196,10 +196,25 @@ mod imp {
         };
         let tip: Vec<u16> = super::tip(on).encode_utf16().take(127).collect();
         nid.szTip[..tip.len()].copy_from_slice(&tip);
-        unsafe {
-            let _ = Shell_NotifyIconW(action, &nid);
+        let ok = unsafe { Shell_NotifyIconW(action, &nid) }.as_bool();
+        if ok {
+            SHOWN.store(st, Ordering::Relaxed);
         }
-        SHOWN.store(st, Ordering::Relaxed);
+        ok
+    }
+
+    const RETRY: usize = 1;
+    /// Pone el icono o lo cambia. Al encender el ordenador, Windows puede estar demasiado ocupado para
+    /// atenderlo: se vuelve a intentar cada 2 segundos hasta que salga.
+    fn show(hwnd: HWND) {
+        let ok = notify(hwnd, NIM_MODIFY) || notify(hwnd, NIM_ADD);
+        unsafe {
+            if ok {
+                let _ = KillTimer(Some(hwnd), RETRY);
+            } else {
+                SetTimer(Some(hwnd), RETRY, 2000, None);
+            }
+        }
     }
 
     fn menu(hwnd: HWND) {
@@ -261,13 +276,17 @@ mod imp {
         }
         if msg == WM_CHANGED {
             if SHOWN.load(Ordering::Relaxed) != super::state() {
-                notify(hwnd, NIM_MODIFY);
+                show(hwnd);
             }
+            return LRESULT(0);
+        }
+        if msg == WM_TIMER && wp.0 == RETRY {
+            show(hwnd);
             return LRESULT(0);
         }
         let tc = TASKBAR_CREATED.load(Ordering::Relaxed);
         if tc != 0 && msg == tc {
-            notify(hwnd, NIM_ADD); // el Explorador se ha reiniciado: el icono hay que ponerlo de nuevo
+            show(hwnd); // el Explorador se ha reiniciado: el icono hay que ponerlo de nuevo
             return LRESULT(0);
         }
         DefWindowProcW(hwnd, msg, wp, lp)
@@ -297,7 +316,7 @@ mod imp {
             };
             TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
             HWND_TRAY.store(hwnd.0 as isize, Ordering::Relaxed);
-            notify(hwnd, NIM_ADD);
+            show(hwnd);
             // Windows avisa cada vez que cambia la ventana de delante (perfiles automáticos).
             let hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(foreground), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
             if hook.is_invalid() {

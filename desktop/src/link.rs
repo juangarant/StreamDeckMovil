@@ -64,6 +64,8 @@ pub fn send(v: &Value) {
             let mut line = v.to_string();
             line.push('\n');
             if s.write_all(line.as_bytes()).is_err() {
+                // Ha podido llegar a medias, y lo siguiente no se entendería: se cierra y se vuelve a conectar.
+                let _ = s.shutdown(Shutdown::Both);
                 *g = None;
             }
         }
@@ -82,7 +84,7 @@ pub fn woke_up() {
     }
 }
 
-pub fn run_forever() -> ! {
+pub fn run_forever() {
     let mut fails = 0u32;
     loop {
         if crate::net::on_cable() {
@@ -113,6 +115,28 @@ pub fn run_forever() -> ! {
     }
 }
 
+/// Al acabar la conexión (también si algo falla por dentro), todo queda como desconectado.
+struct Session {
+    connected: bool,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Ok(mut g) = OUT.lock() {
+            *g = None;
+        }
+        if self.connected {
+            crate::active::set_watch(false, std::iter::empty());
+            set_connected(false);
+            if let Ok(mut b) = BRIDGES.lock() {
+                for s in b.drain(..) {
+                    let _ = s.shutdown(Shutdown::Both);
+                }
+            }
+        }
+    }
+}
+
 fn session(s: TcpStream) {
     let _ = s.set_nodelay(true);
     // Un móvil recién desenchufado no puede dejar colgado a quien escribe.
@@ -123,13 +147,13 @@ fn session(s: TcpStream) {
         Ok(r) => r,
         Err(_) => return,
     };
+    let mut state = Session { connected: false };
     if let Ok(mut g) = OUT.lock() {
         *g = Some(s);
     }
     send(&json!({ "t": "hello", "app": "sdm-escritorio", "version": crate::VERSION, "build": crate::update::build(), "os": crate::system::OS }));
     let mut r = BufReader::new(reader);
     let mut line = Vec::new();
-    let mut connected = false;
     loop {
         line.clear();
         match r.by_ref().take(MAX_LINE).read_until(b'\n', &mut line) {
@@ -137,30 +161,18 @@ fn session(s: TcpStream) {
             _ => break, // cerrada, sin noticias o una línea desmesurada
         }
         let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
-        if !connected {
+        if !state.connected {
             // Solo cuenta como conectado cuando el móvil ha respondido de verdad.
             if v["t"].as_str().is_none() {
                 break;
             }
-            connected = true;
+            state.connected = true;
             set_connected(true);
             std::thread::spawn(crate::apps::refresh); // para que la primera tecla que abra algo no espere
             // Desde aquí, el móvil manda «ping» cada 10 s: si en 25 s no llega nada, la conexión está muerta.
             let _ = r.get_ref().set_read_timeout(Some(Duration::from_secs(25)));
         }
         handle(v);
-    }
-    if let Ok(mut g) = OUT.lock() {
-        *g = None;
-    }
-    if connected {
-        if let Ok(mut b) = BRIDGES.lock() {
-            for s in b.drain(..) {
-                let _ = s.shutdown(Shutdown::Both);
-            }
-        }
-        crate::active::set_watch(false, std::iter::empty());
-        set_connected(false);
     }
 }
 
@@ -190,6 +202,10 @@ fn bridge(port: u64, key: &str) -> Result<(), String> {
     if let (Ok(mut b), Ok(p)) = (BRIDGES.lock(), phone.try_clone()) {
         b.retain(|s| s.peer_addr().is_ok());
         b.push(p);
+    }
+    if !is_connected() {
+        let _ = phone.shutdown(Shutdown::Both); // justo ahora: los puentes ya se han cerrado sin contar con este
+        return Err("el móvil se ha desconectado".into());
     }
     join(obs, phone);
     Ok(())

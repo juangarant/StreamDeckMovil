@@ -266,7 +266,7 @@ mod mac_mic {
         let mutes = controls(id, MUTE);
         if !mutes.is_empty() {
             let muted = !mutes.iter().all(|a| get::<u32>(id, a).unwrap_or(0) != 0);
-            if mutes.iter().map(|a| set(id, a, muted as u32)).fold(true, |x, y| x && y) {
+            if mutes.iter().map(|a| set(id, a, muted as u32)).fold(true, |all, one| all & one) {
                 return Ok(muted);
             }
         }
