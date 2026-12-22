@@ -120,7 +120,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo $(( GITHUB_RUN_NUMBER + 100 )) > version.txt
-          gh release delete panel-dev --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
-          gh release create panel-dev sdm-panel.apk version.txt -R "$GITHUB_REPOSITORY" --prerelease \
-            --target "$GITHUB_SHA" --title "SDM Panel (desarrollo)" \
-            --notes "Compilación automática de ${GITHUB_SHA::7} (rama ${GITHUB_REF_NAME})."
+          notas="Compilación automática $(cat version.txt) (${GITHUB_SHA::7}, rama ${GITHUB_REF_NAME})."
+          # Los archivos se cambian dentro de la misma publicación, sin borrarla nunca: si algo falla, sigue la anterior.
+          gh release view panel-dev -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create panel-dev -R "$GITHUB_REPOSITORY" --prerelease --title "SDM Panel (desarrollo)" --notes "$notas"
+          gh release upload panel-dev sdm-panel.apk -R "$GITHUB_REPOSITORY" --clobber
+          # El número de versión, lo último: el móvil solo la ve cuando el APK ya está.
+          gh release upload panel-dev version.txt -R "$GITHUB_REPOSITORY" --clobber
+          gh release edit panel-dev -R "$GITHUB_REPOSITORY" --notes "$notas"

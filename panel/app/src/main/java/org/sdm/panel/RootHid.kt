@@ -64,7 +64,8 @@ object RootHid {
             if (cmd == "s") { (last ?: devs["kbd"])?.q?.put(arg.toLongOrNull() ?: 0L); continue }
             val d = devs[cmd] ?: continue
             last = d
-            d.q.put(ByteArray(arg.length / 2) { arg.substring(it * 2, it * 2 + 2).toInt(16).toByte() })
+            val rep = try { ByteArray(arg.length / 2) { arg.substring(it * 2, it * 2 + 2).toInt(16).toByte() } } catch (_: NumberFormatException) { continue }
+            d.q.put(rep)
         }
         System.exit(0)
     }

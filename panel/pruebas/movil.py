@@ -83,5 +83,5 @@ r = subprocess.run(["adb", "shell", f"CLASSPATH={apk} app_process /system/bin {P
 check(b"sin ordenador" in r.stdout and sh("wc -c < /data/local/tmp/k") == "0", "sin cable no toca el teclado USB", r.stdout.decode().replace("\n", " ")[:90])
 p = subprocess.Popen(["adb", "shell", f"CLASSPATH={apk} timeout 8 app_process /system/bin {PKG}.RootDhcp lo /data/local/tmp/so"], stdout=subprocess.PIPE); time.sleep(6); p.terminate(); check(b"DHCP escuchando" in p.stdout.read(), "el servidor de direcciones arranca")
 lg = sh("cat /data/data/org.sdm.panel/files/sdm.log"); print("  registro:\n" + "\n".join("    " + l for l in lg.splitlines()[-14:]))
-crash = sh("logcat -d -b crash | grep -A12 org.sdm.panel"); check("FATAL" not in crash and "Fatal signal" not in crash, "ningún cierre inesperado", crash[:900])
+crash = sh("logcat -d -b crash | grep -A12 org.sdm.panel"); check(not crash, "ningún cierre inesperado", crash[:900])
 print("\nTODO CORRECTO" if not bad else "\nFALLOS: " + "; ".join(bad)); sys.exit(1 if bad else 0)

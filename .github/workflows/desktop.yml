@@ -153,7 +153,11 @@ jobs:
           # La app comprueba esta suma antes de instalar una actualización.
           (cd dist && sha256sum sdm-escritorio-windows.exe SDM-mac.zip sdm-escritorio-linux > sumas-escritorio.txt && cat sumas-escritorio.txt)
           echo "$GITHUB_RUN_NUMBER" > dist/build-escritorio.txt
-          gh release delete desktop-dev --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
-          gh release create desktop-dev dist/* -R "$GITHUB_REPOSITORY" --prerelease \
-            --target "$GITHUB_SHA" --title "SDM Escritorio (desarrollo)" \
-            --notes "App opcional del ordenador para SDM Panel. Windows: sdm-escritorio-windows.exe · Mac: SDM-mac.zip · Linux: sdm-escritorio-linux. Compilación automática de ${GITHUB_SHA::7}."
+          notas="App opcional del ordenador para SDM Panel. Windows: sdm-escritorio-windows.exe · Mac: SDM-mac.zip · Linux: sdm-escritorio-linux. Compilación automática $GITHUB_RUN_NUMBER (${GITHUB_SHA::7})."
+          # Los archivos se cambian dentro de la misma publicación, sin borrarla nunca: si algo falla, sigue la anterior.
+          gh release view desktop-dev -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create desktop-dev -R "$GITHUB_REPOSITORY" --prerelease --title "SDM Escritorio (desarrollo)" --notes "$notas"
+          gh release upload desktop-dev dist/sdm-escritorio-windows.exe dist/SDM-mac.zip dist/sdm-escritorio-linux dist/sumas-escritorio.txt -R "$GITHUB_REPOSITORY" --clobber
+          # El número de versión, lo último: las apps solo la ven cuando todo lo demás ya está.
+          gh release upload desktop-dev dist/build-escritorio.txt -R "$GITHUB_REPOSITORY" --clobber
+          gh release edit desktop-dev -R "$GITHUB_REPOSITORY" --notes "$notas"
