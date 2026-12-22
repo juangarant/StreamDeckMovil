@@ -2,7 +2,8 @@
 
 Convertir un **Redmi Note 8T** en un Stream Deck dedicado. Se conecta por cable USB‑C a un **Mac con M4 Pro (2024)** y también a **Windows 11**, arranca directamente en una única app muy fluida y se configura desde el ordenador sin conocimientos técnicos.
 
-> Estado: **planificación** · Última actualización: 23‑11‑2026
+> **Este es el plan inicial** (23‑11‑2026) y se guarda como referencia. Varias cosas se hicieron de otra manera: SDM Hub ya no se usa y el
+> editor vive en el propio móvil. Cómo funciona ahora: [README](../README.md) y los demás documentos de esta carpeta.
 
 ---
 

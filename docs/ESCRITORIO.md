@@ -42,7 +42,13 @@ ese ordenador o en todos.
 
 ## Quitarla
 
-`sdm-escritorio --desinstalar` (en Windows, desde la carpeta `%LOCALAPPDATA%\SDM`).
+- **Windows** (Win+R): `"%LOCALAPPDATA%\SDM\sdm-escritorio.exe" --desinstalar`
+- **Mac** (Terminal): `/Applications/SDM.app/Contents/MacOS/sdm-escritorio --desinstalar` y después arrastra SDM de
+  Aplicaciones a la Papelera.
+- **Linux** (Terminal): `~/.local/bin/sdm-escritorio --desinstalar`
+
+Cierra la que esté abierta y quita el arranque automático, los sonidos copiados del móvil y el registro. La configuración
+no se toca: está en el móvil.
 
 ## Si algo falla
 

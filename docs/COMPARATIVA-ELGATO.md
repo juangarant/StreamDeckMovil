@@ -14,7 +14,7 @@ Qué hace el Stream Deck de Elgato (software 7.x y su plugin de OBS) y cómo lo 
 | Miniaturas de las escenas en las teclas | ✅ (extra) | Capturas de OBS casi en tiempo real |
 | Nivel del micro en la tecla | ✅ (extra) | Medidores de audio de OBS |
 | Barra con fps, fotogramas perdidos, bitrate y CPU | ✅ (extra) | Estadísticas de OBS |
-| Soundboard (sonidos) | ✅ | Por OBS (fuente «🔊 Sonidos del móvil (SDM Panel)»): auriculares y directo |
+| Soundboard (sonidos) | ✅ | Con SDM Escritorio, por tus auriculares; sin ella, por OBS (fuente «🔊 Sonidos del móvil (SDM Panel)»), también en el directo |
 | Temporizador, reloj, contador | ✅ | En el propio móvil |
 | Biblioteca de iconos e iconos propios | ✅ | Lucide (148) con buscador y «Mis iconos» |
 | Brillo, salvapantallas | ✅ | En el propio móvil |

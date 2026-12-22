@@ -1,23 +1,26 @@
-# Configurar las teclas (MVP)
+# Formato de la configuración
 
-La configuración es un archivo JSON. SDM Hub te dice dónde está al arrancar:
+**No hace falta para usar SDM**: todo se hace desde el editor. Esto es para quien quiera leer o cambiar el archivo a mano.
 
-| Sistema | Ruta |
-|---|---|
-| Ubuntu | `~/.config/sdm/layout.json` |
-| Mac | `~/Library/Application Support/SDM/layout.json` |
-| Windows | `%APPDATA%\SDM\layout.json` |
+La configuración es un JSON que vive en el móvil. Para verla o cambiarla, abre el editor en el ordenador
+(`http://192.168.77.1`, o el icono de SDM Escritorio → «Abrir el editor») → *Ajustes → Copia de seguridad*:
+«Descargar una copia» y «Restaurar una copia…». También por la red del cable:
 
-Edítalo con cualquier editor y **guarda**: el móvil cambia al instante. Si el archivo tiene un
-error, SDM Hub lo avisa y el móvil sigue con la versión anterior. El móvil guarda siempre la
-última configuración buena: en un ordenador nuevo, SDM Hub la copia desde el móvil.
-(El editor visual de arrastrar y soltar llega en la fase 3.)
+```bash
+curl http://192.168.77.1/api/config > sdm.json
+```
+
+```bash
+curl -X PUT -H "X-SDM: 1" --data-binary @sdm.json http://192.168.77.1/api/config
+```
+
+El móvil cambia al momento. Guarda siempre también la versión anterior, por si la última no se pudiera leer.
 
 ## Estructura
 
 ```json
 {
-  "cols": 6, "rows": 3,
+  "version": 1, "cols": 5, "rows": 3,
   "obs": { "host": "localhost", "port": 4455, "password": "" },
   "pages": [
     { "name": "Streaming", "keys": [
@@ -28,56 +31,76 @@ error, SDM Hub lo avisa y el móvil sigue con la versión anterior. El móvil gu
 }
 ```
 
-- `pos`: posición, contando desde 0 de izquierda a derecha y de arriba abajo (en 6×3: la fila
-  de arriba es 0–5, la del medio 6–11, la de abajo 12–17).
-- `w`, `h` (opcionales): cuántas celdas ocupa a lo ancho y a lo alto.
-- `label` (`\n` para dos líneas), `icon` (un emoji), `color`, `text_color`.
-- `obs.password`: déjalo vacío y SDM Hub lo lee de la configuración de OBS.
+| En la raíz | Qué es | Si no está |
+|---|---|---|
+| `cols`, `rows` | Columnas (1–12) y filas (1–8) | 6 × 3 |
+| `pages` | Páginas y carpetas | |
+| `obs` | `host`, `port` y `password` del servidor WebSocket de OBS. `localhost` = el ordenador del cable | puerto 4455 |
+| `ordenador` | `windows`, `mac` o `linux` | lo detecta solo |
+| `brightness` | Brillo del móvil (0,05–1) | el del sistema |
+| `salvapantallas` | Minutos sin tocar hasta oscurecerse (0 = nunca) | 10 |
+| `barra` | Barra de arriba con los datos de OBS | sí |
+| `gesto_paginas` | Cambiar de página deslizando con dos dedos | sí |
+| `twitch` | `channel`: canal que se propone en las teclas de chat | |
+| `mis_iconos` | Imágenes propias guardadas en el editor (`data:image/…`) | |
+
+| En una página | Qué es |
+|---|---|
+| `name` | Nombre de la pestaña |
+| `keys` | Sus teclas |
+| `folder` | `true`: es una carpeta (se abre encima desde una tecla `folder` y no tiene pestaña) |
+| `perfil` | Aplicaciones que la muestran sola al usarlas (necesita SDM Escritorio) |
+
+| En una tecla | Qué es |
+|---|---|
+| `pos` | Sitio, contando desde 0 de izquierda a derecha y de arriba abajo |
+| `w`, `h` | Huecos que ocupa a lo ancho y a lo alto (1 si no están) |
+| `label` | Texto (`\n` para dos líneas) |
+| `icon` / `image` / `svg` | Emoji / imagen (`data:image/…`) / nombre del icono de [Lucide](https://lucide.dev) con el que se hizo la imagen |
+| `color`, `text_color` | Fondo y texto, `#RRGGBB` |
+| `action` | Qué hace |
 
 ## Acciones
 
-| `type` | Campos | Ejemplo |
+| `type` | Campos | Qué hace |
 |---|---|---|
-| `obs` | `request`, `data` | `{"type":"obs","request":"SetCurrentProgramScene","data":{"sceneName":"Pausa"}}` |
-| `hotkey` | `keys`, `mac` (opcional) | `{"type":"hotkey","keys":"ctrl+shift+m","mac":"cmd+shift+m"}` |
-| `media` | `key`: `play_pause`, `next`, `previous`, `volume_up`, `volume_down`, `mute` | `{"type":"media","key":"mute"}` |
-| `text` | `text` | `{"type":"text","text":"¡Gracias por el follow!"}` |
-| `url` | `url` | `{"type":"url","url":"https://twitch.tv"}` |
-| `command` | `command` | `{"type":"command","command":"gnome-calculator"}` |
-| `app` | `app`, `name`, `en` (opcional: otra solo para un sistema) | `{"type":"app","app":"/usr/share/applications/org.gnome.Characters.desktop","name":"Caracteres","en":{"mac":{"app":"/System/Applications/Font Book.app","name":"Catálogo Tipográfico"}}}` |
-| `page` | `to` (1 = primera página) | `{"type":"page","to":2}` |
-| `multi` | `actions`, `delay_ms` | `{"type":"multi","actions":[…],"delay_ms":100}` |
-| `sound` | `file` | `{"type":"sound","file":"/ruta/aplausos.mp3"}` |
-| `counter` | `step` | `{"type":"counter","step":1}` (muestra el número en la tecla) |
-| `clock` | — | `{"type":"clock"}` (muestra la hora) |
-| `folder` | `page` (página con `"folder": true`) | `{"type":"folder","page":3}` (se abre encima, como en iOS) |
+| `obs` | `request`, `data`, `hotkey` | Una petición de OBS (abajo). `hotkey`: atajo de reserva, si OBS no contesta |
+| `hotkey` | `keys`, `mac`, `hold` | Atajo de teclado: `ctrl+shift+m`, `f13`, `ctrl++`. `mac`: otro distinto cuando está enchufado a un Mac. `hold`: se mantiene mientras pulsas |
+| `media` | `key` | `play_pause`, `next`, `previous`, `volume_up`, `volume_down`, `mute` |
+| `text` | `text` | Lo escribe (el ordenador tiene que tener el teclado en español de España) |
+| `app` | `app`, `name`, `en` | Abre una aplicación ▲. Vale para cualquier ordenador: se busca la equivalente. `en`: otra elegida a mano para un sistema, `{"mac": {"app": "…", "name": "…"}}` |
+| `url` | `url` | Abre una web `http(s)` ▲ |
+| `system` | `op`, `path` | `lock` bloquea el ordenador · `mic` silencia el micrófono ▲ · `folder` abre la carpeta `path` ▲ |
+| `sound` | `file`, `volume`, `stop` | Un sonido guardado en el móvil, por SDM Escritorio o, si no está, por OBS. `volume`: 0–1. `stop`: parar todos |
+| `page` | `to` | Va a otra página (1 = la primera de `pages`, contando las carpetas) o a la anterior (`"back"`) |
+| `folder` | `page` | Abre una carpeta (el número de su página) |
+| `counter` | `step`, `id` | Suma `step` y enseña el número |
+| `timer` | `mode`, `seconds`, `id` | `countdown` (cuenta atrás) o `stopwatch`. Tocar: empezar o pausar. Mantener: a cero |
+| `clock` | | Enseña la hora |
+| `chat` | `channel` | Abre el chat de Twitch a pantalla completa |
+| `multi` | `actions`, `delay_ms` | Varias acciones seguidas. Una pausa: `{"type": "wait", "ms": 500}` |
 
-Opciones extra: `"hold": true` en `hotkey` (mantiene las teclas mientras pulsas), `"ptt": true` en
-`ToggleInputMute` (pulsar para hablar), `"to": "back"` en `page` (volver atrás), `"image"` en una tecla
-(imagen propia), `"brightness"` (0,05–1) en la raíz (brillo del móvil). Dentro de `multi`, un paso
-`{"type":"wait","ms":500}` hace una pausa.
+▲ Necesita [SDM Escritorio](ESCRITORIO.md).
 
-Las teclas de OBS se iluminan solas con un aro blanco cuando su estado está activo: directo y
-grabación (con el tiempo), escena actual, micro silenciado, cámara virtual, búfer de repetición y
-fuentes visibles.
+Además, dentro de `action`:
 
-Peticiones de OBS útiles: `ToggleStream`, `ToggleRecord`, `ToggleRecordPause`,
-`SaveReplayBuffer`, `ToggleInputMute` (`inputName`), `SetCurrentProgramScene` (`sceneName`),
-`ToggleSourceVisibility` (`sourceName`, propia de SDM), `TriggerStudioModeTransition`. Lista completa: protocolo de obs-websocket 5.
+- `doble` y `mantener`: otra acción para el doble toque y para mantener pulsado (no en `multi`, `folder` ni en las que ya se mantienen).
+- `confirm`: hay que mantenerla un momento para que se ejecute. Empezar o parar el directo y parar la grabación lo piden siempre.
+- `ptt` (en `ToggleInputMute`): pulsar para hablar.
+- `id` (contadores y temporizadores): con él conservan su cuenta aunque la tecla cambie de sitio. Uno distinto en cada tecla.
 
-Notas: en Ubuntu con Wayland los atajos de teclado (`hotkey`, `text`, `media`) solo llegan a
-algunas ventanas; OBS, webs y comandos funcionan siempre. En Mac, `hotkey` pide el permiso de
-Accesibilidad para la terminal. Ambas limitaciones desaparecen cuando el móvil haga de teclado USB (fase 3).
+## Peticiones de OBS
 
-## Teclado USB (LineageOS)
+`ToggleStream`, `ToggleRecord`, `ToggleRecordPause`, `SaveReplayBuffer`, `ToggleVirtualCam`, `SplitRecordFile`,
+`CreateRecordChapter`, `TriggerStudioModeTransition`, `SetCurrentProgramScene` (`sceneName`) y `ToggleInputMute`
+(`inputName`) son de [obs-websocket 5](https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md)
+y se mandan tal cual, con sus campos en `data`; vale cualquier otra. Propias de SDM: `ToggleSourceVisibility`
+(`sourceName`), `ToggleSourceFilter` (`sourceName`, `filterName`), `ToggleStudioMode`, `SaveScreenshot` y `StopSounds`.
 
-Con LineageOS y «Depuración con root» activada, SDM Hub convierte el móvil en un **teclado USB** al
-conectarlo: los atajos (`hotkey`), el texto (`text`) y la multimedia (`media`) salen del móvil como
-pulsaciones reales. Funciona igual en Mac, Windows y Linux, sin permisos y con la barra de volumen
-del sistema. El texto se escribe con la distribución **español (España)**. Si el teclado USB no está
-disponible, el hub usa el método antiguo. Para desactivarlo: `--sin-teclado-usb`.
+Las teclas de OBS se iluminan solas cuando su estado está activo: directo y grabación (con el tiempo), escena actual,
+micrófono silenciado, cámara virtual, búfer de repetición, filtros, fuentes visibles y modo estudio.
 
-### Si el volumen de Windows se va solo al 100 %
+## Si el volumen de Windows se va solo al 100 %
 
 No es el móvil: es **SteelSeries Sonar** (SteelSeries GG). Sonar fija el volumen de Windows al 100 % y lo
 vuelve a fijar cada vez que se conecta un dispositivo USB, así que las teclas de volumen del móvil parecen

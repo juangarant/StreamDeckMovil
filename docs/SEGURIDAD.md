@@ -23,7 +23,8 @@ Qué protege cada pieza y qué queda fuera. Las comprobaciones marcadas con ▶ 
   configuración, el navegador no lo ejecutaría. ▶
 - Lo que escriben las teclas de texto **no se guarda en el registro** (podría ser una contraseña). ▶
 - La versión que se publica no se puede depurar desde fuera. ▶
-- Lo que se ejecuta con root está en una carpeta en la que solo puede escribir root.
+- Lo que se ejecuta con root está en una carpeta en la que solo puede escribir root, y solo root puede escribir en el
+  teclado USB: otra app del móvil no puede teclear en tu ordenador.
 
 ## Lo que conviene saber
 
