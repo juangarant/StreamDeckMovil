@@ -485,9 +485,11 @@ mod imp {
         // Al iniciar sesión, la app puede arrancar antes que la bandeja del escritorio: se reintenta
         // cada 10 s durante 5 minutos antes de seguir sin icono.
         let mut tries = 0;
-        let handle = loop {
-            match (Bandeja { on: super::connected() }).spawn() {
-                Ok(h) => break h,
+        // Se guarda el estado con el que se dibuja el icono: el móvil puede conectarse mientras se crea.
+        let (handle, mut last) = loop {
+            let drawn = (super::connected(), crate::update::available());
+            match (Bandeja { on: drawn.0 }).spawn() {
+                Ok(h) => break (h, drawn),
                 Err(e) => {
                     tries += 1;
                     if tries >= 30 {
@@ -498,7 +500,6 @@ mod imp {
                 }
             }
         };
-        let mut last = (super::connected(), crate::update::available());
         loop {
             std::thread::sleep(Duration::from_secs(1));
             let now = (super::connected(), crate::update::available());
