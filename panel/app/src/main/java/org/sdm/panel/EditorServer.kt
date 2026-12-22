@@ -182,18 +182,25 @@ class EditorServer(private val ctx: Context, private val api: Api) {
                 // Sonido para una tecla: se guarda en el móvil (files/sonidos) y suena en el ordenador.
                 val q = req[1].substringAfter("?", "")
                 val raw = q.split("&").firstOrNull { it.startsWith("name=") }?.substringAfter("=") ?: "sonido"
-                val name = java.net.URLDecoder.decode(raw, "UTF-8").substringAfterLast('/').substringAfterLast('\\')
-                    .replace(Regex("[^\\p{L}\\p{N}_. ()-]"), "_").trim(' ', '.').takeLast(120).ifBlank { "sonido" }
+                val name = java.net.URLDecoder.decode(raw, "UTF-8").substringAfterLast('/').substringAfterLast('\\').takeLast(80)
+                    .replace(Regex("[^\\p{L}\\p{N}_. ()-]"), "_").trim(' ', '.').ifBlank { "sonido" }
                 val dir = java.io.File(ctx.filesDir, "sonidos").apply { mkdirs() }
-                // Se escribe aparte y se cambia de golpe: un sonido a medias nunca sustituye al bueno.
+                // Se escribe aparte y se cambia de golpe: nunca queda un sonido a medias.
                 val tmp = java.io.File(dir, ".subida-${System.nanoTime()}")
-                tmp.writeBytes(body)
-                if (!tmp.renameTo(java.io.File(dir, name))) { tmp.delete(); return reply(sock, 400, json("error", "no se pudo guardar")) }
+                val saved = try { tmp.writeBytes(body); synchronized(this) { freeName(dir, name, body).takeIf { tmp.renameTo(it) } } } catch (_: java.io.IOException) { null }
+                if (saved == null) { tmp.delete(); return reply(sock, 400, json("error", "no se pudo guardar en el móvil")) }
                 api.soundsChanged()
-                reply(sock, 200, JSONObject().put("ok", true).put("file", "sonidos/$name").toString().toByteArray())
+                reply(sock, 200, JSONObject().put("ok", true).put("file", "sonidos/${saved.name}").toString().toByteArray())
             }
             else -> reply(sock, 404, json("error", "no existe"))
         }
+    }
+
+    /** Otro sonido distinto con el mismo nombre («audio.mp3») no sustituye al que ya usa otra tecla: pasa a ser «audio (2).mp3». */
+    private fun freeName(dir: java.io.File, name: String, body: ByteArray): java.io.File {
+        val dot = name.lastIndexOf('.').let { if (it > 0) it else name.length }
+        return generateSequence(1) { it + 1 }.map { java.io.File(dir, if (it == 1) name else "${name.take(dot)} ($it)${name.drop(dot)}") }
+            .first { !it.exists() || (it.length() == body.size.toLong() && it.readBytes().contentEquals(body)) }
     }
 
     private fun json(k: String, v: Any) = JSONObject().put(k, v).toString().toByteArray()

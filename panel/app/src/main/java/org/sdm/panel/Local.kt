@@ -274,7 +274,7 @@ class Local(private val ctx: Context) {
         val out = HashMap<String, KeyState>(Obs.states)
         val now = SystemClock.elapsedRealtime()
         for ((id, t) in Obs.timers) out[id] = KeyState(true, t.label(now), null)
-        val hhmm = hhmmFmt.format(Date())
+        val hhmm = hhmmFmt.apply { timeZone = java.util.TimeZone.getDefault() }.format(Date()) // la zona, por si se cambia en Ajustes
         deck.pages.forEachIndexed { pi, p ->
             for (k in p.keys) {
                 val id = "$pi:${k.pos}"

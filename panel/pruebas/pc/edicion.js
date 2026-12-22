@@ -1,11 +1,11 @@
-// El editor en Chrome: lo que se edita se guarda bien, no se pierde ninguna tecla y no se queda atascado.
-const { chromium } = require('playwright');
+// El editor en el navegador: lo que se edita se guarda bien, no se pierde ninguna tecla y no se queda atascado.
+const { N, abre } = require('./navegador');
 const U = 'http://127.0.0.1:7880/'; let bad = 0;
 const ck = (ok, w, x = '') => { console.log((ok ? '  ✓ ' : '  ✗ ') + w + (x !== '' ? '  [' + x + ']' : '')); if (!ok) bad++; };
 const tecla = (pos, action, mas = {}) => ({ pos, label: 'T' + pos, icon: '⭐', color: '#2A2F3A', ...(action ? { action } : {}), ...mas });
 const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
 (async () => {
-  const b = await chromium.launch(process.env.CHROME ? { channel: 'chrome' } : {});
+  const b = await abre();
   const c = await b.newContext({ viewport: { width: 1200, height: 950 } }), p = await c.newPage(); let errs = [];
   p.on('pageerror', e => errs.push(e.message)); p.on('dialog', d => d.accept());
   const leer = async () => { await p.waitForTimeout(600); return (await p.request.get(U + 'api/config')).json(); };
@@ -31,7 +31,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     await p.locator('#f-keys').click(); await p.keyboard.type('ctrl+shift+m', { delay: 15 });
     const a = (await leer()).pages[0].keys[0].action.doble; ck(a.keys === 'ctrl+shift+m' && a.mac === 'cmd+shift+m', 'escribir en el doble toque', JSON.stringify(a));
   });
-  await caso('acentos', async () => {  // en Mac y Linux, «´» y «a» llegan como una composición
+  if (N === 'chromium') await caso('acentos', async () => {  // en Mac y Linux, «´» y «a» llegan como una composición
     await poner([{ name: 'Inicio', keys: [tecla(0, { type: 'text', text: '' }, { label: '' })] }]);
     await abrir(0); const s = await c.newCDPSession(p);
     for (const id of ['#f-label', '#f-text']) {
@@ -187,11 +187,14 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     await p.route('**/api/upload*', async r => { await new Promise(ok => setTimeout(ok, 700)); await r.continue(); });
     await p.locator('#sheet input[type=file]').setInputFiles({ name: 'risa.mp3', mimeType: 'audio/mpeg', buffer: Buffer.alloc(2000, 7) }); await p.locator('#sheetLeft').click(); await p.waitForTimeout(900); await p.unroute('**/api/upload*');
     const g = await leer(); ck(g.pages[0].keys[0].action.actions[0].file === 'sonidos/risa.mp3' && !errs.length, 'volver atrás mientras sube un sonido no lo pierde', JSON.stringify(g.pages[0].keys[0].action) + (errs[0] || ''));
+    const subir = (n, m) => p.request.post(U + 'api/upload?name=' + encodeURIComponent(n), { headers: { 'X-SDM': '1' }, data: Buffer.from(m) }).then(r => r.json()).then(r => r.file), baja = f => p.request.get(U + encodeURI(f)).then(r => r.text());
+    const f1 = await subir('audio.mp3', 'uno'), f2 = await subir('audio.mp3', 'dos'), f3 = await subir('audio.mp3', 'uno'), f4 = await subir('audio.mp3', 'dos'), f5 = await subir('語'.repeat(200) + '.mp3', 'x');
+    ck(f1 !== f2 && f3 === f1 && f4 === f2 && await baja(f1) === 'uno' && await baja(f2) === 'dos' && await baja(f5) === 'x', 'dos sonidos distintos con el mismo nombre no se pisan', [f1, f2, f3].join(', '));
     await abrir(0); await p.locator('.steps button', { hasText: 'Editar' }).click(); await p.route('**/api/upload*', r => r.abort());
     await p.locator('#sheet input[type=file]').setInputFiles({ name: 'otro.mp3', mimeType: 'audio/mpeg', buffer: Buffer.alloc(2000, 7) }); await p.waitForTimeout(200); await p.unroute('**/api/upload*');
     ck(/No se ha podido subir/.test(await p.locator('#toast, .toast').first().innerText()), 'y si no se puede subir, lo dice');
   });
-  await caso('gesto cortado', async () => {
+  if (N === 'chromium') await caso('gesto cortado', async () => {
     const c2 = await b.newContext({ viewport: { width: 1200, height: 950 }, hasTouch: true }), q = await c2.newPage(); await poner([{ name: 'Inicio', keys: [tecla(0, media())] }]);
     await q.goto(U + '?movil=1'); await q.waitForSelector('.key'); const r = await q.locator('#grid .key').first().boundingBox(), s = await c2.newCDPSession(q), pt = [{ x: r.x + 30, y: r.y + 30 }];
     await s.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt }); await s.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }); await q.waitForTimeout(200);

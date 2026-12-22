@@ -1,0 +1,7 @@
+    BSSID              Frequency      RSSI           Age(sec)     SSID                                 Flags
+  b4:75:0e:11:22:33       5180    -52(0:-52)          1.234    Mi casa                           [WPA2-PSK-CCMP-128][RSN-PSK-CCMP-128][ESS]
+  b4:75:0e:11:22:34       2437    -70(0:-70)          2.345    Mi casa                           [WPA2-PSK-CCMP-128][ESS]
+  00:11:22:33:44:55       2412    -85                 3.100    Vecino 5G                         [RSN-SAE-CCMP-128][ESS][MFPR]
+  00:11:22:33:44:56       2412    -75                 3.100    Bar                               [ESS]
+  00:11:22:33:44:57       2412    -60                 3.100    Oficina                           [WPA2-EAP/SHA1-CCMP-128][ESS]
+  00:11:22:33:44:58       2412    -40                 3.100                                      [WPA2-PSK-CCMP-128][ESS]

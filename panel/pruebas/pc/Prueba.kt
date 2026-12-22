@@ -12,7 +12,7 @@ class Ctx(val d: File) : android.content.ContextWrapper(null) {
 }
 fun setProp(o: Any, n: String, v: Any?) { val f = o.javaClass.getDeclaredField(n); f.isAccessible = true; f.set(o, v) }
 fun main(args: Array<String>) {
-    when (args[0]) { "dhcp" -> dhcp(); "editor" -> editor(args[1].toInt()); "obs" -> obs(); "teclas" -> teclas(); "reposo" -> reposo(); "junto" -> junto() }
+    when (args[0]) { "dhcp" -> dhcp(); "editor" -> editor(args[1].toInt()); "obs" -> obs(); "teclas" -> teclas(); "reposo" -> reposo(); "junto" -> junto(); "wifi" -> wifi(args[1]) }
     System.exit(0)
 }
 var bad = 0
@@ -42,6 +42,44 @@ fun dhcp() {
     check(go(req(t(1), mac = 9)) == "nada", "otro aparato: callado")
     val r = java.util.Random(1); var ex = 0; repeat(200_000) { val m = req(t(1), 55 to mac); val n = ByteArray(r.nextInt(60)).also { r.nextBytes(it) }; val z = m.copyOf(240) + n; try { h.invoke(RootDhcp, s, z, "x0") } catch (_: Exception) { ex++ } }
     check(ex == 0, "200.000 paquetes con basura", "$ex fallos"); if (bad > 0) System.exit(1)
+}
+/**
+ * Actualizaciones: el wifi se enciende solo para eso y se vuelve a apagar, también después de instalar una versión (Android
+ * cierra la app con el wifi encendido y es la nueva la que tiene que apagarlo). Cada paso es un arranque distinto de la app.
+ */
+fun wifi(paso: String) {
+    val d = File("wifi-" + (if (paso == "despues") "antes" else paso)).apply { mkdirs() }; val log = File(d, "su.log"); val W = android.net.wifi.WifiManager()
+    var have = if (paso == "antes") 100L else 101L; var there = have; val apk = ByteArray(300_000) { it.toByte() }; var offered = 0L
+    fun pkg(v: Long, updated: Boolean = true) = android.content.pm.PackageInfo().apply { packageName = "org.sdm.panel"; longVersionCode = v; firstInstallTime = 1; lastUpdateTime = if (updated) 2 else 1 }
+    val pm = object : android.content.pm.PackageManager() {
+        override fun getPackageInfo(p: String, f: Int) = pkg(have, paso != "nueva"); override fun getPackageArchiveInfo(f: String, x: Int) = if (File(f).readBytes().contentEquals(apk)) pkg(there) else null }
+    val ctx = object : android.content.ContextWrapper(null) {
+        override fun getFilesDir() = d; override fun getCacheDir() = d; override fun getApplicationContext() = this; override fun getPackageName() = "org.sdm.panel"; override fun getPackageManager() = pm
+        override fun getSystemServiceName(c: Class<*>) = c.name; override fun getSystemService(n: String): Any = if (n == "wifi") W else android.net.ConnectivityManager() }
+    val web = com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    web.createContext("/") { x -> val b = if (x.requestURI.path.endsWith("version.txt")) "$there\n".toByteArray() else apk; x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }
+    web.start(); android.net.Network.github = "http://127.0.0.1:${web.address.port}"
+    fun until(s: Int, f: () -> Boolean): Boolean { val t = System.nanoTime(); while (!f() && System.nanoTime() - t < s * 1e9) Thread.sleep(20); return f() }
+    fun on() = android.net.wifi.WifiManager.on
+    SelfUpdate.onAvailable = { offered = it }
+    when (paso) {
+        "antes" -> {
+            SelfUpdate.check(ctx, true); check(until(5) { SelfUpdate.latest == 100L } && on(), "busca versiones: enciende el wifi", SelfUpdate.state); check(until(9) { !on() } && offered == 0L, "no hay nada nuevo: lo apaga")
+            there = 101; SelfUpdate.check(ctx, true); check(until(5) { offered == 101L }, "avisa de la versión nueva", offered); SelfUpdate.install(ctx)
+            check(until(9) { log.exists() && log.readText().contains("pm install -r") } && SelfUpdate.state == "instalando", "la descarga y la instala", SelfUpdate.state); check(on(), "Android cierra la app con el wifi encendido")
+        }
+        "despues", "vieja" -> {
+            android.net.wifi.WifiManager.on = true; SelfUpdate.check(ctx)
+            check(until(12) { !on() }, if (paso == "vieja") "viene de una versión que lo dejaba encendido: lo apaga" else "la versión nueva, al arrancar, apaga el wifi")
+            android.net.wifi.WifiManager.on = true; SelfUpdate.check(ctx, true); check(until(5) { SelfUpdate.state == "" && SelfUpdate.latest == 101L } && !until(8) { !on() }, "si lo enciendes tú en Ajustes, no lo apaga")
+        }
+        "nueva" -> {
+            android.net.wifi.WifiManager.on = true; val s = SelfUpdate.scan(ctx); val n = s.getJSONArray("networks")
+            val l = (0 until n.length()).map { n.getJSONObject(it) }.joinToString { "${it.getString("ssid")}/${it.getInt("signal")}/${it.getString("security")}" }
+            check(l == "Mi casa/4/wpa2, Oficina/3/eap, Bar/2/open, Vecino 5G/1/wpa3" && s.getJSONArray("saved").toString() == "[\"Mi casa\",\"Bar\"]", "redes cercanas y guardadas", l + s.getJSONArray("saved")); check(!until(8) { !on() }, "recién instalada, con el wifi puesto por ti: no lo apaga")
+        }
+    }
+    if (bad > 0) System.exit(1)
 }
 /** El panel tiene que dibujar lo mismo que enseña el editor: páginas, teclas, sitios, tamaños y a dónde llevan. (Sin las imágenes: aquí no se pueden abrir.) */
 fun distinto(json: JSONObject): String? {
@@ -75,6 +113,10 @@ fun teclas() {
     setProp(HidOut, "fast", out); setProp(HidOut, "ready", true)
     fun send(os: String, t: String): Pair<List<String>, String?> { HidOut.os = os; val e = try { HidOut.text(t); null } catch (e: Exception) { e.message }; Thread.sleep(30); val b = ByteArray(inp.available()); inp.read(b); return String(b).trim().lines() to e }
     println(send("mac", "~").first); println(send("windows", "~").first); println(send("linux", "~").first)
+    // El reloj sigue la zona horaria del móvil aunque se cambie con el panel abierto.
+    val lo = Local(Ctx(File("teclas").apply { mkdirs() })); val dk = Deck.parse("""{"pages":[{"keys":[{"pos":0,"action":{"type":"clock"}}]}]}"""); val tz = java.util.TimeZone.getDefault()
+    val h = listOf("GMT+1", "GMT+6").map { java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(it)); lo.states(dk)["0:0"]!!.icon!! }; java.util.TimeZone.setDefault(tz)
+    check((h[1].take(2).toInt() - h[0].take(2).toInt() + 24) % 24 == 5, "el reloj sigue la zona horaria", h)
     val (l, e) = send("mac", "Hola 😀 y — fin"); check(e != null && "😀" in e && "—" in e && l.size == 2 * "Hola  y  fin".length, "avisa de lo que no se puede escribir", e)
     val t0 = System.nanoTime(); repeat(1000) { HidOut.hotkey("cmd+c"); while (inp.available() > 0) inp.read(ByteArray(4096)) }; println("  · atajo: ${(System.nanoTime() - t0) / 1000 / 1000} µs")
     /** Lo que se manda al ordenador: «modificadores+teclas», separado por espacios. */

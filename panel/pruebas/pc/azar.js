@@ -1,7 +1,7 @@
 // El editor usado al azar: configuraciones sin sentido y, después, clics, textos, arrastres, deshacer y cambios de
 // cuadrícula, comprobando tras cada paso que no hay errores y que la configuración sigue bien. Encuentra lo que a nadie
 // se le ocurre probar. Al fallar dice la semilla y los últimos pasos:  SEMILLA=7 SEG=60 node azar.js
-const { chromium } = require('playwright');
+const { abre } = require('./navegador');
 const U = 'http://127.0.0.1:7880/', SEMILLA = +process.env.SEMILLA || 1, SEG = +process.env.SEG || 12; let mal = 0;
 const ck = (ok, t, x) => { console.log((ok ? '  ✓ ' : '  ✗ ') + t + (ok ? '' : '  ' + x)); if (!ok) mal++; };
 let x = SEMILLA * 7919 + 13; const azar = n => { x = (x * 1103515245 + 12345) & 0x7fffffff; return Math.floor(x / 0x7fffffff * n); }, uno = l => l[azar(l.length)], varios = (n, f) => Array.from({ length: azar(n) }, f);
@@ -29,7 +29,7 @@ const revisa = () => {
   adopt(JSON.parse(una)); if (JSON.stringify(cfg) !== una) m.push('volver a leerla la cambia'); cfg = ahora; if (window.ajeno) m.push('se ejecuta código de un texto'); return m; };
 
 (async () => {
-  const b = await chromium.launch(process.env.CHROME ? { channel: 'chrome' } : {}), c = await b.newContext({ viewport: { width: 1200, height: 950 } }), p = await c.newPage(), errs = [];
+  const b = await abre(), c = await b.newContext({ viewport: { width: 1200, height: 950 } }), p = await c.newPage(), errs = [];
   p.on('pageerror', e => errs.push((e.stack || e.message).split('\n').slice(0, 4).join(' '))); p.on('dialog', d => azar(4) ? d.accept() : d.dismiss()); c.on('page', q => { if (q !== p) q.close().catch(() => {}); });
   const abre = async modo => { await p.goto(U + modo); await p.waitForFunction(() => loaded); };
 

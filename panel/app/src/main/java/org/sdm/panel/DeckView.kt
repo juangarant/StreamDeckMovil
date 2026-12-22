@@ -279,13 +279,14 @@ class DeckView(ctx: Context) : View(ctx) {
     }
 
     private val clockFmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+    private fun clock() = clockFmt.apply { timeZone = java.util.TimeZone.getDefault() }.format(java.util.Date()) // la zona, por si se cambia en Ajustes
 
     /** Salvapantallas: casi negro, con la hora en grande. */
     private fun drawSleep(canvas: Canvas) {
         canvas.drawColor(Color.argb(242, 0, 0, 0))
         title.alpha = 110
         title.textSize = height * 0.28f
-        canvas.drawText(clockFmt.format(java.util.Date()), width / 2f, height / 2f + title.textSize * 0.35f, title)
+        canvas.drawText(clock(), width / 2f, height / 2f + title.textSize * 0.35f, title)
         title.alpha = 70
         title.textSize = 14 * dp
         canvas.drawText("Toca para despertar", width / 2f, height * 0.85f, title)
@@ -320,7 +321,7 @@ class DeckView(ctx: Context) : View(ctx) {
                 when { b.dropped == 0L -> gray; b.droppedPct < 1 -> 0xFFFFD60A.toInt(); else -> 0xFFFF453A.toInt() })
             item("CPU ${Math.round(b.cpu)} %", if (b.cpu > 80) 0xFFFF9F0A.toInt() else gray)
         }
-        val clock = clockFmt.format(java.util.Date())
+        val clock = clock()
         if (l == barItems && clock == barClock) return
         barItems = l; barClock = clock
         invalidate()
@@ -328,7 +329,7 @@ class DeckView(ctx: Context) : View(ctx) {
 
     /** Salvapantallas: se redibuja solo cuando cambia el minuto. */
     fun tickClock() {
-        val clock = clockFmt.format(java.util.Date())
+        val clock = clock()
         if (clock != barClock) { barClock = clock; invalidate() }
     }
 

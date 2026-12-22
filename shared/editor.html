@@ -1308,11 +1308,11 @@ function actionDetail(k) {
     const file = h("input", { type: "file", accept: "audio/*", style: "display:none", onchange: async e => {
       const f = e.target.files[0]; if (!f) return;
       if (f.size > 25 * 1024 * 1024) { toast("⚠️ El archivo es demasiado grande (máx. 25 MB)"); return; }
-      toast("Subiendo…"); const es = editingStep;
-      const r = await fetch("/api/upload?name=" + encodeURIComponent(f.name), { method: "POST", headers: { "X-SDM": "1" }, body: f }).then(x => x.json())
+      toast("Subiendo…"); const es = editingStep, name = f.name.normalize(); // el Mac puede dar la «ó» como «o» y su acento sueltos
+      const r = await fetch("/api/upload?name=" + encodeURIComponent(name), { method: "POST", headers: { "X-SDM": "1" }, body: f }).then(x => x.json())
         .catch(() => ({ error: "No se ha podido subir: el móvil no responde" }));
       if (r.ok && k.action !== a) return; // mientras subía, la tecla ha pasado a ser otra cosa
-      if (r.ok) upd(() => { k.action.file = r.file; if (auto.has(k.label || "")) k.label = f.name.replace(/\.[^.]+$/, "").slice(0, 20); }); else toast("⚠️ " + r.error);
+      if (r.ok) upd(() => { k.action.file = r.file; if (auto.has(k.label || "")) k.label = name.replace(/\.[^.]+$/, "").slice(0, 20); }); else toast("⚠️ " + r.error);
       if (r.ok && es) es.sync(); // si es un paso y ya se ha vuelto atrás
     } });
     return h("div", {}, modes, h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "row" },
@@ -1703,7 +1703,7 @@ function drawSettings(keepScroll) {
         document.body.append(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 3000);
       } }, "⬇︎ Descargar una copia"),
       h("button", { class: "btn", onclick: () => restore.click() }, "⬆︎ Restaurar una copia…"), restore,
-      h("p", { class: "note" }, "Guarda en un archivo todas tus páginas, teclas, iconos y ajustes. Los sonidos se quedan en el móvil.")));
+      h("p", { class: "note" }, "Guarda en un archivo todas tus páginas, teclas, iconos y ajustes (también la contraseña de OBS: no lo compartas). Los sonidos se quedan en el móvil.")));
   }
   if (PHONE) body.append(h("div", { class: "section" }, h("label", {}, "Móvil"),
     h("button", { class: "btn", onclick: () => { if (confirm("¿Reiniciar el móvil? SDM vuelve a abrirse solo.")) api("POST", "/api/update", { action: "reboot" }); } }, "🔄 Reiniciar el móvil"),

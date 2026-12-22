@@ -192,8 +192,15 @@ object SelfUpdate {
     // quién lo usa y solo se apaga cuando ya nadie lo usa, y solo si lo encendimos nosotros.
     private val wifiLock = Object()
     private var wifiUsers = 0
-    private var weTurnedOn = false
     private var offToken = 0
+    /**
+     * Lo encendimos nosotros. Se apunta en un archivo: al instalar una versión, Android cierra la app con el wifi
+     * encendido, y la nueva tiene que saber que le toca apagarlo (si no, se quedaría encendido para siempre).
+     */
+    private var weTurnedOn: Boolean
+        get() = try { mark!!.readText() == "1" } catch (_: Exception) { false }
+        set(v) { try { mark?.writeText(if (v) "1" else "0") } catch (_: Exception) {} }
+    private val mark get() = appCtx?.let { File(it.filesDir, "wifi_encendido") }
 
     private var appCtx: Context? = null
     private fun wm(ctx: Context): WifiManager {
@@ -210,6 +217,8 @@ object SelfUpdate {
             wifiUsers++
             offToken++
             if (!wifi.isWifiEnabled) { turnOn = true; weTurnedOn = true }
+            // Las versiones que no lo apuntaban lo dejaban encendido al actualizarse: la primera vez, se apaga.
+            else if (mark?.exists() == false) weTurnedOn = ctx.packageManager.getPackageInfo(ctx.packageName, 0).let { it.lastUpdateTime > it.firstInstallTime }
         }
         if (!turnOn) return
         // Buscar redes (report = false) no cambia el estado de las actualizaciones que ve el usuario.

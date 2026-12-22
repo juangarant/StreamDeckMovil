@@ -1,8 +1,8 @@
-// El editor en Chrome: funciona entero con sus protecciones y otra web no puede tocarlo.
-const { chromium } = require('playwright'); const fs=require('fs');
+// El editor en el navegador: funciona entero con sus protecciones y otra web no puede tocarlo.
+const { abre } = require('./navegador'); const fs=require('fs');
 const U='http://127.0.0.1:7880/'; let bad=0; const ck=(ok,w,x='')=>{console.log((ok?'  ✓ ':'  ✗ ')+w+(x!==''?'  ['+x+']':'')); if(!ok) bad++;};
 (async()=>{
- const b=await chromium.launch(process.env.CHROME ? { channel: 'chrome' } : {}); const c=await b.newContext({viewport:{width:1200,height:950},acceptDownloads:true}); const p=await c.newPage(); const errs=[];
+ const b=await abre(); const c=await b.newContext({viewport:{width:1200,height:950},acceptDownloads:true}); const p=await c.newPage(); const errs=[];
  p.on('pageerror',e=>errs.push(e.message)); p.on('console',m=>{ if(m.type()==='error') errs.push(m.text()); });
  const t0=Date.now(); const r=await p.goto(U+'?movil=1'); await p.waitForSelector('.slot'); ck(r.status()===200,'carga el editor (ms)',Date.now()-t0);
  ck(/sha256-/.test(r.headers()['content-security-policy']||'')&&r.headers()['x-frame-options']==='DENY','manda las protecciones');
