@@ -133,6 +133,7 @@ mod imp {
     static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
     static HWND_TRAY: AtomicIsize = AtomicIsize::new(0);
     const ID_UPDATE: usize = 4;
+    const ID_CHECK: usize = 5;
 
     /// Globo de aviso sobre el icono (Windows lo muestra como notificación).
     pub fn balloon(title: &str, text: &str) {
@@ -202,6 +203,8 @@ mod imp {
             let _ = AppendMenuW(m, MF_STRING, ID_LOG, w!("Ver el registro"));
             if crate::update::available() > 0 {
                 let _ = AppendMenuW(m, MF_STRING, ID_UPDATE, w!("⬆ Actualizar ahora"));
+            } else {
+                let _ = AppendMenuW(m, MF_STRING, ID_CHECK, w!("Buscar actualizaciones"));
             }
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(m, MF_STRING, ID_QUIT, w!("Salir de SDM"));
@@ -215,6 +218,7 @@ mod imp {
                 ID_EDITOR => super::open_editor(),
                 ID_LOG => super::open_log(),
                 ID_UPDATE => crate::update::apply_now(),
+                ID_CHECK => crate::update::check_now(),
                 ID_QUIT => {
                     notify(hwnd, NIM_DELETE);
                     crate::log::line("Cerrada desde el icono");
@@ -311,6 +315,10 @@ mod imp {
             fn ver_registro(&self, _sender: Option<&AnyObject>) {
                 super::open_log();
             }
+            #[unsafe(method(buscar:))]
+            fn buscar(&self, _sender: Option<&AnyObject>) {
+                crate::update::check_now();
+            }
             #[unsafe(method(actualizar:))]
             fn actualizar(&self, _sender: Option<&AnyObject>) {
                 super::open_update_page();
@@ -379,6 +387,7 @@ mod imp {
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         add(&menu, "Abrir el editor", Some(sel!(abrirEditor:)), &target, mtm);
         add(&menu, "Ver el registro", Some(sel!(verRegistro:)), &target, mtm);
+        add(&menu, "Buscar actualizaciones", Some(sel!(buscar:)), &target, mtm);
         let upd = add(&menu, "⬆ Hay una versión nueva: descargar", Some(sel!(actualizar:)), &target, mtm);
         upd.setHidden(true);
         UPDATE.with(|u| *u.borrow_mut() = Some(upd));
@@ -444,6 +453,13 @@ mod imp {
                 ksni::MenuItem::Separator,
                 StandardItem { label: "Abrir el editor".into(), enabled: self.on, activate: Box::new(|_| super::open_editor()), ..Default::default() }.into(),
                 StandardItem { label: "Ver el registro".into(), activate: Box::new(|_| super::open_log()), ..Default::default() }.into(),
+                StandardItem {
+                    label: "Buscar actualizaciones".into(),
+                    visible: crate::update::available() == 0,
+                    activate: Box::new(|_| crate::update::check_now()),
+                    ..Default::default()
+                }
+                .into(),
                 StandardItem {
                     label: "⬆ Actualizar ahora".into(),
                     visible: crate::update::available() > 0,

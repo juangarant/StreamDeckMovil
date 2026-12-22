@@ -18,6 +18,17 @@ pub fn available() -> u32 {
     AVAILABLE.load(Ordering::Relaxed)
 }
 
+/// Aviso al hilo de actualizaciones de que se ha pulsado «Buscar actualizaciones».
+static ASK: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>> = std::sync::Mutex::new(None);
+
+/// «Buscar actualizaciones» del menú del icono: mira ahora y dice siempre el resultado.
+pub fn check_now() {
+    let sent = ASK.lock().ok().and_then(|g| g.as_ref().map(|t| t.send(()).is_ok())).unwrap_or(false);
+    if !sent {
+        crate::tray::notify("SDM Escritorio acaba de abrirse", "Buscará actualizaciones en menos de un minuto.");
+    }
+}
+
 static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// «Actualizar ahora» del menú del icono (Windows y Linux).
@@ -48,17 +59,30 @@ pub fn start() {
     }
     let _ = std::thread::Builder::new().name("sdm-actualizar".into()).spawn(|| {
         std::thread::sleep(Duration::from_secs(60));
+        let (tx, rx) = std::sync::mpsc::channel();
+        if let Ok(mut g) = ASK.lock() {
+            *g = Some(tx);
+        }
         let mut next = 0u64; // segundos hasta la próxima consulta
+        let mut since = 0u64; // segundos desde la última
+        let mut manual = false;
+        let mut was_connected = crate::link::is_connected();
         loop {
-            if next == 0 {
+            // Al enchufar el móvil también se mira (como mucho cada 10 minutos).
+            let connected = crate::link::is_connected();
+            let plugged = connected && !was_connected && since >= 600;
+            was_connected = connected;
+            if next == 0 || manual || plugged {
+                since = 0;
                 // Si falla (sin internet, GitHub publicando…), se reintenta a los 10 minutos.
-                next = match check() {
-                    Ok(()) => 3 * 3600,
-                    Err(e) => {
-                        crate::log::line(&format!("Actualización: {e} (reintento en 10 min)"));
-                        600
+                let r = check(manual);
+                next = if r.is_ok() { 3600 } else { 600 };
+                if let Err(e) = r {
+                    crate::log::line(&format!("Actualización: {e} (reintento en 10 min)"));
+                    if manual {
+                        crate::tray::notify("No se ha podido buscar actualizaciones", "Comprueba que tienes internet y vuelve a intentarlo.");
                     }
-                };
+                }
             }
             // Hay versión nueva: se instala sola en cuanto el móvil no está conectado (nunca a mitad
             // de un directo). Mientras, el icono lo señala y el menú ofrece «Actualizar ahora».
@@ -68,8 +92,10 @@ pub fn start() {
                     next = next.min(600);
                 }
             }
-            std::thread::sleep(Duration::from_secs(60));
-            next = next.saturating_sub(60);
+            manual = rx.recv_timeout(Duration::from_secs(60)).is_ok();
+            let step = if manual { 0 } else { 60 };
+            next = next.saturating_sub(step);
+            since += step;
         }
     });
 }
@@ -104,13 +130,17 @@ fn command(prog: &str, args: &[&str]) -> Command {
     c
 }
 
-fn check() -> Result<(), String> {
+/// Mira si hay versión nueva. `manual`: lo ha pedido el usuario, así que se le contesta siempre.
+fn check(manual: bool) -> Result<(), String> {
     let latest: u32 = fetch_text(&format!("{BASE}build-escritorio.txt"))?.trim().parse().map_err(|_| "versión publicada no válida")?;
     if latest <= build() {
+        if manual {
+            crate::tray::notify("SDM Escritorio está al día", &format!("Tienes la última versión (compilación {}).", build()));
+        }
         return Ok(());
     }
     let first = AVAILABLE.swap(latest, Ordering::Relaxed) != latest;
-    if !first {
+    if !first && !manual {
         return Ok(());
     }
     crate::log::line(&format!("Actualización: hay una versión nueva ({} → {latest})", build()));
