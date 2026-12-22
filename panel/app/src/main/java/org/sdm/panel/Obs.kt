@@ -605,6 +605,7 @@ object Obs {
                         else if (now - barAt >= 950) { barAt = now; computeBar(cfg) }
                     }
                 } catch (_: Exception) { forget() }
+                if (cfg != null && bg.connected && !main.connected) warm(cfg)
                 synchronized(wake) {
                     if (!poked) wake.wait(if (!connected) 3000 else if (eventsOn) 1000 else 750)
                     asked = poked
@@ -622,6 +623,16 @@ object Obs {
         states.keys.retainAll(st.keys); states.putAll(st)
         timers.keys.retainAll(tm.keys); timers.putAll(tm)
         if (!same) onStates?.invoke()
+    }
+
+    private val warming = java.util.concurrent.atomic.AtomicBoolean()
+
+    /** Deja abierta la conexión de las teclas: así la primera pulsación no tiene que esperar a que se abra. */
+    private fun warm(cfg: JSONObject) {
+        if (!warming.compareAndSet(false, true)) return
+        thread(name = "sdm-obs-abrir", isDaemon = true) {
+            try { main.request(cfg, "GetVersion", null, true) } catch (_: Exception) {} finally { warming.set(false) }
+        }
     }
 
     /** OBS no está: nada de lo que se sabía vale ya. */
