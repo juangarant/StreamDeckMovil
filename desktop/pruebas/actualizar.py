@@ -77,7 +77,8 @@ check(hello() == 1 and len(copies()) == 1, "y sigue la que estaba")
 check(not list((HOME / "versiones").glob("*/SDM")) if RELAY else not APP.with_suffix(".new").exists(), "sin dejar restos")
 
 bad = [("que falla al abrirse", Path(os.environ.get("SystemRoot", "C:/Windows"), "System32/whoami.exe").read_bytes() if SYS == "windows" else b"#!/bin/sh\nexit 3\n")]
-broken = bytearray(GOOD); mid = len(broken) // 3; broken[mid:mid + 60000] = os.urandom(60000)
+broken = bytearray(GOOD)  # en Mac son dos programas en uno, para Intel y para Apple Silicon: se estropean los dos
+for a, b in ((0.05, 0.45), (0.55, 0.95)): i, n = int(len(broken) * a), int(len(broken) * (b - a)); broken[i:i + n] = os.urandom(n)
 bad.append(("estropeada por dentro", bytes(broken) if SYS == "mac" else GOOD[:len(GOOD) // 2]))
 for i, (name, data) in enumerate(bad):
     n = BUILD + 2 + i; stop(); offer(n, data); start(APP)

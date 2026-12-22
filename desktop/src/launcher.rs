@@ -249,14 +249,19 @@ pub fn staging(build: u32) -> std::io::Result<PathBuf> {
     Ok(dir.join(PROGRAM))
 }
 
-/// Un rato funcionando bien: las versiones anteriores ya no hacen falta.
+/// Un rato funcionando bien: las versiones viejas ya no hacen falta. La anterior a esta se queda, por si acaso.
 pub fn clean(build: u32) {
-    let Ok(rd) = std::fs::read_dir(versions()) else { return };
-    for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let old = name.split('.').next().and_then(|n| n.parse::<u32>().ok()).is_none_or(|b| b < build);
-        if old || name.ends_with(".nueva") {
-            let _ = std::fs::remove_dir_all(e.path());
+    clean_in(&versions(), build);
+}
+
+fn clean_in(dir: &Path, build: u32) {
+    let names = || std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+    let previous = names().filter_map(|n| n.parse::<u32>().ok()).filter(|b| *b < build).max();
+    for name in names() {
+        let number = name.split('.').next().and_then(|n| n.parse::<u32>().ok());
+        let keep = number.is_some_and(|b| b >= build || (Some(b) == previous && !name.contains('.')));
+        if !keep || name.ends_with(".nueva") {
+            let _ = std::fs::remove_dir_all(dir.join(name));
         }
     }
 }
@@ -277,6 +282,12 @@ mod tests {
         assert_eq!(newest(&d, 20), Some(21)); // la 100 está vacía, la 30 no funcionaba
         assert_eq!(newest(&d, 21), None);
         assert_eq!(newest(&d.join("no"), 1), None);
+        clean_in(&d, 21);
+        let mut left: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["100", "21", "30.mal", "9"]); // la 9 era la anterior; la 30 se recuerda para no repetirla
+        clean_in(&d, 30);
+        assert!(!d.join("9").exists() && d.join("21").exists());
         std::fs::remove_dir_all(d).unwrap();
     }
 

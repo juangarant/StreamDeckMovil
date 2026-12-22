@@ -10,7 +10,7 @@ El móvil funciona solo, sin instalar nada. **SDM Escritorio** añade lo que el 
 
 - **OBS aunque el firewall no deje**: si el móvil no llega a OBS, la app le lleva la conexión por dentro del ordenador.
 
-Consume muy poco: un solo ejecutable de 2-4 MB y 0 % de CPU en reposo (sin ventana ni motor web; Windows y macOS avisan
+Consume muy poco: unos pocos MB, tanto en disco como en memoria, y 0 % de CPU en reposo (sin ventana ni motor web; Windows y macOS avisan
 de los cambios de ventana, así que no se vigila nada, y la salida de audio solo está abierta mientras suena algo).
 
 ## Instalar (una vez)
@@ -56,7 +56,8 @@ cerrar sesión y volver a entrar.
 2. **Asistente de teclado**: si se abre una ventana para «identificar el teclado», pulsa *Continuar* y, cuando pida cada
    tecla, toca su botón en el editor (*Ajustes → Asistente de teclado del Mac*). Al final elige **ISO**. Así salen
    bien `< > º ª \`.
-3. **Red local**: al abrir SDM, pulsa *Permitir*.
+3. **Red local**: al abrir SDM, pulsa *Permitir*. Si pulsaste «No permitir», el icono sale como «⚠️ SDM»: en su menú,
+   «Darle permiso» abre los Ajustes en el sitio justo; activa ahí *SDM*.
 
 El teclado del Mac tiene que estar en **Español - ISO** (*Ajustes del Sistema → Teclado → Fuentes de entrada*) para que
 las teclas de texto escriban bien los símbolos.
