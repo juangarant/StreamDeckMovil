@@ -6,7 +6,7 @@
 Abre la app de verdad (la misma que se publica), hace de móvil y comprueba lo que contesta, lo que tarda,
 lo que gasta y que rechaza lo que tiene que rechazar. Sale con error si algo falla: así no se publica.
 """
-import http.client, io, json, math, os, platform, re, socket, struct, subprocess, sys, tempfile, threading, time, wave
+import http.client, io, json, math, os, platform, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time, wave
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -146,6 +146,9 @@ class Server(ThreadingHTTPServer):
     def handle_error(self, *a): pass  # conexiones cortadas a propósito
 threading.Thread(target=Server((PHONE, 7880), Web).serve_forever, daemon=True).start()
 ph = Phone()
+
+# En Mac se pasa dos veces seguidas (antes y después de actualizarse): lo que guardó la primera no cuenta en la segunda.
+shutil.rmtree(HOME / "sonidos", ignore_errors=True); LOG.unlink(missing_ok=True)
 
 print("— Instalar y conectar")
 t0 = time.perf_counter(); start()
