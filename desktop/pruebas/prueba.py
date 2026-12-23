@@ -184,6 +184,7 @@ elif SYS == "mac":
     txt = pl.read_text() if pl.exists() else ""
     check(str(APP) in txt and "Interactive" in txt, "arranca con el Mac y sin ir frenada")
     check(subprocess.run(["plutil", "-lint", str(pl)], capture_output=True).returncode == 0, "el archivo de arranque es válido")
+    import barra; seen = barra.icono("barra-color"); check(seen is not False, "el icono está en la barra de menús, en color", "macOS no deja hacer la foto" if seen is None else "")
 else: check((Path.home() / ".config/autostart/sdm-escritorio.desktop").exists(), "arranca con la sesión")
 
 print("— Rapidez")
@@ -382,6 +383,7 @@ time.sleep(1); check(len(pids()) == 1, "solo se cierra si se lo pide otra copia 
 before = pids(); start(); ph.accept(20); time.sleep(1.5); after = pids(); check(len(after) == 1 and after != before, "abrirla otra vez sustituye a la anterior", [before, after])
 hang(ph.c); ph.srv.close(); time.sleep(1)
 s, d, _ = web(); check(s == 503 and "Enchufa" in d.decode(), "sin móvil, el editor lo dice")
+if SYS == "mac": check(not barra.icono("barra-gris"), "y el icono de la barra de menús se queda en gris")
 text = logtext(); start("--desinstalar", "--silencio"); time.sleep(6)
 check(not pids(), "al desinstalar se cierra", pids())
 if SYS == "windows": check("SDM" not in sh("reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run") and not APP.exists(), "y no deja rastro")

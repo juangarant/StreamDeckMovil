@@ -363,12 +363,12 @@ mod imp {
 mod imp {
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
-    use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
+    use objc2::{define_class, msg_send, sel, AnyThread, MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSMenu, NSMenuItem, NSRunningApplication, NSStatusBar, NSStatusItem,
-        NSVariableStatusItemLength, NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
+        NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBitmapFormat, NSBitmapImageRep, NSColorSpace, NSDeviceRGBColorSpace,
+        NSImage, NSMenu, NSMenuItem, NSRunningApplication, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
     };
-    use objc2_foundation::{NSActivityOptions, NSNotification, NSProcessInfo, NSString};
+    use objc2_foundation::{NSActivityOptions, NSNotification, NSProcessInfo, NSSize, NSString};
     use std::cell::{Cell, RefCell};
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -458,7 +458,31 @@ mod imp {
         }
     }
 
-    /// Título del icono de la barra de menús: punto lleno con el móvil conectado, vacío si no.
+    /// El mismo icono que en Windows y Linux, a la medida de la barra de menús (18 puntos; en una pantalla Retina, 36 píxeles).
+    fn image(on: bool, upd: bool) -> Option<Retained<NSImage>> {
+        const PX: usize = 64;
+        let rgba = super::icon_rgba(on, upd, PX as u32);
+        let side = PX as isize;
+        let rep = unsafe {
+            NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bitmapFormat_bytesPerRow_bitsPerPixel(
+                NSBitmapImageRep::alloc(), std::ptr::null_mut(), side, side, 8, 4, true, false, NSDeviceRGBColorSpace,
+                NSBitmapFormat::AlphaNonpremultiplied, side * 4, 32,
+            )
+        }?;
+        let to = rep.bitmapData();
+        if to.is_null() {
+            return None;
+        }
+        // Son suyos esos 64 × 64 píxeles de 4 bytes: los acaba de reservar.
+        unsafe { std::ptr::copy_nonoverlapping(rgba.as_ptr(), to, rgba.len().min(PX * PX * 4)) };
+        // Con sus colores exactos: sin decir cuáles son, en la pantalla de un Mac saldrían más chillones.
+        let rep = rep.bitmapImageRepByRetaggingWithColorSpace(&NSColorSpace::sRGBColorSpace()).unwrap_or(rep);
+        let img = NSImage::initWithSize(NSImage::alloc(), NSSize::new(18.0, 18.0));
+        img.addRepresentation(&rep);
+        Some(img)
+    }
+
+    /// Icono de la barra de menús: en color con el móvil conectado y en gris si no. Si falta el permiso, lo dice con letras.
     fn refresh() {
         let (on, update, blocked) = (super::connected(), crate::update::available() > 0, crate::link::permission::missing());
         if SHOWN.with(|s| s.replace(Some((on, update, blocked)))) == Some((on, update, blocked)) {
@@ -473,11 +497,19 @@ mod imp {
             });
         }
         let Some(mtm) = MainThreadMarker::new() else { return };
+        let tip = super::tip(on);
         ITEM.with(|i| {
             if let Some(item) = i.borrow().as_ref() {
                 if let Some(button) = item.button(mtm) {
-                    let t = format!("{} SDM{}", if blocked { "⚠️" } else if on { "◉" } else { "○" }, if update { " ⬆" } else { "" });
-                    button.setTitle(&NSString::from_str(&t));
+                    let img = if blocked { None } else { image(on, update) };
+                    let tip = NSString::from_str(if blocked { "macOS no deja a SDM hablar con el móvil" } else { &tip });
+                    if let Some(i) = &img {
+                        i.setAccessibilityDescription(Some(&tip)); // lo que lee VoiceOver
+                    }
+                    let t = if img.is_some() { "" } else if blocked { "⚠️ SDM" } else { "SDM" };
+                    button.setTitle(&NSString::from_str(t));
+                    button.setImage(img.as_deref());
+                    button.setToolTip(Some(&tip));
                 }
             }
         });

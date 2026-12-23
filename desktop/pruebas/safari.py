@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """El editor del móvil en el Safari de verdad (macOS): se sirve igual que el móvil, con sus mismas protecciones."""
-import base64, hashlib, json, os, subprocess, threading, time, urllib.request
+import base64, hashlib, json, os, re, subprocess, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 page = (ROOT / "shared/editor.html").read_bytes(); t = page.decode()
 code = t[t.index("<script>") + 8:t.rindex("</script>")]
-POLICY = f"default-src 'none'; script-src 'self' 'sha256-{base64.b64encode(hashlib.sha256(code.encode()).digest()).decode()}'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+kt = (ROOT / "panel/app/src/main/java/org/sdm/panel/EditorServer.kt").read_text(encoding="utf-8"); kt = kt[kt.index("\"default-src 'none'; script-src"):]
+POLICY = "".join(re.findall(r'"([^"]*)"', kt[:kt.index("frame-ancestors 'none'\"") + 24])).replace("$hash", base64.b64encode(hashlib.sha256(code.encode()).digest()).decode())  # la misma que pone el móvil
 cfg = {"version": 1, "saved": 1, "cols": 5, "rows": 3, "iconos_lucide": 1, "pages": [{"name": "Inicio", "keys": []}, {"name": "Juego", "keys": []}]}
 bad = 0
 
@@ -21,6 +22,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         p = self.path.split("?")[0]; H.seen.append((p, self.headers.get("Sec-Fetch-Site"), self.headers.get("Host")))
         if p == "/": return self.out(200, page, "text/html; charset=utf-8", POLICY)
+        if p == "/letra.ttf": return self.out(200, (ROOT / "panel/app/src/main/assets/letra.ttf").read_bytes(), "font/ttf")
         if p == "/jsqr.js": return self.out(200, (ROOT / "panel/app/src/main/assets/jsQR.min.js").read_bytes(), "application/javascript")
         o = {"/api/config": cfg, "/api/status": {"connected": True, "phone": True, "hid": True, "net": True, "obs": True, "system": "Darwin", "detected": "mac", "app_version": 170, "saved": cfg["saved"], "update": {"latest": 170, "state": ""}, "agent": {"connected": True, "os": "mac", "version": "0.1.0", "build": 14}},
              "/api/obs": {"scenes": ["Juego", "Charla"], "inputs": ["Mic"], "filters": {}}, "/api/pc/apps": {"apps": [{"id": "/Applications/Safari.app", "name": "Safari"}]}, "/api/pc/recent": {"apps": [{"id": "final cut pro", "name": "Final Cut Pro"}]}, "/api/wifi": {"networks": [], "saved": ["x"]}}.get(p, {"ok": True})
@@ -39,6 +41,9 @@ def wd(m, path, body=None):
 def check(ok, w, x=""):
     global bad
     print(("  ✓ " if ok else "  ✗ ") + w + (f"  [{x}]" if x != "" else ""), flush=True); bad += not ok
+def foto(name):  # se guarda y, en pequeño, va también al registro
+    Path("safari.png").write_bytes(base64.b64decode(wd("GET", sid + "/screenshot")))
+    subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "60", "-Z", "1300", "safari.png", "--out", "safari.jpg"], capture_output=True); print(f"CAPTURA {name}.jpg {base64.b64encode(Path('safari.jpg').read_bytes()).decode()}", flush=True)
 s = wd("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "safari"}}}); sid = "/session/" + s["sessionId"]; print("  Safari", s["capabilities"].get("browserVersion"))
 js = lambda code, *a: wd("POST", sid + "/execute/sync", {"script": code, "args": list(a)})
 try:
@@ -47,17 +52,30 @@ try:
     check(js("return document.querySelectorAll('.slot').length") >= 15, "se ve la cuadrícula", js("return document.querySelectorAll('.slot').length"))
     check(js("return isSecureContext") is True, "Safari lo trata como seguro")
     print("  · dibujo en Safari:", js("""const o={}; for (const [n,opt] of [['normal',undefined],['en memoria',{willReadFrequently:true}]]) { const c=document.createElement('canvas'); c.width=c.height=20; const x=c.getContext('2d',opt); x.fillRect(0,0,9,9); o[n]=c.toDataURL('image/png').length; } return o;"""))
+    check(js("return [...document.fonts].map(f=>f.status).join()") == "loaded", "con su letra", js("return [...document.fonts].map(f=>f.status).join()"))
     js("document.querySelector('.slot').click()"); time.sleep(0.6)
-    js("[...document.querySelectorAll('#sheet .cat')].find(c=>c.textContent.includes('Aplicación')).click()"); time.sleep(1.2)
+    js("document.querySelector('[data-act=app]').click()"); time.sleep(1.2)
     js("[...document.querySelectorAll('.applist .row')].find(c=>c.textContent.includes('Safari')).click()"); time.sleep(1.5)
     k = (cfg["pages"][0]["keys"] or [{}])[0]; check(k.get("action", {}).get("app") == "/Applications/Safari.app", "elige una aplicación y se guarda en el móvil", k.get("action")); check(str(k.get("image", "")).startswith("data:image/png"), "con su icono dibujado", str(k.get("image"))[:30])
-    js("closeSheet(true)"); time.sleep(0.5); js("page=1; render(); document.querySelector('#settingsBtn').click()"); time.sleep(0.8)
-    js("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Añadir app')).click()"); time.sleep(1)
+    foto("safari-tecla"); js("closeSheet(true)"); time.sleep(0.5); js("goPage(1); openPage()"); time.sleep(0.8)
+    js("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Añadir un programa')).click()"); time.sleep(1)
     js("[...document.querySelectorAll('.row.pick')].find(b=>b.textContent.includes('Final Cut')).click()"); time.sleep(1); check(cfg["pages"][1].get("perfil") == ["final cut pro"], "página que cambia sola con una app del Mac", cfg["pages"][1].get("perfil"))
     check(js("return [...document.images].filter(i=>i.complete&&!i.naturalWidth).length") == 0, "todas las imágenes se ven")
     check(js("return fallos") == [], "sin errores", js("return fallos"))
     check(all(x[1] in (None, "same-origin", "none") for x in H.seen), "Safari se identifica bien ante el móvil", sorted({(str(x[1]), x[2]) for x in H.seen}))
-    Path("safari.png").write_bytes(base64.b64decode(wd("GET", sid + "/screenshot")))
+    # Un panel lleno, para verlo: las teclas encendidas, sus letras y una carpeta.
+    cfg = {**cfg, "saved": 99, "pages": [{"name": "Directo", "keys": [{"pos": i, "label": n, "color": c, "icon": e, "action": a} for i, (n, c, e, a) in enumerate([
+        ("Directo", "#FF4A40", "🔴", {"type": "obs", "request": "ToggleStream"}), ("Micro", "#3DD68C", "🎤", {"type": "obs", "request": "ToggleInputMute", "data": {"inputName": "Mic"}}), ("Sonidos", "#2F6FEB", "📁", {"type": "folder", "page": 2}),
+        ("Muertes", "#8A5A3C", "", {"type": "counter"}), ("Pausa", "#F2B33D", "☕", {"type": "media", "key": "playpause"})])]}, {"name": "Sonidos", "folder": True, "keys": [{"pos": 0, "label": "Aplausos", "color": "#F2B33D", "action": {"type": "sound", "file": "a.mp3"}}]}, {"name": "Juegos", "keys": []}]}
+    wd("POST", sid + "/window/rect", {"width": 1440, "height": 900}); wd("POST", sid + "/url", {"url": "http://localhost:7880/"}); time.sleep(2)
+    js("window.fallos=[]; addEventListener('error',e=>fallos.push(e.message)); addEventListener('securitypolicyviolation',e=>fallos.push(e.violatedDirective+' '+e.blockedURI));")
+    check(js("return document.querySelectorAll('#grid .key').length") == 5 and js("return document.querySelector('.face, .key').getBoundingClientRect().width") > 40, "en grande, con sus teclas", js("return innerWidth+'x'+innerHeight+' '+document.querySelectorAll('#grid .key').length"))
+    foto("safari-panel")
+    # Escribir de verdad en el nombre de una carpeta y salir con Escape: al lado tiene que quedar la página.
+    js("openFolderEditor(cfg.pages[0].keys[2])"); time.sleep(0.8); e = list(wd("POST", sid + "/element", {"using": "css selector", "value": "#s-name"}).values())[0]
+    wd("POST", sid + f"/element/{e}/click", {}); wd("POST", sid + f"/element/{e}/value", {"text": " míos"}); wd("POST", sid + "/actions", {"actions": [{"type": "key", "id": "t", "actions": [{"type": "keyDown", "value": "\ue00c"}, {"type": "keyUp", "value": "\ue00c"}]}]}); time.sleep(1.5)
+    l = js("return [cfg.pages[1].name, document.querySelector('#side h2').textContent, document.querySelector('#s-name').value].join()"); check(l == "Sonidos míos,Página,Directo", "al salir de una carpeta a medio escribir su nombre, al lado está la página", l)
+    js("openKey(cfg.pages[0].keys[1])"); time.sleep(0.8); foto("safari-abierta"); check(js("return fallos") == [], "y sin errores", js("return fallos"))
 finally:
     try: wd("DELETE", sid)
     except Exception: pass
