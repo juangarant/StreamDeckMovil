@@ -8,12 +8,24 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: git apply --ignore-whitespace .github/comprobar/truco.patch; if ($LASTEXITCODE) { exit 1 }; cd desktop; cargo build --release; if ($LASTEXITCODE) { exit 1 }
+      - run: python -X utf8 .github/comprobar/ventanas.py desktop\target\release\sdm-escritorio.exe
+  mac:
+    runs-on: macos-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: gh run download 51306047678 -n sdm-escritorio-windows.exe -D exe; Get-ChildItem exe
+      - run: |
+          gh run download 51306047678 -n SDM-mac.zip -D bajado; find bajado
+          sudo ifconfig lo0 alias 127.0.0.2; defaults write -g AppleLanguages -array es-ES en; defaults write -g AppleLocale es_ES
+          ditto -x -k "$(find bajado -name SDM-mac.zip -type f | head -1)" /Applications; sudo xattr -dr com.apple.quarantine /Applications/Firefox.app
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: python -X utf8 .github/comprobar/ventanas.py exe\sdm-escritorio-windows.exe
+      - run: python3 .github/comprobar/mac.py /Applications/SDM.app/Contents/MacOS/sdm-escritorio
