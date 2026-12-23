@@ -5,17 +5,11 @@ on:
 permissions:
   contents: read
 jobs:
-  mac:
-    runs-on: macos-latest
+  windows:
+    runs-on: windows-latest
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        n: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: |
-          sw_vers; ls -d /Applications/Firefox.app /System/Applications/Calculator.app; sudo xattr -dr com.apple.quarantine /Applications/Firefox.app
-          swiftc .github/comprobar/delante.swift -o /tmp/delante && /tmp/delante
+      - run: python -X utf8 .github/comprobar/delante.py
