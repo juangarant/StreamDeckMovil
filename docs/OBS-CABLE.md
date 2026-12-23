@@ -11,7 +11,7 @@ escenas y fuentes de una lista. Si OBS no contesta, cada tecla usa su atajo de t
 ## Una sola vez
 
 1. En OBS: **Herramientas → Ajustes del servidor WebSocket → Activar el servidor WebSocket**.
-2. Copia la contraseña («Mostrar información de conexión») en **Editar → Ajustes → OBS → Contraseña**,
+2. Copia la contraseña («Mostrar información de conexión») en **Editar → Ajustes → OBS → Contraseña de OBS**,
    o desactiva «Activar autenticación». Deja «Equipo» en `localhost`.
 3. **Con SDM Escritorio no hay que tocar el firewall**: si el móvil no llega a OBS, la app le lleva la conexión.
    Sin ella, en **Windows** la red del móvil sale como red pública. Si OBS no responde, permite OBS en el firewall
@@ -25,7 +25,7 @@ escenas y fuentes de una lista. Si OBS no contesta, cada tecla usa su atajo de t
 
 ## Comprobar
 
-- En el editor: **Ajustes → OBS → Comprobar conexión con OBS**.
+- En el editor: **Ajustes → OBS → Comprobar la conexión**.
 - Registro del móvil: `adb shell su -c 'cat /data/data/org.sdm.panel/files/sdm.log'` (busca «Red USB» y «OBS conectado»).
 
 ## Sonidos

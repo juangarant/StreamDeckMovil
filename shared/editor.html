@@ -1002,7 +1002,7 @@ function goPage(i) { shut(true); page = i; render(); }
 function drawTip() {
   const t = $("#tip"), off = !loaded, empty = loaded && !keys().length && !isOpen();
   t.hidden = !off && !empty; if (t.hidden) return;
-  t.replaceChildren(h("div", {}, icon(off ? "cable" : "plus"), h("span", {}, h("b", {}, off ? (APP ? "Un momento…" : "No encuentro el móvil") : isFolderPage(page) ? "Carpeta vacía" : "Página vacía"),
+  t.replaceChildren(h("div", { style: empty ? "cursor:pointer" : null, onclick: empty ? e => { if (!e.target.closest("button")) newKey(0); } : null }, icon(off ? "cable" : "plus"), h("span", {}, h("b", {}, off ? (APP ? "Un momento…" : "No encuentro el móvil") : isFolderPage(page) ? "Carpeta vacía" : "Página vacía"),
     h("small", {}, off ? (APP ? "El panel está arrancando." : "Enchúfalo al ordenador y el editor sigue solo.") : "Toca un hueco para crear una tecla.")),
     empty && obsLive && !isFolderPage(page) ? button("Llenarla con mi OBS", () => obsPage(true), { cls: "btn primary" }) : null));
 }

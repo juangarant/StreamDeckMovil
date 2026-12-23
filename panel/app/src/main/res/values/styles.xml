@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- El fondo del panel desde el primer instante (al abrir la app no se ve un fogonazo de otro color) y los avisos, con el azul del editor. -->
+    <!-- El fondo del panel desde el primer instante: al abrir la app no se ve un fogonazo de otro color. -->
     <style name="SDM" parent="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
         <item name="android:windowBackground">@color/fondo</item>
+        <item name="android:colorAccent">@color/azul</item>
+        <item name="android:alertDialogTheme">@style/SDM.Aviso</item>
+    </style>
+    <!-- Los avisos («Hay una versión nueva», «¿Apagar el móvil?»…), con los colores del editor. -->
+    <style name="SDM.Aviso" parent="@android:style/Theme.DeviceDefault.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/aviso</item>
         <item name="android:colorAccent">@color/azul</item>
     </style>
 </resources>

@@ -26,6 +26,11 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.PathInterpolator
 import kotlin.math.abs
 
+/** Archivo, la letra de SDM (la misma en el panel, el editor y el chat), con un grosor y un ancho en %. */
+fun letra(c: Context, weight: Int, width: Int = 100): Typeface = try {
+    Typeface.Builder(c.assets, "letra.ttf").setFontVariationSettings("'wght' $weight, 'wdth' $width").build()
+} catch (_: Exception) { null } ?: Typeface.DEFAULT_BOLD
+
 /** Dibuja la cuadrícula directamente en el Canvas (sin layouts ni listas) y reacciona al tocar, no al soltar. */
 class DeckView(ctx: Context) : View(ctx) {
 
@@ -56,6 +61,8 @@ class DeckView(ctx: Context) : View(ctx) {
         set(v) { field = v; invalidate() }
     private val history = ArrayList<Int>()
     var connected = false
+    /** ¿Hay un cable enchufado? Sin él, la barra dice qué hacer. */
+    var cable = true
     /** Versión instalada, en pequeño junto al punto de estado. */
     var version = ""
         set(v) { field = v; invalidate() }
@@ -192,9 +199,7 @@ class DeckView(ctx: Context) : View(ctx) {
     /** Archivo, en cuatro anchos: un nombre largo se estrecha antes que encogerse, que se lee mejor. (Igual que en el editor.) */
     private inner class Letter(val weight: Int) {
         private val made = arrayOfNulls<Typeface>(4)
-        operator fun get(i: Int): Typeface = made[i] ?: (try {
-            Typeface.Builder(context.assets, "letra.ttf").setFontVariationSettings("'wght' $weight, 'wdth' ${intArrayOf(100, 88, 76, 66)[i]}").build()
-        } catch (_: Exception) { null } ?: Typeface.DEFAULT_BOLD).also { made[i] = it }
+        operator fun get(i: Int): Typeface = made[i] ?: letra(context, weight, intArrayOf(100, 88, 76, 66)[i]).also { made[i] = it }
     }
     private val bold = Letter(650)
     private val plain = Letter(550)
@@ -379,7 +384,7 @@ class DeckView(ctx: Context) : View(ctx) {
         val now = SystemClock.elapsedRealtime()
         val l = ArrayList<BarItem>(6)
         fun item(t: String, color: Int = GRAY, dot: Boolean = false) { l.add(BarItem(t, color, false, dot)) }
-        if (b == null) item("OBS sin conectar", 0xFF66708A.toInt(), true)
+        if (b == null) { if (cable) item("OBS sin conectar", 0xFF66708A.toInt(), true) else item("Sin cable: enchúfalo al ordenador", AMBER, true) }
         else {
             // Primero lo que está en marcha, en su píldora de color; después, los datos en gris (en amarillo o rojo, si algo va mal).
             b.live?.let { l.add(BarItem("En directo  " + it.label(now), 0xFFE5322D.toInt(), true)) }
@@ -738,7 +743,7 @@ class DeckView(ctx: Context) : View(ctx) {
         canvas.drawPath(pencil, ring)
         canvas.restore()
         write(canvas, "Editar", x + 19 * dp, y + 4.4f * dp, bold, 13 * dp, GRAY, Paint.Align.LEFT)
-        // Punto de estado: verde = teclado USB activo u ordenador conectado, gris = nada.
+        // Punto de estado: verde = el teclado USB está activo y con el cable enchufado; gris = no.
         fill.color = if (connected) GREEN else 0xFF555B66.toInt()
         canvas.drawCircle(width - gap - 5 * dp - cornerInset, y, 4 * dp, fill)
         if (version.isNotEmpty()) write(canvas, version, width - gap - 15 * dp - cornerInset, y + 4 * dp, plain, 11 * dp, 0xFF66708A.toInt(), Paint.Align.RIGHT)

@@ -162,8 +162,9 @@ class MainActivity : Activity() {
     private val ticker = object : Runnable {
         override fun run() {
             refreshStates()
-            // Punto verde: el teclado USB está activo.
-            val on = HidOut.ready
+            // Punto verde: el teclado USB está activo y hay un cable enchufado.
+            view.cable = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 1) != 0
+            val on = HidOut.ready && view.cable
             if (view.connected != on) { view.connected = on; view.invalidate() }
             if (++ticks % (if (HidOut.ready && ticks > 60) 15 else 5) == 0) HidOut.check(this@MainActivity)
             checkSleep()
@@ -389,7 +390,7 @@ class MainActivity : Activity() {
                     st.startsWith("conectando") -> "Conectando al wifi…"
                     st.startsWith("descargando") -> "Descargando… ${pct ?: 0} %"
                     st == "instalando" -> "Instalando… la app se cerrará y se volverá a abrir sola en unos segundos."
-                    else -> "⚠️ $st"
+                    else -> "No se ha podido actualizar: $st"
                 }
                 val failed = !st.isEmpty() && !Regex("^(preparando|encendiendo|conectando|descargando|instalando|buscando)").containsMatchIn(st)
                 if (failed) {
@@ -576,20 +577,7 @@ class MainActivity : Activity() {
         if (hasFocus) hideSystemBars()
     }
 
-    @Suppress("DEPRECATION")
-    private fun hideSystemBars() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            window.insetsController?.let {
-                it.hide(WindowInsets.Type.systemBars())
-                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            }
-        } else {
-            window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
-        }
-    }
+    private fun hideSystemBars() = hideBars(window)
 
     // Es la pantalla de inicio: «Atrás» no debe cerrarla (al cerrarse, Android abría otra encima).
     @Deprecated("Android < 13")
@@ -603,5 +591,21 @@ class MainActivity : Activity() {
         try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
         editor.stop()
         super.onDestroy()
+    }
+}
+
+/** Quita de la vista las barras de Android (la de arriba y la de los botones) en el panel, el editor y el chat. */
+@Suppress("DEPRECATION")
+fun hideBars(w: android.view.Window) {
+    if (Build.VERSION.SDK_INT >= 30) {
+        w.insetsController?.let {
+            it.hide(WindowInsets.Type.systemBars())
+            it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    } else {
+        w.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
     }
 }

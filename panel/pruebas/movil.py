@@ -98,13 +98,16 @@ rich = {"version": 1, "saved": 9, "cols": 6, "rows": 3, "salvapantallas": 0, "pa
     k(0, "Directo", "🔴", "#E5484D", obs("ToggleStream")), k(1, "Grabar", "⏺️", "#8E4EC6", obs("ToggleRecord")), k(2, "Silenciar el micrófono", "🎙️", "#0091FF", obs("ToggleInputMute", inputName="Mic")),
     k(3, "Música", "🎵", "#30A46C", {"type": "media", "key": "play_pause"}), k(4, "Pausa", "☕", "#E2A400", obs("SetCurrentProgramScene", sceneName="Pausa"), text_color="#111111"), k(5, "Sonidos", "", "#3E63DD", {"type": "folder", "page": 3}),
     k(6, "Muertes", "", "#7A5C3E", {"type": "counter", "step": 1, "id": "m"}), k(7, "Hora", "", "#2A2F3A", {"type": "clock"}), k(8, "Descanso", "", "#12A594", {"type": "timer", "mode": "countdown", "seconds": 300, "id": "t"}),
-    k(9, "Solo texto", "", "#4A5160", {"type": "text", "text": "a"}), k(12, "Empezar el directo", "🎬", "#D6409F", {"type": "media", "key": "next"}, w=2)]}, {"name": "Juegos", "keys": []},
+    k(9, "Solo texto", "", "#4A5160", {"type": "text", "text": "a"}), k(10, "Chat", "💬", "#6E56CF", {"type": "chat"}), k(12, "Empezar el directo", "🎬", "#D6409F", {"type": "media", "key": "next"}, w=2)]}, {"name": "Juegos", "keys": []},
     {"name": "Sonidos", "folder": True, "keys": [k(0, "Aplausos", "👏", "#E2A400", {"type": "media", "key": "next"}), k(1, "Risas", "😂", "#D6409F", {"type": "media", "key": "next"}), k(2, "Fiesta", "🎉", "#12A594", {"type": "media", "key": "next"})]}]}
 key = lambda pos: tap(W * (pos % 6 * 2 + 1) // 12, H * (pos // 6 * 2 + 1) // 6)  # más o menos: cae dentro de la tecla
-http_("PUT", "/api/config", json.dumps(rich)); time.sleep(1); key(6); time.sleep(0.5); key(6); time.sleep(0.5); key(8); time.sleep(1); tap(200, H - 30); time.sleep(5); shot("editor-iconos.png")
-c = json.loads(http_("GET", "/api/config")[1]); check(sum("image" in x for x in c["pages"][0]["keys"]) == 6, "el editor, en el móvil, pone los iconos nuevos", [x["label"] for x in c["pages"][0]["keys"] if "image" in x])
+http_("PUT", "/api/config", json.dumps(rich)); time.sleep(1); sh(tab[0]); time.sleep(0.6); key(6); time.sleep(0.5); key(6); time.sleep(0.5); key(8); time.sleep(1); tap(200, H - 30); time.sleep(5); shot("editor-iconos.png")
+c = json.loads(http_("GET", "/api/config")[1]); check(sum("image" in x for x in c["pages"][0]["keys"]) == 7, "el editor, en el móvil, pone los iconos nuevos", [x["label"] for x in c["pages"][0]["keys"] if "image" in x])
 key(9); time.sleep(2); shot("editor-tecla.png"); sh("input keyevent 4"); time.sleep(1); check("EditorActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "«Atrás» cierra la tecla y sigue en el editor"); sh("input keyevent 4"); time.sleep(2)
 shot("panel-iconos.png"); key(5); time.sleep(1); shot("carpeta.png"); tap(60, H // 2); time.sleep(1)
+key(10); time.sleep(1.5); shot("chat.png"); sh("input keyevent 4"); time.sleep(0.5)
+sh(f"input swipe 200 {H - 30} 200 {H - 30} 10600"); time.sleep(1); shot("aviso.png"); check("kiosco" in sh("uiautomator dump /sdcard/v.xml >/dev/null; cat /sdcard/v.xml"), "«Editar» 10 segundos: sale el menú"); sh("input keyevent 4"); time.sleep(0.5)
+sh("dumpsys battery unplug"); time.sleep(2); shot("sin-cable.png"); sh("dumpsys battery reset"); time.sleep(1.5)
 sh(f"dumpsys gfxinfo {PKG} reset")
 for _ in range(5): key(5); time.sleep(0.6); tap(60, H // 2); time.sleep(0.6)
 g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez al abrir y cerrar una carpeta:", " · ".join(l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th|90th|99th", l))[:300]); check(pid() == P0, "y sigue abierta", (P0, pid()))
