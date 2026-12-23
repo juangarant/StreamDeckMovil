@@ -25,6 +25,7 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.PathInterpolator
 import kotlin.math.abs
+import kotlin.math.ceil
 
 /** Archivo, la letra de SDM (la misma en el panel, el editor y el chat), con un grosor y un ancho en %. */
 fun letra(c: Context, weight: Int, width: Int = 100): Typeface = try {
@@ -37,7 +38,7 @@ class DeckView(ctx: Context) : View(ctx) {
     var deck: Deck = Deck.parse("{}")
         set(v) {
             field = v
-            looks.clear(); used.clear(); tabsReady = false
+            looks.clear(); used.clear(); tabsReady = false; behind = null; inside = null
             for ((pi, pg) in v.pages.withIndex()) for (k in pg.keys) looks[k] = Look("$pi:${k.pos}", k, v)
             // Las teclas que se estén pulsando siguen pulsadas: al levantar el dedo se avisa de que se sueltan.
             if (page !in v.pages.indices || v.pages[page].isFolder) page = mainPages().firstOrNull() ?: 0
@@ -147,6 +148,10 @@ class DeckView(ctx: Context) : View(ctx) {
     private val panel = RectF()
     private val from = RectF()
     private val cur = RectF()
+    private val titleH = 36 * dp // el nombre de la carpeta, dentro de su panel
+    // Mientras la carpeta se abre o se cierra: lo que se ve detrás y lo que lleva dentro, ya dibujados.
+    private var behind: Snap? = null
+    private var inside: Snap? = null
 
     // Zona donde se dibuja la cuadrícula actual (toda la pantalla, o el panel de la carpeta)
     private val area = RectF()
@@ -281,6 +286,7 @@ class DeckView(ctx: Context) : View(ctx) {
         if (p !in deck.pages.indices) return
         releaseAll()
         closing = false
+        behind = null; inside = null
         folder = p
         folderFrom = fromKey
         animateFolder(1f, 300)
@@ -320,12 +326,12 @@ class DeckView(ctx: Context) : View(ctx) {
 
     private fun useScreenArea() = area.set(0f, barH, width.toFloat(), height - bottom)
 
-    private fun panelRect(out: RectF) {
-        // Panel de la carpeta: deja ver un poco la página de fondo alrededor.
-        // Margen amplio alrededor para que sea fácil tocar fuera y cerrarla.
+    /** El panel de la carpeta ([panel]: su nombre y, debajo, su cuadrícula) y el sitio de la cuadrícula ([area]). */
+    private fun useFolderArea() {
+        // Margen amplio alrededor: deja ver la página de fondo y es fácil tocar fuera para cerrarla.
         val mx = width * 0.13f
-        val top = height * 0.17f
-        out.set(mx, top, width - mx, height - bottom - height * 0.09f)
+        panel.set(mx, (height * 0.17f - titleH).coerceAtLeast(gap), width - mx, height - bottom - height * 0.09f)
+        area.set(panel.left, panel.top + titleH, panel.right, panel.bottom)
     }
 
     private fun rectOf(pos: Int, w: Int, h: Int, out: RectF) {
@@ -432,7 +438,8 @@ class DeckView(ctx: Context) : View(ctx) {
         write(canvas, barClock, width - gap - 2 * dp - cornerInset, y, bold, 13 * dp, 0xFFD6DBE6.toInt(), Paint.Align.RIGHT)
     }
 
-    private fun drawAll(canvas: Canvas) {
+    /** Todo menos la carpeta abierta: la barra, la página y el pie. */
+    private fun drawBack(canvas: Canvas) {
         canvas.drawColor(bg)
         drawBar(canvas)
         canvas.save()
@@ -441,14 +448,29 @@ class DeckView(ctx: Context) : View(ctx) {
         drawPage(canvas, page, folderFrom.takeIf { folder != null })
         canvas.restore()
         drawFooter(canvas)
+    }
 
-        val f = folder ?: return
+    /** Lo que lleva dentro una carpeta: su nombre y su cuadrícula. */
+    private fun drawInside(canvas: Canvas, f: Int) {
+        useFolderArea()
+        write(canvas, deck.pages[f].name, panel.centerX(), panel.top + titleH * 0.72f, bold, 18 * dp, Color.WHITE)
+        drawPage(canvas, f, null)
+    }
+
+    private fun drawAll(canvas: Canvas) {
+        val f = folder
         val t = folderT
+        // A medio abrir o cerrar, lo de detrás y lo de dentro se dibujan una sola vez y la gráfica los estira. Repetirlos en cada
+        // fotograma, con cada letra a un tamaño distinto, es lo que más le cuesta a un móvil modesto.
+        val moving = f != null && t > 0.02f && t < 1f && Build.VERSION.SDK_INT >= 29 && canvas.isHardwareAccelerated
+        if (!moving) { behind = null; inside = null }
+        if (moving) (behind ?: Snap(width, height) { drawBack(it) }.also { behind = it }).show(canvas, 1f) else drawBack(canvas)
+        if (f == null) return
         // Fondo oscurecido.
         fill.color = Color.argb((t * 178).toInt(), 0, 0, 0)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
         // El panel es la propia tecla, que crece (y va tomando su color) hasta su tamaño final.
-        panelRect(panel)
+        useFolderArea()
         val src = folderFrom
         if (src != null && t <= 0.02f) return
         if (src != null) { useScreenArea(); rectOf(src.pos, src.w, src.h, from) } else from.set(panel.centerX() - 1, panel.centerY() - 1, panel.centerX() + 1, panel.centerY() + 1)
@@ -456,15 +478,12 @@ class DeckView(ctx: Context) : View(ctx) {
         fill.color = if (src != null) blend(src.color, PANEL, (t * 2f).coerceAtMost(1f)) else (PANEL and 0xFFFFFF) or ((t * 255).toInt().coerceIn(0, 255) shl 24)
         val rad = lerp(radius, radius + gap, t)
         canvas.drawRoundRect(cur, rad, rad, fill)
-        // Nombre de la carpeta encima del panel.
-        write(canvas, deck.pages[f].name, width / 2f, panel.top - 13 * dp, bold, 18 * dp, Color.argb((t * 255).toInt().coerceIn(0, 255), 255, 255, 255))
-        // Contenido: la cuadrícula de la carpeta, escalada al tamaño actual del panel.
-        val save = if (t >= 1f) canvas.save() else canvas.saveLayerAlpha(cur, (t * 255).toInt().coerceIn(0, 255)) // ya abierta, sin la capa de más
+        // Lo de dentro, al tamaño que tiene ahora el panel.
+        val save = if (t >= 1f || moving) canvas.save() else canvas.saveLayerAlpha(cur, (t * 255).toInt().coerceIn(0, 255)) // ya abierta, sin la capa de más
         canvas.translate(cur.left, cur.top)
         canvas.scale(cur.width() / panel.width(), cur.height() / panel.height())
-        canvas.translate(-panel.left, -panel.top)
-        area.set(panel)
-        drawPage(canvas, f, null)
+        if (moving) (inside ?: Snap(ceil(panel.width()).toInt(), ceil(panel.height()).toInt()) { it.translate(-panel.left, -panel.top); drawInside(it, f) }.also { inside = it }).show(canvas, t)
+        else { canvas.translate(-panel.left, -panel.top); drawInside(canvas, f) }
         canvas.restoreToCount(save)
     }
 
@@ -765,9 +784,8 @@ class DeckView(ctx: Context) : View(ctx) {
     private fun hit(x: Float, y: Float): Pair<Int, Key>? {
         val f = open
         if (f != null) {
-            panelRect(panel)
+            useFolderArea()
             if (!panel.contains(x, y)) { closeFolder(); return null }
-            area.set(panel)
         } else useScreenArea()
         val p = f ?: page
         for (k in deck.pages[p].keys) {
@@ -967,4 +985,12 @@ class DeckView(ctx: Context) : View(ctx) {
         waiting[id] = send
         postDelayed(send, wait)
     }
+}
+
+/** Un dibujo ya hecho, que la tarjeta gráfica mueve, estira o aclara sin tener que repetirlo (Android 10 en adelante). */
+@android.annotation.TargetApi(29)
+private class Snap(w: Int, h: Int, draw: (Canvas) -> Unit) {
+    private val node = android.graphics.RenderNode("sdm").apply { setPosition(0, 0, w, h); setUseCompositingLayer(true, null) }
+    init { try { draw(node.beginRecording()) } finally { node.endRecording() } }
+    fun show(canvas: Canvas, alpha: Float) { node.setAlpha(alpha); canvas.drawRenderNode(node) }
 }

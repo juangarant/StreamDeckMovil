@@ -173,6 +173,7 @@ main { flex: 1; min-height: 0; position: relative; }
 .field:focus { border-color: var(--accent); outline: none; }
 .field::placeholder { color: var(--muted); }
 textarea.field { display: block; min-height: 96px; resize: vertical; }
+.app textarea.field { resize: none; }
 select.field { width: auto; max-width: 60%; cursor: pointer; }
 .ask { display: block; } .ask > span { display: block; font-weight: 650; margin: 0 0 7px; }
 .ask + .ask, .ask + h3 { margin-top: 16px; }
@@ -365,11 +366,13 @@ function iconPng(name, color) {
   return done;
 }
 // Con «tag», cuenta como el mismo paso que el cambio que lo pide: se deshacen juntos.
+let painting = 0; // iconos e imágenes a medio dibujar: hasta que acaban, falta algo por guardar
+function untilPainted(work) { painting++; return work.finally(() => painting--); }
 function setIcon(k, name, tag) {
-  iconPng(name, k.text_color || "#FFFFFF").then(png => { if (png) upd(() => { k.svg = name; k.image = png; k.icon = ""; }, tag); else toast("El navegador no ha podido dibujar el icono"); });
+  untilPainted(iconPng(name, k.text_color || "#FFFFFF").then(png => { if (png) upd(() => { k.svg = name; k.image = png; k.icon = ""; }, tag); else toast("El navegador no ha podido dibujar el icono"); }));
 }
 // Al cambiar el color de la tecla, su icono de la biblioteca se vuelve a pintar con el color del texto.
-function retint(k, tag) { if (k.svg && ICONS[k.svg]) iconPng(k.svg, k.text_color || "#FFFFFF").then(png => { if (png && k.image !== png) upd(() => { k.image = png; }, tag); }); }
+function retint(k, tag) { if (k.svg && ICONS[k.svg]) untilPainted(iconPng(k.svg, k.text_color || "#FFFFFF").then(png => { if (png && k.image !== png) upd(() => { k.image = png; }, tag); })); }
 // Emoji de antes → icono equivalente de la biblioteca (para las teclas que ya existían y las nuevas).
 const EMOJI2ICON = {
   "🔴": "radio", "⏺️": "circle-dot", "⏸️": "pause", "⏪": "rewind", "📷": "camera", "🎬": "clapperboard", "🎙️": "mic", "👁️": "eye",
@@ -1340,7 +1343,9 @@ function iconPicker(k) {
   const use = png => upd(() => { k.image = png; delete k.svg; k.icon = ""; });
   const file = h("input", { type: "file", accept: "image/*", style: "display:none", onchange: e => {
     const f = e.target.files[0]; if (!f) return;
-    const img = new Image(); img.onload = () => {
+    const img = new Image(), ready = new Promise(done => { img.onload = () => done(true); img.onerror = () => done(false); });
+    untilPainted(ready.then(fine => {
+      if (!fine) { toast("Ese archivo no es una imagen que se pueda usar"); return; }
       // Se reduce a 144 px para que la configuración siga siendo ligera.
       const sc = Math.min(144 / img.width, 144 / img.height, 1);
       const png = toPng(img, Math.max(1, Math.round(img.width * sc)), Math.max(1, Math.round(img.height * sc)));
@@ -1348,7 +1353,7 @@ function iconPicker(k) {
       if (!png) { toast("El navegador no ha podido leer esa imagen"); return; }
       upd(() => { k.image = png; delete k.svg; k.icon = "";
         cfg.mis_iconos = (cfg.mis_iconos || []).filter(x => x !== png); cfg.mis_iconos.unshift(png); cfg.mis_iconos.splice(40); });
-    }; img.onerror = () => toast("Ese archivo no es una imagen que se pueda usar");
+    }));
     img.src = URL.createObjectURL(f);
   } });
   const nada = h("button", { class: !k.icon && !k.image ? "sel" : "", title: "Sin icono", "aria-label": "Sin icono", onclick: () => upd(() => { k.icon = ""; delete k.svg; delete k.image; }) }, icon("ban"));
@@ -1970,7 +1975,7 @@ async function leave() {
   if (leaving) { if (Date.now() - leaving > 1000) SDM.close(); return; }
   leaving = Date.now(); let ok = true;
   const slow = setTimeout(() => toast("Guardando… (toca otra vez para salir sin guardar)"), 1000);
-  while (ok && (dirty || saving)) if (saving) await new Promise(done => setTimeout(done, 20)); else ok = await flush();
+  while (ok && (dirty || saving || painting)) if (saving || painting) await new Promise(done => setTimeout(done, 20)); else ok = await flush();
   clearTimeout(slow);
   if (ok) { leaving = 0; SDM.close(); return; }
   toast("No se ha podido guardar. Toca otra vez para salir sin guardar"); setTimeout(() => leaving = 0, 6000);
@@ -1979,7 +1984,7 @@ if (window.SDM) $("#doneBtn").onclick = leave;
 else {
   $("#doneBtn").remove(); // en el ordenador no hay a dónde volver
   // Si se cierra la pestaña con algo sin guardar (el cable está suelto), el navegador pregunta antes.
-  addEventListener("beforeunload", e => { if (!dirty && !saving) return; flush(); e.preventDefault(); e.returnValue = ""; });
+  addEventListener("beforeunload", e => { if (!dirty && !saving && !painting) return; flush(); e.preventDefault(); e.returnValue = ""; });
 }
 // Botón «Atrás» del móvil: cierra la hoja, luego la carpeta; si no hay nada abierto, sale del editor.
 window.sdmBack = () => {

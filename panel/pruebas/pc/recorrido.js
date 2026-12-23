@@ -24,7 +24,7 @@ const cortado = () => {
     console.log('— ' + sitio);
     const c = await b.newContext(opc); if (movil) await c.addInitScript(() => { window.SDM = { close() {}, page() {} }; });
     const p = await c.newPage(); p.setDefaultTimeout(8000); let errs = []; p.on('pageerror', e => errs.push((e.stack || e.message).split('\n').slice(0, 3).join(' '))); p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
-    const toca = s => (typeof s === 'string' ? p.locator(s) : s)[opc.hasTouch ? 'tap' : 'click'](), leer = async () => { await p.waitForTimeout(60); await p.evaluate(() => flush()); return (await p.request.get(U + 'api/config')).json(); };
+    const toca = s => (typeof s === 'string' ? p.locator(s) : s)[opc.hasTouch ? 'tap' : 'click'](), leer = async () => { await p.waitForTimeout(60); await p.waitForFunction(() => !painting); await p.evaluate(() => flush()); return (await p.request.get(U + 'api/config')).json(); };
     const poner = async (pages, mas = {}) => { await p.goto('about:blank'); await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1' }, data: { version: 1, saved: Date.now(), cols: 4, rows: 2, iconos_lucide: 1, pages, ...mas } }); await p.goto(U + modo); await p.waitForSelector('.slot, .key'); await p.waitForTimeout(400); };
     const caso = async (nombre, fn) => { try { await fn(); } catch (e) { ck(false, nombre, e.message.split('\n')[0].slice(0, 300)); } if (errs.length) ck(false, nombre + ': sin errores', errs.splice(0)[0]); };
     const entero = async donde => { await p.waitForTimeout(350); const m = await p.evaluate(`(${cortado})()`); if (m.length) ck(false, 'todo cabe: ' + donde, m.slice(0, 4).join(' | ')); return !m.length; };

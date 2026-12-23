@@ -1,8 +1,10 @@
 #!/bin/bash
 # Pruebas del código del móvil en un ordenador Linux (hace falta root para simular la red del cable):
 #   pruebas.sh <sdm-escritorio ya compilado>
+# NAVEGADORES: con cuáles se prueba el editor: chromium (si no se dice nada), webkit (el motor de Safari) o firefox. Lo que no
+# depende del navegador va con chromium: sin él, solo se prueba el editor y no hace falta la app compilada.
 set -u
-AQUI=$(cd "$(dirname "$0")" && pwd); RAIZ=$(cd "$AQUI/../../.." && pwd); APP=$(realpath "$1"); T=${SDM_TMP:-$(mktemp -d)}; cd "$T" || exit 1; mal=0
+AQUI=$(cd "$(dirname "$0")" && pwd); RAIZ=$(cd "$AQUI/../../.." && pwd); NAVEGADORES=${NAVEGADORES:-chromium}; [[ " $NAVEGADORES " == *" chromium "* ]] && todo=1 || todo=; APP=$(realpath -m "${1:-.}"); T=${SDM_TMP:-$(mktemp -d)}; cd "$T" || exit 1; mal=0
 JAR=android-all-14-robolectric-10818077.jar; SUMA=6be2218c6a53fe3c57bc22ebdc723edcb7270a8a6f187545708aa5c0ed813977
 # De Maven Central o, si no deja (a veces contesta «demasiadas peticiones»), de su copia oficial en Google. La suma comprueba que es el mismo archivo.
 for M in https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
@@ -29,15 +31,21 @@ export -f movil navegador; export AQUI RAIZ STD JAR T
 # Varias a la vez, cada una con su registro, y después se enseñan en orden.
 declare -A P; lanza() { "${@:2}" > "paso-$1.log" 2>&1 & P[$1]=$!; }
 recoge() { wait "${P[$1]}" || mal=1; echo "== $2"; cat "paso-$1.log"; }
+if [ -n "$todo" ]; then
 lanza dhcp red; lanza teclas movil teclas; lanza reposo movil reposo; lanza toques toques; lanza obs con_obs; lanza wifi wifi
 recoge dhcp "Direcciones de red (DHCP)"; recoge teclas "Teclado y acciones"; recoge reposo "Teclado con el ordenador en reposo"; recoge toques "Toques en el panel"; recoge wifi "Actualizaciones y wifi"
+fi
+# Dos funciones con el mismo nombre no dan error: la segunda anula a la primera sin avisar.
+rep=$(grep -oE '^(async )?function [A-Za-z0-9_]+' "$RAIZ/shared/editor.html" | sed 's/.* //' | sort | uniq -d); [ -z "$rep" ] || { echo "  ✗ nombres repetidos en el editor: $rep"; mal=1; }
 export SEMILLA=${GITHUB_RUN_NUMBER:-1} # cada vez, un recorrido distinto
-for n in chromium ${NAVEGADORES:-}; do # en GitHub, además, «webkit» (el motor de Safari) y «firefox»
+for n in $NAVEGADORES; do
   E="editor edicion dos azar recorrido-movil recorrido-ordenador"; for e in $E; do ip netns add "sdm-$e" 2>/dev/null; lanza $e ip netns exec "sdm-$e" bash -c "navegador $e $n"; done
   [ "$n" != chromium ] || recoge obs "OBS"
   recoge editor "Editor en $n"; recoge edicion "Editor en $n: editar sin perder nada"; recoge dos "Editor en $n: dos a la vez"; recoge azar "Editor en $n: usado al azar"
   recoge recorrido-movil "Editor en $n: recorrido en la pantalla del móvil"; recoge recorrido-ordenador "Editor en $n: recorrido en la del ordenador"; for e in $E; do ip netns del "sdm-$e"; done
 done
+fin() { [ $mal = 0 ] && echo "TODO CORRECTO" || echo "HAY FALLOS"; exit $mal; }
+[ -n "$todo" ] || fin
 echo "== El móvil y SDM Escritorio, por el cable"
 # La dirección física, ya al crear la tarjeta: si se pone después, Ubuntu (udev) puede cambiarla por otra un instante más tarde.
 ip netns add movil 2>/dev/null && { ip link add sdm0 address 02:5d:4d:00:00:02 type veth peer name sdm1 netns movil; ip addr add 192.168.77.2/24 dev sdm0; ip link set sdm0 up
@@ -45,4 +53,4 @@ ip netns add movil 2>/dev/null && { ip link add sdm0 address 02:5d:4d:00:00:02 t
 mkdir -p h/.local/share/applications junto; printf '[Desktop Entry]\nType=Application\nName=SDM Prueba\nExec=touch %s\n' "$T/junto/abierta" > h/.local/share/applications/org.sdm.prueba.desktop
 python3 "$AQUI/obs_falso.py" 127.0.0.1 & O=$!; HOME=$T/h "$APP" & sleep 1
 nsenter --net=/var/run/netns/movil bash -c "movil junto" || { mal=1; echo "--- lo que ve la app:"; "$APP" --red; tail -n 8 h/.local/share/sdm/sdm.log; }
-kill $O; pkill -x sdm-escritorio; [ $mal = 0 ] && echo "TODO CORRECTO" || echo "HAY FALLOS"; exit $mal
+kill $O; pkill -x sdm-escritorio; fin

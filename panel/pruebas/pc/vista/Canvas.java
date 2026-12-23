@@ -1,5 +1,5 @@
 package android.graphics;
-public class Canvas {
+public class Canvas { public boolean isHardwareAccelerated() { return false; }
     public void drawColor(int c) {}
     public int save() { return 1; }
     public void restore() {}

@@ -18,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -76,8 +77,10 @@ object Chat {
             setPadding(px(22), px(12), px(22), px(20))
         }
         val scroll = ScrollView(a).apply { addView(body) }
+        // Mientras no hay mensajes: qué va a pasar o qué falta por hacer.
+        val hint = TextView(a).apply { setTextColor(GRAY); textSize = 19f; typeface = letra(a, 550); gravity = Gravity.CENTER; setPadding(px(60), 0, px(60), px(20)) }
         root.addView(head)
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(FrameLayout(a).apply { addView(scroll); addView(hint) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         dlg.setContentView(root)
         dlg.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
@@ -89,7 +92,7 @@ object Chat {
             val follow = scroll.scrollY + scroll.height >= body.height - px(48)
             val sb = SpannableStringBuilder()
             for ((i, l) in lines.withIndex()) { if (i > 0) sb.append('\n'); sb.append(l) }
-            body.text = sb
+            body.text = sb; hint.text = ""
             if (follow) scroll.post { scroll.scrollTo(0, body.height) }
         }
         fun add(cs: CharSequence) = a.runOnUiThread {
@@ -97,9 +100,9 @@ object Chat {
             while (lines.size > 150) lines.removeAt(0)
             if (!waiting) { waiting = true; body.postDelayed({ draw() }, 100) } // con un chat muy rápido, se junta lo que llega en una décima
         }
-        fun setStatus(t: String, color: Int = GRAY) = a.runOnUiThread {
+        fun setStatus(t: String, color: Int = GRAY, tip: String = "") = a.runOnUiThread {
             status.text = t; light.setColor(color)
-            if (lines.isEmpty()) body.text = if (color == GREEN) SpannableStringBuilder("Los mensajes salen aquí en cuanto alguien escriba.").apply { setSpan(ForegroundColorSpan(GRAY), 0, length, 0) } else ""
+            hint.text = if (lines.isEmpty()) tip else ""
         }
 
         val alive = java.util.concurrent.atomic.AtomicBoolean(true)
@@ -108,7 +111,7 @@ object Chat {
         dlg.show()
         dlg.window?.let { hideBars(it) }
 
-        if (channel.isEmpty()) { setStatus("Falta tu canal: escríbelo en el editor, en esta misma tecla", AMBER); return }
+        if (channel.isEmpty()) { setStatus("Falta tu canal", AMBER, "Escribe el nombre de tu canal en el editor, en esta misma tecla."); return }
         thread(name = "sdm-chat", isDaemon = true) {
             var held = false
             try {
@@ -117,7 +120,7 @@ object Chat {
                         setStatus("Conectando el wifi…")
                         val net = SelfUpdate.holdWifi(a)
                         held = true
-                        if (net == null) { setStatus("Sin wifi: elige tu red en Editar → Ajustes → Actualizaciones", AMBER); Thread.sleep(5000); continue }
+                        if (net == null) { setStatus("Sin wifi", AMBER, "El chat llega por el wifi del móvil. Elige tu red en Editar → Ajustes → Actualizaciones."); Thread.sleep(5000); continue }
                         setStatus("Conectando con Twitch…")
                         // Por la red wifi (con su DNS), aunque Android aún no la haya dado por «comprobada».
                         val raw = net.socketFactory.createSocket()
@@ -134,7 +137,7 @@ object Chat {
                         w.write("CAP REQ :twitch.tv/tags\r\nPASS SCHMOOPIIE\r\nNICK justinfan${(10000..99999).random()}\r\nJOIN #$channel\r\n")
                         w.flush()
                         val r = BufferedReader(InputStreamReader(s.inputStream, Charsets.UTF_8))
-                        setStatus("Conectado", GREEN)
+                        setStatus("Conectado", GREEN, "Los mensajes salen aquí en cuanto alguien escriba.")
                         while (alive.get()) {
                             val line = r.readLine() ?: break
                             if (line.startsWith("PING")) { w.write("PONG :tmi.twitch.tv\r\n"); w.flush(); continue }
@@ -144,7 +147,7 @@ object Chat {
                     } catch (e: Exception) {
                         if (!alive.get()) break
                         Diag.log("Chat de Twitch: ${e.message}")
-                        setStatus("Reconectando…", AMBER)
+                        setStatus("Reconectando…", AMBER, "Se ha cortado la conexión con Twitch. Vuelve sola.")
                         Thread.sleep(3000)
                     } finally {
                         try { sock.get()?.close() } catch (_: Exception) {}

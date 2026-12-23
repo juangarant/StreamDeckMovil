@@ -10,5 +10,13 @@
     <style name="SDM.Aviso" parent="@android:style/Theme.DeviceDefault.Dialog.Alert">
         <item name="android:windowBackground">@drawable/aviso</item>
         <item name="android:colorAccent">@color/azul</item>
+        <item name="android:buttonBarPositiveButtonStyle">@style/SDM.Boton</item>
+        <item name="android:buttonBarNegativeButtonStyle">@style/SDM.Boton</item>
+        <item name="android:buttonBarNeutralButtonStyle">@style/SDM.Boton</item>
+    </style>
+    <!-- Android pone los botones de los avisos en mayúsculas; aquí, como en el resto de la app. -->
+    <style name="SDM.Boton" parent="@android:style/Widget.Material.Button.Borderless.Colored">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">16sp</item>
     </style>
 </resources>

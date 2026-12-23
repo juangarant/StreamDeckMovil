@@ -39,21 +39,28 @@ jobs:
           name: sdm-panel
           path: sdm-panel.apk
 
-  # El código del móvil hablando con un OBS simulado, con Chrome y con la app del ordenador de verdad.
+  # El código del móvil hablando con un OBS simulado, con Chrome y con la app del ordenador de verdad. Y el editor, que se abre en el
+  # navegador de cada uno, también con el motor de Safari (Mac) y con Firefox (Ubuntu): cada navegador por su lado, a la vez.
   codigo:
+    strategy:
+      fail-fast: false
+      matrix:
+        navegador: [chromium, webkit, firefox]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
-      - run: cargo build --release --locked
+      - if: matrix.navegador == 'chromium'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev && cargo build --release --locked
         working-directory: desktop
-      # El editor se abre en el navegador de cada uno: también con el motor de Safari (Mac) y con Firefox (Ubuntu).
-      - run: npm install --no-save --ignore-scripts playwright@1.63.0 && sudo env "PATH=$PATH" HOME=/root npx playwright install --with-deps webkit
+      - run: npm install --no-save --ignore-scripts playwright@1.63.0
         working-directory: panel/pruebas/pc
-      - run: sudo -E env -u XDG_RUNTIME_DIR "PATH=$PATH" HOME=/root CHROME=1 NAVEGADORES="webkit firefox" bash panel/pruebas/pc/pruebas.sh desktop/target/release/sdm-escritorio
+      - if: matrix.navegador == 'webkit'
+        run: sudo env "PATH=$PATH" HOME=/root npx playwright install --with-deps webkit
+        working-directory: panel/pruebas/pc
+      - run: sudo -E env -u XDG_RUNTIME_DIR "PATH=$PATH" HOME=/root CHROME=1 NAVEGADORES=${{ matrix.navegador }} bash panel/pruebas/pc/pruebas.sh desktop/target/release/sdm-escritorio
 
   # El mismo APK que se publica, en un Android emulado: instalado encima de la versión que ya está publicada.
   probar:
