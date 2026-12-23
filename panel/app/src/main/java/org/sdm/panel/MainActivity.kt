@@ -163,7 +163,7 @@ class MainActivity : Activity() {
         override fun run() {
             refreshStates()
             // Punto verde: el teclado USB está activo y hay un cable enchufado.
-            view.cable = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 1) != 0
+            view.cable = AgentLink.connected || Obs.connected || registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 1) != 0
             val on = HidOut.ready && view.cable
             if (view.connected != on) { view.connected = on; view.invalidate() }
             if (++ticks % (if (HidOut.ready && ticks > 60) 15 else 5) == 0) HidOut.check(this@MainActivity)
