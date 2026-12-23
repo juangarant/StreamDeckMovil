@@ -8,17 +8,8 @@ permissions:
   contents: read
 
 jobs:
-  semgrep:
+  firefox:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - run: pipx install semgrep
-      - name: Resultados
-        run: |
-          semgrep scan --metrics=off --quiet --json --output s.json --max-target-bytes 0 \
-            --config p/default --config p/security-audit --config p/kotlin --config p/java --config p/rust --config p/javascript \
-            --config p/xss --config p/command-injection --config p/github-actions --config p/secrets --config p/mobsfscan --config p/bandit --config p/trailofbits . || true
-          jq -r '"== \(.results | length) avisos, \(.errors | length) errores, \(.paths.scanned | length) archivos", (.results[] | "AVISO " + .extra.severity + " " + (.check_id | split(".") | last) + " | " + .path + ":" + (.start.line | tostring) + " | " + (.extra.message | gsub("\\s+"; " ") | .[0:200])), (.errors[] | "ERROR " + (.message // "" | gsub("\\s+"; " ") | .[0:200]))' s.json | sort | uniq
+      - run: command -v firefox google-chrome geckodriver; readlink -f "$(command -v firefox)"; firefox --version; ls -d /snap/firefox 2>/dev/null; true
