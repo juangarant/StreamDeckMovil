@@ -53,8 +53,8 @@ no se toca: está en el móvil.
 ## Si algo falla
 
 Registro: Windows `%LOCALAPPDATA%\SDM\sdm.log` · Mac `~/Library/Application Support/SDM/sdm.log` · Linux `~/.local/share/sdm/sdm.log`.
-Perfiles automáticos en Ubuntu (Wayland): la app instala sola una pequeña extensión de GNOME; la primera vez hay que
-cerrar sesión y volver a entrar.
+En Ubuntu (Wayland), los perfiles automáticos y que salga delante lo que abres desde el móvil los hace una pequeña
+extensión de GNOME que la app instala sola. Cuando avise, hay que cerrar sesión y volver a entrar.
 
 ## Mac: la primera vez
 

@@ -52,6 +52,17 @@ pub fn dial(port: u16, timeout: Duration) -> io::Result<TcpStream> {
     Ok(s)
 }
 
+/// Corta una conexión y despierta al hilo que la estuviera leyendo. En Windows no basta con cerrarla: la lectura a medias
+/// seguía esperando a que el otro lado dijera algo (al despertar el ordenador, de 2 a 8 s para volver a conectar; medido).
+pub fn cut(s: &TcpStream) {
+    let _ = s.shutdown(std::net::Shutdown::Both);
+    #[cfg(windows)]
+    unsafe {
+        use std::os::windows::io::AsRawSocket;
+        let _ = windows::Win32::System::IO::CancelIoEx(windows::Win32::Foundation::HANDLE(s.as_raw_socket() as _), None);
+    }
+}
+
 /// Tarjetas de red de este ordenador: (dirección física, dirección IPv4).
 #[cfg(unix)]
 fn cards() -> Vec<([u8; 6], Ipv4Addr)> {

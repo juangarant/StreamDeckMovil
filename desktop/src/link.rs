@@ -4,6 +4,7 @@
 //!
 //! Mensajes: una línea JSON por mensaje. El móvil pide («t» + «id») y la app responde con «reply».
 
+use crate::net::cut;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -65,7 +66,7 @@ pub fn send(v: &Value) {
             line.push('\n');
             if s.write_all(line.as_bytes()).is_err() {
                 // Ha podido llegar a medias, y lo siguiente no se entendería: se cierra y se vuelve a conectar.
-                let _ = s.shutdown(Shutdown::Both);
+                cut(s);
                 *g = None;
             }
         }
@@ -79,7 +80,7 @@ pub fn woke_up() {
     crate::log::line("El ordenador ha despertado");
     if let Ok(g) = OUT.lock() {
         if let Some(s) = g.as_ref() {
-            let _ = s.shutdown(Shutdown::Both);
+            cut(s);
         }
     }
 }
@@ -130,7 +131,7 @@ impl Drop for Session {
             set_connected(false);
             if let Ok(mut b) = BRIDGES.lock() {
                 for (_, s) in b.drain(..) {
-                    let _ = s.shutdown(Shutdown::Both);
+                    cut(&s);
                 }
             }
         }
@@ -223,7 +224,7 @@ fn bridge(port: u64, key: &str) -> Result<(), String> {
     phone.write_all(hello.as_bytes()).map_err(|e| e.to_string())?;
     let _listed = Listed::new(&phone);
     if !is_connected() {
-        let _ = phone.shutdown(Shutdown::Both); // justo ahora: los puentes ya se han cerrado sin contar con este
+        cut(&phone); // justo ahora: los puentes ya se han cerrado sin contar con este
         return Err("el móvil se ha desconectado".into());
     }
     join(obs, phone);
@@ -240,8 +241,8 @@ pub fn join(mut a: TcpStream, mut b: TcpStream) {
         let _ = b2.shutdown(Shutdown::Write);
     });
     let _ = std::io::copy(&mut b, &mut a);
-    let _ = a.shutdown(Shutdown::Both);
-    let _ = b.shutdown(Shutdown::Both);
+    cut(&a);
+    cut(&b);
     if let Ok(t) = up {
         let _ = t.join();
     }
@@ -337,5 +338,21 @@ mod tests {
         assert_eq!((count(), o2.read(&mut [0; 1]).unwrap()), (0, 0)); // el otro lado ve que se ha cerrado
         drop(b);
         assert_eq!(count(), 0);
+    }
+
+    /// Cortar una conexión despierta al hilo que la está leyendo, aunque el otro lado siga ahí sin decir nada.
+    #[test]
+    fn cortar() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let _quiet = l.accept().unwrap().0;
+        let mut r = c.try_clone().unwrap();
+        r.set_read_timeout(Some(Duration::from_secs(6))).unwrap();
+        let reading = std::thread::spawn(move || r.read_to_end(&mut Vec::new()).map_err(|e| e.kind()));
+        std::thread::sleep(Duration::from_millis(300));
+        let t = std::time::Instant::now();
+        cut(&c);
+        let end = reading.join().unwrap();
+        assert!(t.elapsed() < Duration::from_secs(1), "{end:?} a los {:?}", t.elapsed());
     }
 }

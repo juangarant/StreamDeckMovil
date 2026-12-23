@@ -14,3 +14,9 @@ jobs:
           persist-credentials: false
       - run: cd desktop; cargo build --release --locked; if ($LASTEXITCODE) { exit 1 }
       - run: python -X utf8 .github/comprobar/navegador.py desktop\target\release\sdm-escritorio.exe
+      - name: La prueba «cortar» sin el arreglo (tiene que fallar) y con él
+        run: |
+          cd desktop
+          (Get-Content src/net.rs -Raw).Replace('CancelIoEx(', 'CancelIoEx_NO(') -replace '(?s)    #\[cfg\(windows\)\]\r?\n    unsafe \{\r?\n        use std::os::windows::io::AsRawSocket;.*?\r?\n    \}\r?\n', '' | Set-Content src/net.rs
+          git diff --stat; cargo test --release --locked cortar; Write-Host "SIN EL ARREGLO: sale con $LASTEXITCODE"
+          git checkout src/net.rs; cargo test --release --locked cortar; Write-Host "CON EL ARREGLO: sale con $LASTEXITCODE"; exit 0

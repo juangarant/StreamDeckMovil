@@ -22,10 +22,30 @@ def espera(s):
         if n != antes: antes = n; print(f"    {ms()} delante: {n}", flush=True)
         for at, x in ph.active[vistos:]: print(f"    {ms(at)} SDM dice «{x['name']}»", flush=True); vistos += 1
         time.sleep(0.005)
+ENUM = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM); u.EnumWindows.argtypes = [ENUM, w.LPARAM]; u.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]; u.IsWindowVisible.argtypes = u.IsIconic.argtypes = u.SetForegroundWindow.argtypes = [w.HWND]
+def ventanas(que):
+    out = []
+    def each(h, _):
+        t = ctypes.create_unicode_buffer(300); u.GetWindowTextW(h, t, 300)
+        if u.IsWindowVisible(h) and t.value and exe(h).lower().startswith(que): out.append((h, t.value[:70]))
+        return True
+    u.EnumWindows(ENUM(each), 0); return out
+class MI(ctypes.Structure): _fields_ = [("dx", w.LONG), ("dy", w.LONG), ("d", w.DWORD), ("f", w.DWORD), ("t", w.DWORD), ("e", ctypes.c_size_t)]
+class INPUT(ctypes.Structure): _fields_ = [("type", w.DWORD), ("mi", MI)]
+def clic(que):  # como quien pulsa en esa ventana: la pone delante otra persona, no SDM
+    h = ventanas(que)[0][0]; i = INPUT(); u.SendInput(1, ctypes.byref(i), ctypes.sizeof(i)); print(f"  {ms()} la persona pasa a {que}: {u.SetForegroundWindow(h)}", flush=True); espera(1.5); type_key(); espera(.6)
 ph.send(t="watch", on=True); names = {a["name"]: a["id"] for a in ph.ask(t="apps")[0]["apps"]}
 def pide(que, s=3, **a): print(f"  {ms()} se pide {que}", flush=True); ph.send(id="x", **a); espera(s)
-pide("Bloc de notas", 2, t="open", app=names["Notepad"]); pide("web", 6, t="url", url="http://127.0.0.2:7880/")
-for i in range(3):
-    pide("Bloc de notas", 2.5, t="open", app=names["Notepad"]); type_key(); espera(.6); pide("otra web, ya abierto", 6, t="url", url=f"http://127.0.0.2:7880/{i}")
-pide("Configuración", 5, t="open", app=names["Settings"]); pide("Bloc de notas", 2, t="open", app=names["Notepad"]); pide("Configuración, ya abierta", 4, t="open", app=names["Settings"])
-print(logtext()[-600:]); os._exit(0)
+pide("Bloc de notas", 2, t="open", app=names["Notepad"])
+for nav, proc in (("Edge", "msedge"), ("Edge otra vez, ya sin estrenar", "msedge"), ("Firefox", "firefox")):
+    print(f"— {nav}", flush=True)
+    if nav == "Firefox": pide("Firefox", 7, t="open", app=names["Firefox"])
+    else: pide("web", 6, t="url", url="http://127.0.0.2:7880/")
+    for i in range(3):
+        clic("notepad")
+        if nav == "Firefox": pide("Firefox, ya abierto", 3, t="open", app=names["Firefox"])
+        else: pide(f"otra web ({i}), ya abierto", 3, t="url", url=f"http://127.0.0.2:7880/{i}")
+        print(f"    {ms()} ventanas: {ventanas(proc)}", flush=True)
+    clic("notepad"); print("  la persona vuelve al navegador", flush=True); clic(proc)
+    subprocess.run(f"taskkill /F /IM {proc}.exe", shell=True, capture_output=True); espera(1.5)
+os._exit(0)

@@ -64,8 +64,9 @@ opens("una carpeta", "nautilus", t="folder", path="/usr"); opens("la misma carpe
 web = Gio.AppInfo.get_default_for_uri_scheme("http")
 if check(web and web.get_id() == "firefox.desktop", "está Firefox", web and web.get_id()): opens("una web", "firefox", t="url", url="http://127.0.0.2:7880/"); time.sleep(3); opens("otra web, con el navegador abierto,", "firefox", t="url", url="http://127.0.0.2:7880/otra")
 r = ph.ask(t="folder", path="/no/existe")[0]; check("error" in r, "si no existe, lo dice", r)
-# Sin la extensión (recién instalada, o apagada por la persona), abre igualmente.
+# Sin la extensión (recién instalada, o apagada por la persona), abre igualmente; GNOME 50 lo deja detrás.
 sh("gnome-extensions", "disable", "sdm-ventana@streamdeckmovil"); sh("pkill", "-f", "gnome-clocks"); time.sleep(1); write()
-r = ph.ask(t="open", app=apps["org.gnome.clocks.desktop"])[0]; check(r.get("ok") is True and wait(lambda: "clocks" in front()), "sin la extensión también abre", (r, front()))
+r = ph.ask(t="open", app=apps["org.gnome.clocks.desktop"])[0]; open_now = lambda: js("global.get_window_actors().map(a => a.meta_window.get_wm_class())")
+check(r.get("ok") is True and wait(lambda: "org.gnome.clocks" in open_now()), "sin la extensión también abre", "delante" if "clocks" in front() else "detrás")
 check(shell.poll() is None, "el escritorio sigue en pie"); shell.terminate(); sh("pkill", "-x", "sdm-escritorio")
 print(f"\n{'TODO CORRECTO' if not fails else 'HAY FALLOS: ' + ' · '.join(fails)}"); sys.stdout.flush(); os._exit(1 if fails else 0)

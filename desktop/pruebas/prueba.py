@@ -361,7 +361,7 @@ check(usage(pids()[0])[1] < mem + 30, "sin que crezca la memoria")
 if SYS == "windows":  # el aviso que manda Windows al despertar
     sh("powershell", "-NoProfile", "-Command", "Add-Type -Name W -Namespace U -MemberDefinition '[DllImport(\"user32.dll\")]public static extern IntPtr FindWindow(string c,string n);[DllImport(\"user32.dll\")]public static extern IntPtr SendMessage(IntPtr h,uint m,IntPtr w,IntPtr l);'; [void][U.W]::SendMessage([U.W]::FindWindow('SDMBandeja','SDM'),0x218,[IntPtr]0x12,[IntPtr]::Zero)")
     t = time.perf_counter()
-    try: ph.accept(8); check("ha despertado" in logtext(), "al despertar el ordenador, reconecta enseguida", f"{time.perf_counter() - t:.1f} s")
+    try: ph.accept(20); check("ha despertado" in logtext(), "al despertar el ordenador"); measure("vuelve a conectar (ms)", f"{(time.perf_counter() - t) * 1000:.0f}", 2500)
     except Exception as e: check(False, "al despertar el ordenador, reconecta enseguida", e)
     # El icono junto al reloj, también si el Explorador se cierra y se vuelve a abrir.
     def icon(): return sh("powershell", "-NoProfile", "-Command", '''Add-Type -Name I -Namespace U -MemberDefinition '[StructLayout(LayoutKind.Sequential)]public struct ID{public int cb;public IntPtr h;public uint id;public Guid g;}
