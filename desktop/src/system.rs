@@ -147,6 +147,26 @@ pub fn gnome_open(what: &str) -> bool {
     is_gnome() && ask().unwrap_or(false)
 }
 
+/// Abre una app de las que se abren con un mensaje (D-Bus). Hay que quedarse hasta que conteste: si quien lo manda se va
+/// antes, el sistema lo tira y la app no se abre. Eso hace el «gio launch» de Ubuntu 26.04 cuando la app no estaba ya
+/// abierta (medido con Relojes y Archivos: 6 de 6 sin abrir). `app`: el nombre de su .desktop, sin la extensión.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn dbus_open(app: &str) -> bool {
+    let app = app.to_string();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let path = format!("/{}", app.replace('.', "/").replace('-', "_"));
+        let nothing = std::collections::HashMap::<&str, zbus::zvariant::Value>::new();
+        let ask = || {
+            let c = zbus::blocking::connection::Builder::session()?.method_timeout(Duration::from_secs(60)).build()?;
+            c.call_method(Some(app.as_str()), path.as_str(), Some("org.freedesktop.Application"), "Activate", &(nothing,))
+        };
+        let _ = tx.send(ask().is_ok());
+    });
+    // Como al abrir cualquier otra cosa: si en 1,5 s no ha fallado, es que se está abriendo.
+    rx.recv_timeout(Duration::from_millis(1500)).unwrap_or(true)
+}
+
 /// COM iniciado en este hilo mientras exista (lo necesitan las funciones de escritorio de Windows).
 #[cfg(windows)]
 pub struct Com(bool);

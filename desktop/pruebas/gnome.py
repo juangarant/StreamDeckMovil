@@ -49,9 +49,9 @@ def write():
     time.sleep(0.7); return ok  # la app mira cada 0,4 s qué hay delante
 
 apps = {os.path.basename(a["id"]): a["id"] for a in ph.ask(t="apps")[0]["apps"]}
-def opens(what, name, **ask):
+def opens(what, name, limit=12, **ask):
     if not check(write(), "se escribe en otra ventana"): return
-    t = time.perf_counter(); r, busy = ph.ask(**ask); ok = wait(lambda: name in front(), 12); ms = (time.perf_counter() - t) * 1000
+    t = time.perf_counter(); r, busy = ph.ask(**ask); ok = wait(lambda: name in front(), limit); ms = (time.perf_counter() - t) * 1000
     page = ph.wait_active(t, lambda m: name in m["app"], 3)[1] if ok else None
     check(r.get("ok") is True and ok and page is not None, f"escribiendo en otra ventana, {what} sale delante y su página salta (ms)", f"{ms:.0f}" if ok else (r, front(), js("global.get_window_actors().map(a => a.meta_window.get_wm_class() + (a.meta_window.demands_attention ? ' pide atención' : ''))")))
     check(busy < 700, "sin parar el escritorio mientras se abre (ms)", f"{busy:.0f}")
@@ -62,11 +62,13 @@ check(wait(lambda: "calculator" in front() and not js("Main.overview.visible"), 
 check(js("imports.gi.Shell.AppSystem.get_default().lookup_app('org.gnome.Calculator.desktop').get_windows().length") == 1, "si ya está abierta, no abre otra")
 opens("una carpeta", "nautilus", t="folder", path="/usr"); opens("la misma carpeta, ya abierta,", "nautilus", t="folder", path="/usr")
 web = Gio.AppInfo.get_default_for_uri_scheme("http")
-if check(web and web.get_id() == "firefox.desktop", "está Firefox", web and web.get_id()): opens("una web", "firefox", t="url", url="http://127.0.0.2:7880/"); time.sleep(3); opens("otra web, con el navegador abierto,", "firefox", t="url", url="http://127.0.0.2:7880/otra")
+if check(web and web.get_id() == "firefox.desktop", "está Firefox", web and web.get_id()):  # la primera vez que se abre en su vida tarda
+    opens("una web", "firefox", 60, t="url", url="http://127.0.0.2:7880/"); time.sleep(3); opens("otra web, con el navegador abierto,", "firefox", t="url", url="http://127.0.0.2:7880/otra")
 r = ph.ask(t="folder", path="/no/existe")[0]; check("error" in r, "si no existe, lo dice", r)
 # Sin la extensión (recién instalada, o apagada por la persona), abre igualmente; GNOME 50 lo deja detrás.
-sh("gnome-extensions", "disable", "sdm-ventana@streamdeckmovil"); sh("pkill", "-f", "gnome-clocks"); time.sleep(1); write()
-r = ph.ask(t="open", app=apps["org.gnome.clocks.desktop"])[0]; open_now = lambda: js("global.get_window_actors().map(a => a.meta_window.get_wm_class())")
-check(r.get("ok") is True and wait(lambda: "org.gnome.clocks" in open_now()), "sin la extensión también abre", "delante" if "clocks" in front() else "detrás")
+sh("gnome-extensions", "disable", "sdm-ventana@streamdeckmovil"); sh("pkill", "-f", "gnome-clocks"); sh("pkill", "-x", "nautilus"); time.sleep(1)
+for what, name, ask in (("una app", "org.gnome.clocks", {"t": "open", "app": apps["org.gnome.clocks.desktop"]}), ("una carpeta", "org.gnome.Nautilus", {"t": "folder", "path": "/usr"})):
+    write(); t = time.perf_counter(); r = ph.ask(**ask)[0]; ok = wait(lambda: name in js("global.get_window_actors().map(a => a.meta_window.get_wm_class())"))
+    check(r.get("ok") is True and ok, f"sin la extensión, {what} también se abre (ms)", (f"{(time.perf_counter() - t) * 1000:.0f}", "delante" if name.lower() in front() else "detrás", r))
 check(shell.poll() is None, "el escritorio sigue en pie"); shell.terminate(); sh("pkill", "-x", "sdm-escritorio")
 print(f"\n{'TODO CORRECTO' if not fails else 'HAY FALLOS: ' + ' · '.join(fails)}"); sys.stdout.flush(); os._exit(1 if fails else 0)

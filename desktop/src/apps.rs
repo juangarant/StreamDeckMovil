@@ -271,6 +271,12 @@ fn launch_os(id: &str) -> Result<(), String> {
     if crate::system::gnome_open(&short) {
         return Ok(());
     }
+    let by_message = std::fs::read_to_string(id).is_ok_and(|t| {
+        t.lines().filter_map(|l| l.split_once('=')).any(|(k, v)| k.trim() == "DBusActivatable" && v.trim() == "true")
+    });
+    if by_message && crate::system::dbus_open(short.strip_suffix(".desktop").unwrap_or(&short)) {
+        return Ok(());
+    }
     // gio (de GLib, en cualquier escritorio GNOME/Ubuntu); si no está, gtk-launch.
     let mut c = crate::system::tool("gio");
     c.args(["launch", id]);
