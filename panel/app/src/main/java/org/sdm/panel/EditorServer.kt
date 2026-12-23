@@ -50,7 +50,7 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         val code = t.substring(t.indexOf("<script>") + 8, t.lastIndexOf("</script>")).replace("\r\n", "\n")
         val hash = android.util.Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(code.toByteArray()), android.util.Base64.NO_WRAP)
         b to "default-src 'none'; script-src 'self' 'sha256-$hash'; style-src 'unsafe-inline'; img-src 'self' data: blob:; " +
-            "connect-src 'self'; media-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            "font-src 'self'; connect-src 'self'; media-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     }
     private val servers = java.util.concurrent.CopyOnWriteArrayList<ServerSocket>()
     @Volatile private var running = true
@@ -154,6 +154,7 @@ class EditorServer(private val ctx: Context, private val api: Api) {
             }
             method == "GET" && path == "/jsqr.js" ->
                 reply(sock, 200, ctx.assets.open("jsQR.min.js").use { it.readBytes() }, "application/javascript")
+            method == "GET" && path == "/letra.ttf" -> reply(sock, 200, ctx.assets.open("letra.ttf").use { it.readBytes() }, "font/ttf")
             method == "GET" && path == "/api/config" -> reply(sock, 200, api.config().toByteArray())
             method == "GET" && path == "/api/status" -> reply(sock, 200, api.status().toString().toByteArray())
             method == "GET" && path == "/api/obs" -> reply(sock, 200, api.obs().toString().toByteArray())

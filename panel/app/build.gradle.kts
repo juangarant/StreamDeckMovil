@@ -40,6 +40,8 @@ android {
 
     // El editor y el script del teclado USB están en la carpeta shared/ del repositorio.
     sourceSets["main"].assets.srcDirs("src/main/assets", "../../shared")
+    // La letra, sin comprimir dentro del APK: así se abre al momento y sus ocho variantes comparten memoria.
+    androidResources { noCompress += "ttf" }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

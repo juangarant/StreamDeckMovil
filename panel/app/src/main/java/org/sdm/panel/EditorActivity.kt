@@ -2,7 +2,6 @@ package org.sdm.panel
 
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -30,14 +29,13 @@ class EditorActivity : Activity() {
         @Volatile var lastPage = -1
         @Volatile var lastFolder = -1
         private val OFFLINE = """
-            <html><body style="background:#0b0d11;color:#f5f5f7;font-family:sans-serif;display:flex;flex-direction:column;
-            align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;gap:14px">
-            <div style="font-size:42px">🔌</div>
+            <html><body style="background:#0b0d11;color:#eef1f8;font-family:sans-serif;display:flex;flex-direction:column;
+            align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;gap:10px">
             <div style="font-size:20px;font-weight:600">El editor no ha cargado</div>
-            <div style="color:#98989f;max-width:420px">Toca «Reintentar». Si sigue sin cargar, reinicia el móvil.</div>
-            <div style="display:flex;gap:10px;margin-top:8px">
-              <button onclick="location.href='$URL'" style="padding:12px 22px;border-radius:12px;border:0;background:#0a84ff;color:#fff;font-size:16px">Reintentar</button>
-              <button onclick="SDM.close()" style="padding:12px 22px;border-radius:12px;border:0;background:#2c2c2e;color:#fff;font-size:16px">Volver</button>
+            <div style="color:#9ba5ba;max-width:420px">Toca «Reintentar». Si sigue sin cargar, reinicia el móvil.</div>
+            <div style="display:flex;gap:10px;margin-top:12px">
+              <button onclick="location.href='$URL'" style="padding:12px 22px;border-radius:12px;border:0;background:#2f6feb;color:#fff;font-size:16px">Reintentar</button>
+              <button onclick="SDM.close()" style="padding:12px 22px;border-radius:12px;border:0;background:#232a3a;color:#eef1f8;font-size:16px">Volver</button>
             </div></body></html>
         """.trimIndent()
     }
@@ -65,7 +63,7 @@ class EditorActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         web = WebView(this)
-        web.setBackgroundColor(Color.BLACK)
+        web.setBackgroundColor(0xFF0B0D11.toInt()) // el del panel: al abrirse no hay ningún destello
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         // Sin zoom: ni pellizcando ni con doble toque (el editor ya se adapta a la pantalla).
@@ -114,7 +112,7 @@ class EditorActivity : Activity() {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(web)
         hideSystemBars()
-        var url = URL + "&pagina=" + intent.getIntExtra("pagina", 0)
+        var url = URL + "&esquina=" + intent.getIntExtra("esquina", 32) + "&pagina=" + intent.getIntExtra("pagina", 0)
         intent.getIntExtra("carpeta", -1).let { if (it >= 0) url += "&carpeta=$it" }
         if (intent.getBooleanExtra("ajustes", false)) url += "&ajustes=1"
         web.loadUrl(url)

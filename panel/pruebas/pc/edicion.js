@@ -27,7 +27,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   });
   await caso('escribir en el doble toque', async () => {
     await poner([{ name: 'Inicio', keys: [tecla(0, media({ doble: { type: 'hotkey', keys: '' } }))] }]);
-    await abrir(0); await p.locator('.row', { hasText: 'Doble toque' }).locator('button', { hasText: 'Editar' }).click(); await p.waitForTimeout(200);
+    await abrir(0); await p.locator('.gest button', { hasText: 'Doble toque' }).click(); await p.waitForTimeout(200);
     await p.locator('#f-keys').click(); await p.keyboard.type('ctrl+shift+m', { delay: 15 });
     const a = (await leer()).pages[0].keys[0].action.doble; ck(a.keys === 'ctrl+shift+m' && a.mac === 'cmd+shift+m', 'escribir en el doble toque', JSON.stringify(a));
   });
@@ -51,26 +51,27 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   const carpeta = n => ({ type: 'folder', page: n });
   await caso('borrar una carpeta', async () => {  // la página de la carpeta está antes que la página que se ve
     await poner([{ name: 'Inicio', keys: [] }, { name: 'C', folder: true, keys: [tecla(0, media())] }, { name: 'Dos', keys: [tecla(0, carpeta(2)), tecla(1, media())] }]);
-    await pestaña('Dos'); await abrir(0); await p.locator('#sheetLeft').click(); const g = await leer();
+    await pestaña('Dos'); await abrir(0); await p.click('#delBtn'); const g = await leer();
     ck(g.pages.length === 2 && g.pages[1].name === 'Dos' && g.pages[1].keys.length === 1 && !errs.length, 'borrar una carpeta desde otra página', errs[0] || g.pages.map(x => x.name).join());
     ck(await p.locator('#pages .sel').innerText() === 'Dos', 'y sigue en la misma página');
   });
   await caso('borrar una página', async () => {
     const ir = n => ({ type: 'page', to: n });
     await poner([{ name: 'Inicio', keys: [tecla(0, media({ doble: ir(3), mantener: ir(2) })), tecla(1, ir(3))] }, { name: 'Dos', keys: [tecla(0, media())] }, { name: 'Tres', keys: [] }]);
-    await pestaña('Dos'); await p.click('#settingsBtn'); await p.getByText('Eliminar esta página').click(); const g = await leer(), [a, d] = g.pages[0].keys.map(k => k.action);
+    await pestaña('Dos'); await p.click('#delPage'); const g = await leer(), [a, d] = g.pages[0].keys.map(k => k.action);
     ck(d.to === 2 && a.doble && a.doble.to === 2 && !a.mantener, 'al borrar una página, las teclas que van a las demás siguen bien', JSON.stringify([a, d]));
   });
   await caso('borrar una página con carpetas', async () => {
     await poner([{ name: 'Inicio', keys: [tecla(0, carpeta(2))] }, { name: 'C', folder: true, keys: [tecla(0, carpeta(3))] }, { name: 'C2', folder: true, keys: [] }, { name: 'Dos', keys: [tecla(0, { type: 'page', to: 4 })] }]);
-    await p.click('#settingsBtn'); await p.getByText('Eliminar esta página').click(); const g = await leer();
+    await p.click('#delPage'); const g = await leer();
     ck(g.pages.length === 1 && g.pages[0].name === 'Dos' && g.pages[0].keys[0].action.to === 1, 'borrar una página borra sus carpetas', g.pages.map(x => x.name).join());
     ck(await p.locator('#pages .add').count() === 1, 'y no se queda dentro de una carpeta');
-    await p.evaluate(() => closeSheet(true)); await p.waitForTimeout(400); await p.click('#settingsBtn'); ck(await p.getByText('Eliminar esta página').count() === 0, 'la última página no se puede borrar');
+    ck(await p.locator('#s-name').count() === 1 && await p.locator('#delPage').count() === 0, 'la última página no se puede borrar');
+    await p.locator('#toast button', { hasText: 'Deshacer' }).click(); const h = await leer(); ck(h.pages.length === 4 && h.pages[0].keys[0].action.page === 2, 'y se puede deshacer desde el aviso', h.pages.map(x => x.name).join());
   });
   await caso('la última página con carpetas', async () => {
     await poner([{ name: 'Inicio', keys: [tecla(0, carpeta(2))] }, { name: 'C', folder: true, keys: [] }]);
-    await p.click('#settingsBtn'); ck(await p.getByText('Eliminar esta página').count() === 0, 'aunque tenga carpetas');
+    ck(await p.locator('#s-name').count() === 1 && await p.locator('#delPage').count() === 0, 'aunque tenga carpetas');
   });
   await caso('la primera página es una carpeta', async () => {
     await poner([{ name: 'C', folder: true, keys: [] }, { name: 'Inicio', keys: [tecla(0, carpeta(1))] }]);
@@ -79,7 +80,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   await caso('cuadrícula', async () => {
     await poner([{ name: 'Inicio', keys: [...Array(8).keys()].map(i => tecla(i, media())) }]);
     await p.evaluate(() => resizeGrid(3, 2)); let g = await leer(); ck(g.pages.length === 2 && g.pages[1].keys.length === 2, 'al reducir la cuadrícula, lo que no cabe va a otra página', g.pages.map(x => x.name + ':' + x.keys.length).join());
-    await p.click('#settingsBtn'); await p.locator('#s-name').fill(''); await p.locator('#s-name').pressSequentially('Casa'); await p.evaluate(() => resizeGrid(4, 2)); g = await leer();
+    await p.locator('#s-name').fill(''); await p.locator('#s-name').pressSequentially('Casa'); await p.evaluate(() => resizeGrid(4, 2)); g = await leer();
     ck(g.pages.length === 1 && g.pages[0].keys.length === 8, 'y vuelve al ampliar, aunque se haya cambiado el nombre', g.pages.map(x => x.name + ':' + x.keys.length).join());
     await poner([{ name: 'Inicio', keys: [tecla(0, media())] }, { name: 'Otra 2', overflow_of: 'Otra', keys: [tecla(0, media())] }]);
     await p.evaluate(() => resizeGrid(5, 2)); g = await leer(); ck(g.pages.length === 2 && g.pages[1].keys.length === 1, 'si la página de origen ya no está, sus teclas tampoco se pierden', g.pages.map(x => x.name + ':' + x.keys.length).join());
@@ -91,7 +92,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   await caso('elegir página', async () => {
     await poner([{ name: 'Inicio', keys: [tecla(0, media({ doble: { type: 'page', to: 3 } })), tecla(1, carpeta(2))] }, { name: 'C', folder: true, keys: [] }, { name: 'Página 3', keys: [] }]);
     await abrir(0); ck(await p.locator('#sheet').getByText('Ir a «Página 3»').count() === 1, 'el doble toque dice a qué página va');
-    await p.locator('#sheet .cat', { hasText: 'Página' }).click(); let g = await leer(); ck(g.pages[0].keys[0].action.to === 3, 'una tecla de página no lleva a una carpeta', g.pages[0].keys[0].action.to);
+    await p.click('#f-change'); await p.click('[data-act="page"]'); let g = await leer(); ck(g.pages[0].keys[0].action.to === 3 && await p.locator('#sheetBody .chip').count() === 2, 'una tecla de página no lleva a una carpeta', g.pages[0].keys[0].action.to);
     await p.evaluate(() => { closeSheet(true); addPage(); }); g = await leer(); ck(g.pages[3].name === 'Página 4', 'una página nueva no repite nombre', g.pages[3].name);
   });
 
@@ -103,12 +104,13 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   });
   await caso('escribir mientras busca el wifi', async () => {  // al acabar de buscar, los ajustes se vuelven a dibujar
     await poner([{ name: 'Inicio', keys: [...Array(8).keys()].map(i => tecla(i, media())) }]); await p.evaluate(() => resizeGrid(3, 2)); await p.waitForTimeout(300);
-    let ya; const espera = new Promise(ok => { ya = ok; }); await p.route('**/api/wifi', async r => { await espera; await r.continue(); });
-    await p.click('#settingsBtn'); await p.locator('#s-name').fill(''); await p.keyboard.type('Ca'); await p.locator('#s-name').press('Home'); await p.keyboard.type('Mi '); ya(); await p.waitForTimeout(400); await p.keyboard.type('gran ');
-    const n = await p.locator('#s-name').inputValue(); ck(n === 'Mi gran Ca', 'escribir un nombre mientras acaba de buscar el wifi', n);
-    await p.locator('#s-name').fill(''); await p.locator('#s-name').blur(); await p.waitForTimeout(2600); ck(await p.locator('#sheet').getByText('Buscando redes').count() === 0, 'y al terminar de escribir, sale la lista');
-    await p.evaluate(() => drawSettings(true)); // como al tocar cualquier otro ajuste
-    await p.locator('#s-name').fill('Casa'); await p.evaluate(() => resizeGrid(4, 2)); const g = await leer(); await p.unroute('**/api/wifi');
+    let ya, espera = Promise.resolve(); await p.route('**/api/wifi', async r => { await espera; await r.fulfill({ json: { saved: [], networks: [{ ssid: 'Casa', signal: 4, security: 'wpa2' }] } }); });
+    await p.click('#settingsBtn'); await p.click('[data-set="act"]'); await p.locator('#sheetBody .row.pick', { hasText: 'Casa' }).click(); await p.locator('#w-pass').fill('Ca'); espera = new Promise(ok => { ya = ok; }); await p.evaluate(() => { scanWifi(); });
+    await p.locator('#w-pass').press('Home'); await p.keyboard.type('Mi '); ya(); await p.waitForTimeout(400); await p.keyboard.type('gran ');
+    const n = await p.locator('#w-pass').inputValue(); ck(n === 'Mi gran Ca', 'escribir la contraseña mientras acaba de buscar el wifi', n);
+    await p.locator('#w-pass').blur(); await p.waitForTimeout(2600); ck(await p.locator('#sheet').getByText('Buscando redes').count() === 0 && await p.evaluate(() => !stale), 'y al terminar de escribir, sale la lista'); await p.unroute('**/api/wifi');
+    await p.click('#sheetDone'); await p.locator('#s-name').fill(''); await p.locator('#s-name').blur(); await leer(); await p.evaluate(() => render()); // como al tocar cualquier otra cosa
+    await p.locator('#s-name').fill('Casa'); await p.evaluate(() => resizeGrid(4, 2)); const g = await leer();
     ck(g.pages.length === 1 && g.pages[0].name === 'Casa' && g.pages[0].keys.length === 8, 'aunque el nombre se quede vacío un rato, la página extra sigue siendo suya', g.pages.map(x => x.name + ':' + x.keys.length).join());
   });
 
@@ -140,7 +142,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     ck(v.juegos === 4 && !v.suelta && !v.mala, 'una carpeta que perdió su tecla vuelve a ella; si no la hay, se ve como una página', JSON.stringify(v));
   });
   await caso('copia de seguridad', async () => {
-    await poner([{ name: 'Inicio', keys: [] }]); await p.click('#settingsBtn');
+    await poner([{ name: 'Inicio', keys: [] }]); await p.goto(U); await p.waitForSelector('.slot'); await p.click('#settingsBtn'); await p.click('[data-set="copia"]');
     await p.locator('#sheet input[type=file][accept*=json]').setInputFiles({ name: 'copia.json', mimeType: 'application/json', buffer: Buffer.from('{"pages":[{"name":"Vieja"}]}') });
     const g = await leer(); ck(g.pages[0].name === 'Vieja' && Array.isArray(g.pages[0].keys) && !errs.length && await p.locator('.slot').count() > 0, 'restaurar una copia antigua a la que le faltan datos', errs[0] || JSON.stringify(g).slice(0, 90));
   });
@@ -148,13 +150,14 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   console.log('— Detalles');
   await caso('doble toque', async () => {
     await poner([{ name: 'Inicio', keys: [tecla(0, { type: 'obs', request: 'ToggleVirtualCam', doble: media(), mantener: media() }), tecla(1, { type: 'system', op: 'mic', doble: media() })] }]);
-    await abrir(0); await p.locator('#sheet .row.pick', { hasText: 'Guardar repetición' }).click(); await abrir(1); await p.locator('#sheet .row.pick', { hasText: 'Bloquear el ordenador' }).click();
+    await abrir(0); await p.click('#f-change'); await p.click('[data-act="obs:SaveReplayBuffer"]'); await abrir(1); await p.click('#f-change'); await p.click('[data-act="system:lock"]');
     const [a, d] = (await leer()).pages[0].keys.map(k => k.action); ck(a.request === 'SaveReplayBuffer' && a.doble && a.mantener && d.op === 'lock' && d.doble, 'cambiar la acción principal conserva el doble toque y el mantener', JSON.stringify([a, d]));
   });
   await caso('pasos', async () => {
     await poner([{ name: 'Inicio', keys: [tecla(0, { type: 'multi', actions: [{ type: 'hotkey', keys: 'ctrl+a' }, { type: 'app', app: 'x', name: 'Safari' }, { type: 'system', op: 'lock' }] })] }]);
     await abrir(0); const t = await p.locator('.steps').innerText(); ck(/Abrir Safari/.test(t) && /Bloquear/.test(t), 'los pasos se leen bien', t.replace(/\s+/g, ' '));
-    await p.locator('.steps button', { hasText: 'Editar' }).first().click(); await p.waitForTimeout(150); ck(await p.locator('#sheet').getByText('Mantener mientras pulsas').count() === 0, 'en un paso no se ofrece «Mantener mientras pulsas»');
+    await p.locator('.steps button', { hasText: 'Editar' }).first().click(); await p.waitForTimeout(150); const n = await p.locator('#sheet').getByText('Mantener mientras la pulsas').count(); await p.evaluate(() => change(() => { closeSheet(true); keys()[0].action = { type: 'hotkey', keys: 'a' }; })); await abrir(0);
+    ck(n === 0 && await p.locator('#sheet').getByText('Mantener mientras la pulsas').count() === 1, 'en un paso no se ofrece «Mantener mientras la pulsas» (en una tecla, sí)', n);
   });
   await caso('atajo de reserva de un paso', async () => {
     const e = n => ({ type: 'obs', request: 'SetCurrentProgramScene', data: { sceneName: n } });
@@ -167,20 +170,20 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     const t = await p.evaluate(() => caps('ctrl++').map(x => x.textContent).join(' ')); ck(t === 'Ctrl +', 'el atajo «Ctrl y +» se enseña bien', t);
   });
   await caso('solo una imagen', async () => {
-    await poner([{ name: 'Inicio', keys: [] }]); await p.locator('.slot').first().click(); await p.waitForTimeout(150);
+    await poner([{ name: 'Inicio', keys: [] }]); await p.locator('.slot').first().click(); await p.waitForTimeout(150); await p.click('[data-tab="look"]');
     await p.locator('#sheet input[type=file][accept^="image"]').setInputFiles({ name: 'x.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC', 'base64') });
     await p.waitForTimeout(300); await p.locator('#sheetDone').click(); let g = await leer(); ck(g.pages[0].keys.length === 1, 'una tecla con solo una imagen no desaparece al cerrar', g.pages[0].keys.length);
-    await abrir(0); await p.locator('#sheet .emojis button', { hasText: '🔥' }).first().click(); g = await leer(); ck(g.pages[0].keys[0].icon === '🔥' && !g.pages[0].keys[0].image, 'elegir un emoji quita la imagen que lo tapaba', Object.keys(g.pages[0].keys[0]).join());
+    await abrir(0); await p.click('[data-tab="look"]'); await p.locator('.seg button', { hasText: 'Emoji' }).click(); await p.locator('#sheet .icons button', { hasText: '🔥' }).first().click(); g = await leer(); ck(g.pages[0].keys[0].icon === '🔥' && !g.pages[0].keys[0].image, 'elegir un emoji quita la imagen que lo tapaba', Object.keys(g.pages[0].keys[0]).join());
   });
   await caso('probar', async () => {  // lo que «escribe» el móvil llega a este mismo navegador
     await poner([{ name: 'Inicio', keys: [tecla(0, { type: 'hotkey', keys: 'delete' })] }]); let n = 0; p.on('request', r => { if (/api\/test/.test(r.url())) n++; });
-    await abrir(0); await p.locator('#sheet button', { hasText: 'Probar en el ordenador' }).click(); await p.waitForTimeout(120); await p.keyboard.press('Delete'); await p.keyboard.press('Space'); await p.keyboard.press('Enter'); await p.keyboard.press('Control+z');
+    await abrir(0); await p.click('#tryBtn'); await p.waitForTimeout(120); await p.keyboard.press('Delete'); await p.keyboard.press('Space'); await p.keyboard.press('Enter'); await p.keyboard.press('Control+z');
     const g = await leer(); ck(g.pages[0].keys.length === 1 && n === 1, 'probar un atajo no borra la tecla ni se repite solo', `${g.pages[0].keys.length} teclas, ${n} pruebas`);
   });
   await caso('mis iconos', async () => {
-    const im = x => 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=#' + x; await poner([{ name: 'Inicio', keys: [tecla(0, media())] }], { mis_iconos: ['a', 'b', 'c', 'd'].map(im) }); await abrir(0);
-    for (const x of ['b', 'd']) await p.locator('.mine .mi', { has: p.locator(`img[src$="#${x}"]`) }).locator('.del').dispatchEvent('click');
-    const g = await leer(); ck(g.mis_iconos.map(x => x.slice(-1)).join('') === 'ac' && await p.locator('.mine .mi').count() === 2, 'quitar dos iconos propios quita esos dos', g.mis_iconos.map(x => x.slice(-1)).join(''));
+    const im = x => 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=#' + x; await poner([{ name: 'Inicio', keys: [tecla(0, media())] }], { mis_iconos: ['a', 'b', 'c', 'd'].map(im) }); await abrir(0); await p.click('[data-tab="look"]'); await p.locator('.seg button', { hasText: 'Los míos' }).click();
+    for (const x of ['b', 'd']) await p.locator('.icons .mi', { has: p.locator(`img[src$="#${x}"]`) }).locator('.del').dispatchEvent('click');
+    const g = await leer(); ck(g.mis_iconos.map(x => x.slice(-1)).join('') === 'ac' && await p.locator('.icons .mi').count() === 2, 'quitar dos iconos propios quita esos dos', g.mis_iconos.map(x => x.slice(-1)).join(''));
   });
   await caso('sonido en un paso', async () => {
     await poner([{ name: 'Inicio', keys: [tecla(0, { type: 'multi', actions: [{ type: 'sound', file: '' }] })] }]); await abrir(0); await p.locator('.steps button', { hasText: 'Editar' }).click();
@@ -204,7 +207,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     await poner([{ name: 'Inicio', keys: [tecla(0, media())] }]); await q.goto(U + '?movil=1'); await q.waitForSelector('.key'); await q.waitForTimeout(150);
     const fin = async hacer => { await q.evaluate(() => { window.cerrado = false; openKey(cfg.pages[0].keys[0]); }); await q.locator('#f-label').fill('N' + Date.now()); const v = await q.locator('#f-label').inputValue(); await q.evaluate(hacer); await q.waitForFunction(() => window.cerrado);
       return (await (await q.request.get(U + 'api/config')).json()).pages[0].keys[0].label === v; };
-    ck(await fin(() => { closeSheet(); document.querySelector('#doneBtn').click(); }) && await fin(() => { sdmBack(); if (!sdmBack()) SDM.close(); }), 'en el móvil, «Listo» y «Atrás» guardan antes de salir lo que se acaba de escribir'); await c2.close();
+    ck(await fin(() => { closeSheet(); document.querySelector('#doneBtn').click(); }) && await fin(() => { sdmBack(); if (!sdmBack()) SDM.close(); }), 'en el móvil, «Salir» y «Atrás» guardan antes de salir lo que se acaba de escribir'); await c2.close();
     const c3 = await b.newContext({ viewport: { width: 1200, height: 950 } }), r = await c3.newPage(); let avisos = 0; r.on('dialog', d => { avisos += d.type() === 'beforeunload'; d.dismiss(); }); await r.goto(U + '?movil=1'); await r.waitForSelector('.key'); await r.locator('.key').first().click();
     await r.route('**/api/config', x => x.request().method() === 'PUT' ? x.abort() : x.continue()); await r.locator('#f-label').fill('Sin guardar'); await r.waitForTimeout(500); await r.close({ runBeforeUnload: true }); await p.waitForTimeout(500); const antes = avisos, sigue = !r.isClosed();
     await r.unroute('**/api/config'); await r.waitForTimeout(3500); await r.close({ runBeforeUnload: true }); await p.waitForTimeout(500);
@@ -226,7 +229,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     ck(cut === 0 && await q.locator('#sheet.open').count() === 1, 'si el sistema corta el gesto, no se abre la tecla (y al tocarla, sí)', cut); await c2.close();
   });
   await caso('listo', async () => {
-    await poner([{ name: 'Inicio', keys: [] }]); if (await p.locator('#doneBtn').isVisible()) await p.click('#doneBtn'); await p.waitForTimeout(200); ck(!errs.length, 'el botón «Listo» no falla en el ordenador', errs[0] || '');
+    await poner([{ name: 'Inicio', keys: [] }]); if (await p.locator('#doneBtn').isVisible()) await p.click('#doneBtn'); await p.waitForTimeout(200); ck(!errs.length, 'el botón «Salir» no falla en el ordenador', errs[0] || '');
   });
   await b.close(); console.log(bad ? 'FALLOS ' + bad : 'TODO CORRECTO'); process.exit(bad ? 1 : 0);
 })().catch(e => { console.log('  ✗ excepción', e.message.slice(0, 500)); process.exit(1); });

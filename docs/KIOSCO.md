@@ -15,7 +15,7 @@ adb shell am start -n org.sdm.panel/.MainActivity
 
 ## Salir un momento o quitarlo
 
-Mantén pulsado **⚙︎ Editar** 10 segundos:
+Mantén pulsado **Editar** 10 segundos:
 
 - **Abrir Ajustes de Android**: sale del kiosco para usar Android (wifi, ajustes…).
 - **Volver al modo kiosco**: vuelve a bloquear.

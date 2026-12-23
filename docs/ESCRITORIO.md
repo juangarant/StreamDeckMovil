@@ -16,7 +16,7 @@ de los cambios de ventana, así que no se vigila nada, y la salida de audio solo
 ## Instalar (una vez)
 
 Descarga desde [la página de versiones](https://github.com/juangarant/StreamDeckMovil/releases/tag/desktop-dev)
-(también desde el editor del móvil abierto en el ordenador: `http://192.168.77.1` → Ajustes → App del ordenador).
+(también desde el editor del móvil abierto en el ordenador: `http://192.168.77.1` → Ajustes → Ordenador).
 
 - **Windows**: `sdm-escritorio-windows.exe` → ábrelo. Si sale «Windows protegió su PC», pulsa *Más información →
   Ejecutar de todas formas* (la app no está firmada por una empresa).
@@ -60,7 +60,7 @@ extensión de GNOME que la app instala sola. Cuando avise, hay que cerrar sesió
 
 1. **Accesorio nuevo**: si el Mac pregunta si permites conectar el accesorio, pulsa *Permitir*.
 2. **Asistente de teclado**: si se abre una ventana para «identificar el teclado», pulsa *Continuar* y, cuando pida cada
-   tecla, toca su botón en el editor (*Ajustes → Asistente de teclado del Mac*). Al final elige **ISO**. Así salen
+   tecla, toca su botón en el editor (*Ajustes → Ordenador → Asistente de teclado del Mac*). Al final elige **ISO**. Así salen
    bien `< > º ª \`.
 3. **Red local**: al abrir SDM, pulsa *Permitir*. Si pulsaste «No permitir», el icono sale como «⚠️ SDM»: en su menú,
    «Dar permiso» abre los Ajustes; baja hasta *Red local* y activa *SDM*.

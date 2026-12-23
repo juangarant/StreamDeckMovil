@@ -57,8 +57,7 @@ class MainActivity : Activity() {
         view.onUp = { p, k -> if (k.gotoPage == null) runLocal(k, p, "up") }
         // El editor se abre en la página (o carpeta) que se está viendo.
         view.onEdit = {
-            startActivity(android.content.Intent(this, EditorActivity::class.java)
-                .putExtra("pagina", view.page).putExtra("carpeta", view.folder ?: -1))
+            startActivity(editorIntent().putExtra("pagina", view.page).putExtra("carpeta", view.folder ?: -1))
         }
         view.onKioskMenu = { kioskMenu() }
         view.onActivity = { lastTouch = SystemClock.elapsedRealtime() }
@@ -342,6 +341,11 @@ class MainActivity : Activity() {
         override fun wifi(): JSONObject = try { SelfUpdate.scan(this@MainActivity) } catch (e: Exception) { JSONObject().put("error", e.message ?: "error") }
     }
 
+    /** Lo que mide la curva de las esquinas de la pantalla (px): el editor aparta de ella sus botones. */
+    private var corner = 0
+    private fun editorIntent() = android.content.Intent(this, EditorActivity::class.java)
+        .putExtra("esquina", (corner / resources.displayMetrics.density).toInt())
+
     private var askedWifi = false
     private fun askWifi() {
         if (askedWifi || isFinishing || isDestroyed) return
@@ -350,7 +354,7 @@ class MainActivity : Activity() {
             .setTitle("Elige tu wifi")
             .setMessage("El móvil usa el wifi solo para buscar actualizaciones de SDM Panel (lo enciende un momento y lo vuelve a apagar). Elige tu red y escribe la contraseña una vez.")
             .setPositiveButton("Elegir wifi") { _, _ ->
-                startActivity(android.content.Intent(this, EditorActivity::class.java).putExtra("ajustes", true))
+                startActivity(editorIntent().putExtra("ajustes", true))
             }
             .setNegativeButton("Ahora no", null)
             .show()
@@ -478,7 +482,7 @@ class MainActivity : Activity() {
                     "Reiniciar el móvil" -> power(false)
                     "Apagar el móvil" -> power(true)
                     else -> android.app.AlertDialog.Builder(this)
-                        .setMessage("¿Quitar el modo kiosco? Para volver a activarlo, mantén pulsado ⚙︎ Editar 10 segundos.")
+                        .setMessage("¿Quitar el modo kiosco? Para volver a activarlo, mantén pulsado «Editar» 10 segundos.")
                         .setPositiveButton("Quitar") { _, _ -> Kiosk.remove(this) }
                         .setNegativeButton("Cancelar", null)
                         .show()
@@ -507,7 +511,7 @@ class MainActivity : Activity() {
             var l = 0; var t = 0; var rt = 0; var b = 0
             if (Build.VERSION.SDK_INT >= 28) ins.displayCutout?.let { c -> l = c.safeInsetLeft; t = c.safeInsetTop; rt = c.safeInsetRight; b = c.safeInsetBottom }
             // Esquinas redondeadas: con ~0,3 × radio de margen, las esquinas de lo dibujado no tocan la curva.
-            var corner = 0
+            corner = 0
             if (Build.VERSION.SDK_INT >= 31) {
                 for (pos in 0..3) ins.getRoundedCorner(pos)?.let { corner = maxOf(corner, it.radius) }
             }

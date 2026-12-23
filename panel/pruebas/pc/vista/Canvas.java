@@ -5,12 +5,15 @@ public class Canvas {
     public void restore() {}
     public void translate(float x, float y) {}
     public void scale(float x, float y) {}
+    public final void scale(float x, float y, float cx, float cy) {}
+    public int saveLayer(RectF r, Paint p) { return 1; }
     public int saveLayerAlpha(RectF r, int a) { return 1; }
     public void restoreToCount(int n) {}
     public void drawRect(float a, float b, float c, float d, Paint p) {}
     public void drawRect(RectF r, Paint p) {}
     public void drawRoundRect(RectF r, float x, float y, Paint p) {}
     public void drawCircle(float x, float y, float r, Paint p) {}
+    public void drawLine(float a, float b, float c, float d, Paint p) {}
     public void drawPath(Path p, Paint q) {}
     public boolean clipPath(Path p) { return true; }
     public void drawBitmap(Bitmap b, Rect s, RectF d, Paint p) {}

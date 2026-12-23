@@ -1,2 +1,2 @@
 package android.graphics;
-public class Path { public enum Direction { CW, CCW } public void reset() {} public void addRoundRect(RectF r, float x, float y, Direction d) {} }
+public class Path { public enum Direction { CW, CCW } public void reset() {} public void close() {} public void moveTo(float x, float y) {} public void lineTo(float x, float y) {} public void quadTo(float a, float b, float x, float y) {} public void arcTo(float l, float t, float r, float b, float a, float s, boolean m) {} public void addRoundRect(RectF r, float x, float y, Direction d) {} }

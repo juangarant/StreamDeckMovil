@@ -16,11 +16,13 @@ public class View {
     private final android.content.res.Resources res = new android.content.res.Resources();
     private int w, h;
     public int frames;
-    public View(android.content.Context c) {}
+    private final android.content.Context ctx;
+    public View(android.content.Context c) { ctx = c; }
     public void size(int w, int h) { this.w = w; this.h = h; onSizeChanged(w, h, 0, 0); }
     public final int getWidth() { return w; }
     public final int getHeight() { return h; }
     public android.content.res.Resources getResources() { return res; }
+    public final android.content.Context getContext() { return ctx; }
     public void invalidate() {}
     public void postInvalidate() {}
     public void postInvalidateOnAnimation() { frames++; }

@@ -93,7 +93,7 @@ object Kiosk {
         if (isOwner(ctx)) null else "No se pudo activar: " + out.trim().lines().lastOrNull { it.isNotBlank() }.orEmpty()
     } catch (e: Exception) { "No se pudo activar: ${e.message}" }
 
-    /** Quita el modo kiosco del todo (se puede volver a activar con ⚙︎ Editar 10 s). */
+    /** Quita el modo kiosco del todo (se puede volver a activar manteniendo «Editar» 10 s). */
     fun remove(a: Activity) {
         if (!isOwner(a)) return
         val dpm = dpm(a)

@@ -87,7 +87,7 @@ object Chat {
                         setStatus("Conectando el wifi…")
                         val net = SelfUpdate.holdWifi(a)
                         held = true
-                        if (net == null) { setStatus("Sin wifi: elige tu red en Editar → Ajustes"); Thread.sleep(5000); continue }
+                        if (net == null) { setStatus("Sin wifi: elige tu red en Editar → Ajustes → Actualizaciones"); Thread.sleep(5000); continue }
                         setStatus("Conectando con Twitch…")
                         // Por la red wifi (con su DNS), aunque Android aún no la haya dado por «comprobada».
                         val raw = net.socketFactory.createSocket()

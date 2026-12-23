@@ -295,8 +295,8 @@ object SelfUpdate {
                 var waited = 0
                 while (!online(ctx) && waited < 40_000) { Thread.sleep(500); waited += 500 }
                 if (!online(ctx)) {
-                    throw IllegalStateException(if (SelfUpdate.savedWifi().isEmpty()) "sin red wifi guardada: elige tu red en Editar → Ajustes"
-                        else "sin internet por wifi: comprueba la red en Editar → Ajustes")
+                    throw IllegalStateException(if (SelfUpdate.savedWifi().isEmpty()) "sin red wifi guardada: elige tu red en Editar → Ajustes → Actualizaciones"
+                        else "sin internet por wifi: comprueba la red en Editar → Ajustes → Actualizaciones")
                 }
             }
             state = doing

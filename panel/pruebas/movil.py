@@ -4,7 +4,7 @@
 El emulador no tiene Magisk ni cable USB: aquí se comprueba que la app se actualiza sin perder nada, arranca,
 dibuja, abre el editor, no gasta en reposo y que los programas que se ejecutan con root escriben lo que deben.
 """
-import http.client, json, os, re, subprocess, sys, threading, time
+import http.client, json, os, re, struct, subprocess, sys, threading, time
 
 NEW, OLD = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 and os.path.exists(sys.argv[2]) else None)
 PKG, bad = "org.sdm.panel", []
@@ -23,7 +23,8 @@ def ready(t=40):
             if http_("GET", "/api/status")[0] == 200: return True
         except Exception: pass
         time.sleep(0.5)
-def shot(n): open(n, "wb").write(adb("exec-out", "screencap", "-p", raw=True))
+def shot(n):  # guarda la pantalla y dice cuánto mide
+    d = adb("exec-out", "screencap", "-p", raw=True); open(n, "wb").write(d); return struct.unpack(">II", d[16:24])
 def pid(): return sh(f"pidof {PKG}")
 def start(): return sh(f"am start -W -n {PKG}/.MainActivity")
 def hid(orders, want, n):
@@ -41,7 +42,7 @@ sh("wm size 1080x2340; wm density 420; settings put system accelerometer_rotatio
 adb("forward", "tcp:17880", "tcp:7880")
 colors = ["#C0392B", "#8E44AD", "#2C3E50", "#16A085", "#6C5CE7", "#D35400"]
 cfg = {"version": 1, "saved": 5, "cols": 5, "rows": 3, "iconos_lucide": 1, "salvapantallas": 0, "marca": "conservar", "pages": [
-    {"name": "Streaming", "keys": [{"pos": i, "label": f"Tecla {i}", "icon": "🎮", "color": colors[i % 6], "action": {"type": "counter", "step": 1}} for i in range(12)]}, {"name": "Otra", "keys": []}]}
+    {"name": "Página A", "keys": [{"pos": i, "label": f"Tecla {i}", "icon": "🎮", "color": colors[i % 6], "action": {"type": "counter", "step": 1}} for i in range(12)]}, {"name": "Página B", "keys": []}]}
 if OLD:
     print("— Actualizar desde la versión publicada"); print("  ", adb("install", "-r", OLD)); start(); check(ready(), "arranca la anterior"); http_("PUT", "/api/config", json.dumps(cfg)); time.sleep(2)
     before = sh(f"dumpsys package {PKG} | grep versionCode")
@@ -55,9 +56,9 @@ check("not debuggable" in sh(f"run-as {PKG} id"), "no se puede curiosear ni depu
 s, d, _ = http_("GET", "/"); check(s == 200 and b"<script>" in d and len(d) > 100_000, "sirve el editor entero", len(d)); check(http_("GET", "/api/config", host="malo.com")[0] == 403, "rechaza a otras webs")
 ports = sh("cat /proc/net/tcp /proc/net/tcp6 | awk '$4==\"0A\"{print $2}'"); check(":1EC6" not in ports, "ya no está abierto el puerto del antiguo SDM Hub (7878)")
 
-print("— Panel"); shot("panel.png")
-P0 = pid(); size = (2340, 1080)
-def label(i): return json.loads(http_("GET", "/api/config")[1])
+print("— Panel"); W, H = shot("panel.png"); print("  ", f"pantalla de {W}×{H}")
+tab = [f"input tap {W // 2 + x} {H - 34}" for x in (-80, 80)]  # las dos pestañas: con nombres igual de largos, quedan una a cada lado del centro
+P0 = pid()
 def tap(x, y): sh(f"input tap {x} {y}")
 for x in (300, 700, 1100, 1500): tap(x, 250); time.sleep(0.25)
 time.sleep(1); shot("panel-pulsado.png"); check(pid() == P0, "pulsar teclas no la cierra")
@@ -76,19 +77,37 @@ def cpu():
 c0 = cpu(); time.sleep(20); c1 = cpu()
 if c0 is not None and c1 is not None: c = (c1 - c0) / 20 * 100; check(c < 6, "procesador en reposo (%)", f"{c:.1f}")
 sh(f"dumpsys gfxinfo {PKG} reset")
-for _ in range(6): sh("input swipe 1200 1050 1210 1050 40"); sh("input tap 1210 1050"); time.sleep(0.4); sh("input tap 1080 1050"); time.sleep(0.4)
+for _ in range(6): sh(tab[1]); time.sleep(0.4); sh(tab[0]); time.sleep(0.4)
 g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez al cambiar de página:", " · ".join(l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th|90th|99th", l))[:300])
 
 print("— Toque, doble toque y mantener")
 def count(): return json.loads(sh(f"cat /data/data/{PKG}/files/contadores.json") or "{}").get("a", 0)
 more = lambda n: {"type": "counter", "step": n, "id": "a"}
-http_("PUT", "/api/config", json.dumps({**cfg, "pages": [{"name": "Uno", "keys": [{"pos": 0, "label": "A", "action": {**more(1), "doble": more(10), "mantener": more(100)}}, {"pos": 1, "label": "B", "action": {"type": "page", "to": 2}}]}, cfg["pages"][1]]})); time.sleep(2)
-tap(897, 1039); time.sleep(1); shot("gestos.png"); got = []  # a la primera página
+http_("PUT", "/api/config", json.dumps({**cfg, "pages": [{"name": "Página A", "keys": [{"pos": 0, "label": "A", "action": {**more(1), "doble": more(10), "mantener": more(100)}}, {"pos": 1, "label": "B", "action": {"type": "page", "to": 2}}]}, cfg["pages"][1]]})); time.sleep(2)
+sh(tab[0]); time.sleep(1); shot("gestos.png"); got = []  # a la primera página
 for c in ("input tap 250 250", "input tap 250 250; input tap 250 250", "input swipe 250 250 252 250 900", "input tap 700 250; sleep 1; input tap 250 250"): sh(c); time.sleep(1.5); got.append(count())
 check(got == [1, 11, 111, 111], "cada gesto hace lo suyo, y en otra página no hace nada", got)
 http_("PUT", "/api/config", json.dumps(cfg)); time.sleep(2)
 
-print("— Editor en el móvil"); tap(200, 1050); time.sleep(6); shot("editor.png"); f = sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"); check("EditorActivity" in f, "se abre", f[:120]); sh("input keyevent 4"); time.sleep(2); check("MainActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "y vuelve al panel")
+print("— Editor en el móvil"); tap(200, H - 30); time.sleep(6); shot("editor.png"); f = sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"); check("EditorActivity" in f, "se abre", f[:120]); sh("input keyevent 4"); time.sleep(2); check("MainActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "y vuelve al panel")
+
+print("— Con iconos, carpeta, reloj y nombres largos")
+k = lambda pos, label, icon, color, action, **m: {"pos": pos, "label": label, "icon": icon, "color": color, "action": action, **m}
+obs = lambda r, **d: {"type": "obs", "request": r, **({"data": d} if d else {})}
+rich = {"version": 1, "saved": 9, "cols": 6, "rows": 3, "salvapantallas": 0, "pages": [{"name": "Directo", "keys": [
+    k(0, "Directo", "🔴", "#E5484D", obs("ToggleStream")), k(1, "Grabar", "⏺️", "#8E4EC6", obs("ToggleRecord")), k(2, "Silenciar el micrófono", "🎙️", "#0091FF", obs("ToggleInputMute", inputName="Mic")),
+    k(3, "Música", "🎵", "#30A46C", {"type": "media", "key": "play_pause"}), k(4, "Pausa", "☕", "#E2A400", obs("SetCurrentProgramScene", sceneName="Pausa"), text_color="#111111"), k(5, "Sonidos", "", "#3E63DD", {"type": "folder", "page": 3}),
+    k(6, "Muertes", "", "#7A5C3E", {"type": "counter", "step": 1, "id": "m"}), k(7, "Hora", "", "#2A2F3A", {"type": "clock"}), k(8, "Descanso", "", "#12A594", {"type": "timer", "mode": "countdown", "seconds": 300, "id": "t"}),
+    k(9, "Solo texto", "", "#4A5160", {"type": "text", "text": "a"}), k(12, "Empezar el directo", "🎬", "#D6409F", {"type": "media", "key": "next"}, w=2)]}, {"name": "Juegos", "keys": []},
+    {"name": "Sonidos", "folder": True, "keys": [k(0, "Aplausos", "👏", "#E2A400", {"type": "media", "key": "next"}), k(1, "Risas", "😂", "#D6409F", {"type": "media", "key": "next"}), k(2, "Fiesta", "🎉", "#12A594", {"type": "media", "key": "next"})]}]}
+key = lambda pos: tap(W * (pos % 6 * 2 + 1) // 12, H * (pos // 6 * 2 + 1) // 6)  # más o menos: cae dentro de la tecla
+http_("PUT", "/api/config", json.dumps(rich)); time.sleep(1); key(6); time.sleep(0.5); key(6); time.sleep(0.5); key(8); time.sleep(1); tap(200, H - 30); time.sleep(5); shot("editor-iconos.png")
+c = json.loads(http_("GET", "/api/config")[1]); check(sum("image" in x for x in c["pages"][0]["keys"]) == 6, "el editor, en el móvil, pone los iconos nuevos", [x["label"] for x in c["pages"][0]["keys"] if "image" in x])
+key(9); time.sleep(2); shot("editor-tecla.png"); sh("input keyevent 4"); time.sleep(1); check("EditorActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "«Atrás» cierra la tecla y sigue en el editor"); sh("input keyevent 4"); time.sleep(2)
+shot("panel-iconos.png"); key(5); time.sleep(1); shot("carpeta.png"); tap(60, H // 2); time.sleep(1)
+sh(f"dumpsys gfxinfo {PKG} reset")
+for _ in range(5): key(5); time.sleep(0.6); tap(60, H // 2); time.sleep(0.6)
+g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez al abrir y cerrar una carpeta:", " · ".join(l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th|90th|99th", l))[:300]); check(pid() == P0, "y sigue abierta", (P0, pid()))
 
 print("— Programas con root"); apk = sh(f"pm path {PKG}").replace("package:", "")
 sh("mount -t tmpfs t /sys/class/udc && mkdir /sys/class/udc/x && echo configured > /sys/class/udc/x/state")  # como con el cable puesto

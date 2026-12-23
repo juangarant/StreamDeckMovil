@@ -1,0 +1,111 @@
+// El editor, como lo usa una persona: crear una tecla, elegir qué hace, cambiarle el aspecto, ordenar las páginas… en la
+// pantalla del móvil (tumbado, con el dedo) y en la del ordenador (con el ratón).
+const { N, abre } = require('./navegador');
+const U = 'http://127.0.0.1:7880/'; let bad = 0;
+const ck = (ok, w, x = '') => { console.log((ok ? '  ✓ ' : '  ✗ ') + w + (x !== '' ? '  [' + x + ']' : '')); if (!ok) bad++; };
+const media = { type: 'media', key: 'next' }, tecla = (pos, mas = {}) => ({ pos, label: 'T' + pos, icon: '⭐', color: '#2A2F3A', action: media, ...mas });
+// Lo que se sale de la pantalla o queda debajo de una esquina redondeada (de 32 dp, como la del móvil). Se ejecuta en la página.
+const cortado = () => {
+  const m = [], W = innerWidth, H = innerHeight, R = 32;
+  for (const e of document.querySelectorAll('header button, .rail button, .rail input, .bar button, #grid > *')) {
+    if (!e.checkVisibility({ visibilityProperty: true }) || (isOpen() && !wide.matches && !e.closest('#sheet'))) continue;
+    const q = e.getBoundingClientRect(), n = e.textContent.trim() || e.id || e.placeholder || e.className, r = Math.min(parseFloat(getComputedStyle(e).borderRadius) || 0, q.width / 2, q.height / 2) * .29; // lo que se mete su propia esquina
+    if (q.left < -1 || q.right > W + 1 || (q.top < -1 && !e.closest('.rail')) || (q.bottom > H + 1 && !e.closest('.rail'))) m.push(`«${n}» se sale`);
+    if (document.documentElement.classList.contains('app')) for (const [x, y, dx, dy] of [[q.left + r, q.top + r, R, R], [q.right - r, q.top + r, W - R, R], [q.left + r, q.bottom - r, R, H - R], [q.right - r, q.bottom - r, W - R, H - R]])
+      if ((dx === R ? x < R : x > W - R) && (dy === R ? y < R : y > H - R) && Math.hypot(x - dx, y - dy) > R) m.push(`«${n}», cortado por la esquina`);
+  }
+  if (document.documentElement.scrollWidth > W || $('#sheetBody').scrollWidth > $('#sheetBody').clientWidth) m.push('algo es más ancho que su sitio');
+  return [...new Set(m)];
+};
+(async () => {
+  const b = await abre();
+  for (const [movil, sitio, modo, opc] of [[true, 'En el móvil', '?movil=1&esquina=32', { viewport: { width: 822, height: 393 }, ...(N === 'chromium' ? { hasTouch: true } : {}) }], [false, 'En el ordenador', '', { viewport: { width: 1440, height: 820 } }]]) {
+    if (process.argv[2] && (process.argv[2] === 'movil') !== movil) continue; // «movil» u «ordenador»; si no se dice nada, los dos
+    console.log('— ' + sitio);
+    const c = await b.newContext(opc); if (movil) await c.addInitScript(() => { window.SDM = { close() {}, page() {} }; });
+    const p = await c.newPage(); p.setDefaultTimeout(8000); let errs = []; p.on('pageerror', e => errs.push((e.stack || e.message).split('\n').slice(0, 3).join(' '))); p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+    const toca = s => (typeof s === 'string' ? p.locator(s) : s)[opc.hasTouch ? 'tap' : 'click'](), leer = async () => { await p.waitForTimeout(60); await p.evaluate(() => flush()); return (await p.request.get(U + 'api/config')).json(); };
+    const poner = async (pages, mas = {}) => { await p.goto('about:blank'); await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1' }, data: { version: 1, saved: Date.now(), cols: 4, rows: 2, iconos_lucide: 1, pages, ...mas } }); await p.goto(U + modo); await p.waitForSelector('.slot, .key'); await p.waitForTimeout(400); };
+    const caso = async (nombre, fn) => { try { await fn(); } catch (e) { ck(false, nombre, e.message.split('\n')[0].slice(0, 300)); } if (errs.length) ck(false, nombre + ': sin errores', errs.splice(0)[0]); };
+    const entero = async donde => { await p.waitForTimeout(350); const m = await p.evaluate(`(${cortado})()`); if (m.length) ck(false, 'todo cabe: ' + donde, m.slice(0, 4).join(' | ')); return !m.length; };
+    const elige = async id => { await toca(`[data-act="${id}"]`); await p.waitForTimeout(250); }, primera = g => g.pages[0].keys[0];
+    const cierra = async () => { await toca('#sheetDone'); await p.waitForTimeout(380); };
+
+    await caso('crear una tecla', async () => {
+      await poner([{ name: 'Inicio', keys: [] }]); await toca(p.locator('.slot').first()); await p.waitForTimeout(400);
+      ck(await p.locator('.act').count() > 30 && await p.locator('#f-find').isVisible(), 'al crear una tecla, lo primero es elegir qué hace', await p.locator('.act').count());
+      await p.locator('#f-find').fill('MICROFONO'); await p.waitForTimeout(100); const n = await p.locator('.act').allInnerTexts(); ck(n.length === 2 && /Silenciar un audio/.test(n[0]), 'el buscador encuentra por otras palabras, sin tildes y en mayúsculas', n.join(' | ').replace(/\n/g, ' '));
+      await p.locator('#f-find').fill('xyz'); ck(/No hay nada/.test(await p.locator('.acts').innerText()), 'y si no hay nada, lo dice'); await toca(p.locator('.jump button', { hasText: 'Ordenador' })); await p.waitForTimeout(500);
+      ck(await p.locator('#f-find').inputValue() === '' && await p.locator('[data-act="hotkey"]').isVisible(), 'los grupos llevan a su sitio');
+      await elige('obs:SetCurrentProgramScene'); let k = primera(await leer()); ck(k.label === 'Escena' && k.color === '#3E63DD' && k.svg === 'clapperboard' && /^data:image\/png/.test(k.image), 'recibe nombre, icono y color', JSON.stringify([k.label, k.color, k.svg]));
+      ck(/Falta elegir la escena/.test(await p.locator('.now').innerText()) && await p.locator('#tryBtn').isDisabled(), 'y dice lo que falta');
+      await toca(p.locator('#sheetBody .chip', { hasText: 'A' })); k = primera(await leer()); ck(k.action.data.sceneName === 'A' && k.label === 'A' && !await p.locator('#tryBtn').isDisabled(), 'al elegir la escena, se queda con su nombre', JSON.stringify([k.label, k.action.data]));
+    });
+    await caso('cambiar lo que hace', async () => {
+      await toca('#f-change'); ck(await p.locator('.act.sel').count() === 1 && /escena/.test(await p.locator('.act.sel').innerText()), 'al cambiarlo, se ve lo que hace ahora'); await toca('#sheetLeft'); ck(await p.locator('.now').isVisible(), 'y se puede volver sin tocar nada');
+      await toca('#f-change'); await elige('sound:stop'); let k = primera(await leer()); ck(k.label === 'Parar sonidos' && k.svg === 'square' && k.color === '#4A5160' && k.action.stop, 'lo que puso el editor cambia solo', JSON.stringify([k.label, k.svg, k.color]));
+      await p.locator('#f-label').fill('Mi nombre'); await toca('[data-tab="look"]'); await toca('.colors button >> nth=0'); await toca(p.locator('.icons button[title="fuego llama"], .icons button[title*="fuego"]').first()); k = primera(await leer()); const mio = [k.label, k.color, k.svg].join();
+      await toca('[data-tab="what"]'); await toca('#f-change'); await elige('media:play_pause'); k = primera(await leer()); ck(mio === 'Mi nombre,#E5484D,flame' && [k.label, k.color, k.svg].join() === mio && k.action.key === 'play_pause', 'lo que has puesto tú, se queda', [mio, k.label, k.color, k.svg].join(' '));
+      if (movil) { await cierra(); await toca('#undo'); } else await toca('#undo'); k = primera(await leer()); ck(k.action.stop && k.label === 'Mi nombre', 'se deshace de un paso', JSON.stringify(k.action));
+      ck(await p.locator('#sheet.open').count() === (movil ? 0 : 1), movil ? 'y se ve el panel' : 'y la tecla sigue abierta'); if (movil) { await toca('#grid .key'); await p.waitForTimeout(400); }
+      await toca('#f-change'); await toca(p.getByText('Que no haga nada')); k = primera(await leer()); ck(!k.action && await p.locator('.act').count() > 30, 'y puede quedarse sin hacer nada'); await cierra(); ck(await p.locator('#grid .todo').count() === 1, 'la tecla sin terminar lleva una marca');
+    });
+    await caso('doble toque', async () => {
+      await poner([{ name: 'Inicio', keys: [tecla(0)] }, { name: 'Dos', keys: [] }]); await toca('#grid .key'); await p.waitForTimeout(400); await toca(p.locator('.gest button', { hasText: 'Doble toque' })); await p.waitForTimeout(150); ck(await p.locator('[data-act="folder"]').count() === 0 && await p.locator('[data-act="page"]').count() === 1, 'en el doble toque se ofrece lo que vale para él');
+      await elige('text'); await p.locator('#f-text').fill('hola'); let k = primera(await leer()); ck(k.action.key === 'next' && k.action.doble.text === 'hola' && k.label === 'T0' && k.icon === '⭐', 'se elige su acción sin cambiar el aspecto de la tecla', JSON.stringify(k.action));
+      await toca(p.locator('.gest button', { hasText: 'Mantener' })); await elige('page'); k = primera(await leer()); ck(k.action.mantener.to === 2, 'y la de mantener', JSON.stringify(k.action.mantener)); await toca(p.locator('.now button', { hasText: 'Quitar' })); k = primera(await leer()); ck(!k.action.mantener && k.action.doble, 'que se puede quitar');
+      await toca(p.locator('.gest button', { hasText: 'Un toque' })); await toca('#f-change'); await elige('timer:countdown'); await toca(p.locator('#sheetBody .chip', { hasText: '10' })); k = primera(await leer()); ck(k.action.seconds === 600 && k.action.doble.text === 'hola' && await p.locator('.gest button').count() === 2, 'un temporizador guarda el doble toque; mantenerlo ya lo reinicia', JSON.stringify(k.action));
+      ck(await p.locator('#stage .num').innerText() === '10:00', 'y la tecla enseña el tiempo', await p.locator('#stage .num').innerText()); await cierra();
+    });
+    await caso('varias acciones', async () => {
+      await poner([{ name: 'Inicio', keys: [] }]); await toca(p.locator('.slot').first()); await p.waitForTimeout(400); await elige('multi'); await toca(p.getByText('Añadir un paso', { exact: true })); ck(await p.locator('[data-act="multi"], [data-act="page"], [data-act="clock"]').count() === 0, 'en los pasos se ofrece lo que vale para ellos');
+      await elige('text'); ck(await p.locator('#f-text').isVisible(), 'un paso al que le falta algo se abre para decirlo'); await p.locator('#f-text').fill('uno'); await toca('#sheetLeft'); await toca(p.getByText('Añadir una espera')); await toca(p.locator('.steps .stepper button').last()); await toca(p.getByText('Añadir un paso', { exact: true })); await elige('media:mute');
+      let a = primera(await leer()).action.actions; ck(JSON.stringify(a.map(x => x.text || x.ms || x.key)) === '["uno",750,"mute"]', 'pasos y esperas, en orden', JSON.stringify(a)); await toca(p.locator('.steps button[title="Subir"]').last()); await toca(p.locator('.steps button[title="Quitar"]').first()); a = primera(await leer()).action.actions; ck(JSON.stringify(a.map(x => x.text || x.ms || x.key)) === '["mute",750]', 'se ordenan y se quitan', JSON.stringify(a));
+      await toca(p.locator('.steps button', { hasText: 'Editar' })); await toca('#f-change'); await elige('media:next'); a = primera(await leer()).action.actions; ck(a[0].key === 'next' && await p.locator('#sheetTitle').innerText() === 'Paso 1', 'y se cambian', JSON.stringify(a)); await entero('un paso'); await cierra();
+    });
+    await caso('carpetas', async () => {
+      await poner([{ name: 'Inicio', keys: [] }]); await toca(p.locator('.slot').first()); await p.waitForTimeout(400); await elige('folder'); await p.locator('#f-label').fill('Risas'); await toca(p.getByText('Abrirla y llenarla')); await p.waitForTimeout(500);
+      ck(/Risas/.test(await p.locator('#pages').innerText()) && await p.locator('#tip').isVisible(), 'una carpeta nueva se abre vacía y dice qué hacer', (await p.locator('#pages').innerText()).replace(/\s+/g, ' ')); await toca(p.locator('.slot').first()); await p.waitForTimeout(400); await elige('media:next'); await cierra();
+      await toca('#pages .add'); await p.waitForTimeout(400); await p.locator('#s-name').fill('Chistes'); let g = await leer(); ck(g.pages[1].name === 'Chistes' && primera(g).label === 'Chistes', 'cambiar el nombre de la carpeta cambia el de su tecla', primera(g).label); if (movil) await cierra();
+      await toca('#pages .back'); await p.waitForTimeout(600); ck(await p.locator('#grid .minis i').count() === 1, 'y su tecla enseña lo que tiene dentro'); await toca('#grid .key'); await p.waitForTimeout(400); await toca('#f-change'); await elige('media:next'); g = await leer(); const sin = g.pages.length;
+      await toca(p.locator('#toast button', { hasText: 'Deshacer' })); g = await leer(); ck(sin === 1 && g.pages.length === 2 && g.pages[1].keys.length === 1 && primera(g).action.page === 2, 'si deja de ser una carpeta, se avisa y se puede deshacer', sin + ' ' + JSON.stringify(primera(g).action)); if (await p.locator('#sheet.open').count()) await cierra();
+    });
+    await caso('aspecto', async () => {
+      await poner([{ name: 'Inicio', keys: [tecla(0), tecla(2)] }]); await toca('#grid .key >> nth=0'); await p.waitForTimeout(400); await toca('[data-tab="look"]'); await entero('el aspecto'); await toca('.sizemap button >> nth=5'); let k = primera(await leer()); ck(k.w === 2 && k.h === 2, 'el tamaño se elige tocando hasta dónde llega', k.w + '×' + k.h);
+      ck(await p.locator('.sizemap button >> nth=2').isDisabled(), 'sin pisar a otra tecla'); await toca('.sizemap button >> nth=0'); k = primera(await leer()); ck(k.w === 1 && k.h === 1, 'y se vuelve a encoger'); await toca(p.locator('.seg button', { hasText: 'Iconos' })); await p.locator('#f-isearch').fill('cafe'); await toca('.icons button >> nth=0'); k = primera(await leer()); ck(k.svg === 'coffee' && !k.icon, 'los iconos se buscan sin tildes', k.svg);
+      await toca('.colors button >> nth=2'); await p.waitForTimeout(300); const t = primera(await leer()); ck(t.color === '#E2A400' && t.text_color === '#111111' && t.image !== k.image, 'con un color claro, el nombre y el icono pasan a ser negros', t.text_color); await cierra();
+    });
+    await caso('páginas', async () => {
+      await poner([{ name: 'Inicio', keys: [tecla(0, { action: { type: 'page', to: 2 } }), tecla(1, { action: { type: 'folder', page: 3 } })] }, { name: 'Dos', keys: [tecla(3)] }, { name: 'C', folder: true, keys: [] }]);
+      await toca('#pages .add'); let g = await leer(); ck(g.pages.length === 4 && await p.locator('#pages .sel').innerText() === 'Página 3' && await p.locator('#tip').isVisible(), 'una página nueva se abre, y dice qué hacer', g.pages.map(x => x.name).join());
+      if (movil) await toca('#pages .sel'); await p.waitForTimeout(400); await p.locator('#s-name').fill('Juegos'); await entero('la página'); await toca(p.getByText('Antes', { exact: true })); g = await leer(); ck(g.pages.map(x => x.name).join() === 'Inicio,Juegos,C,Dos' && primera(g).action.to === 4 && await p.locator('#pages .sel').innerText().catch(() => '') !== 'Dos', 'se le pone nombre y se cambia de sitio, y las teclas siguen llevando a la suya', g.pages.map(x => x.name).join() + ' ' + JSON.stringify(primera(g).action));
+      await toca(p.getByText('Añadir un programa')); await p.waitForTimeout(400); const l = p.locator((movil ? '#sheet' : '#side') + ' .row.pick'); if (await l.count()) { const n = (await l.first().innerText()).trim(); await toca(l.first()); g = await leer(); ck(g.pages[1].perfil.length === 1 && (await p.locator((movil ? '#sheet' : '#side') + ' .row', { hasText: 'Quitar' }).innerText()).includes(n), 'se abre sola con el programa que se elija, por su nombre', n + ' ' + g.pages[1].perfil); } else ck(/Usa unos segundos/.test(await p.locator(movil ? '#sheet' : '#side').innerText()), 'dice cómo elegir con qué programa se abre sola');
+      await toca('#delPage'); g = await leer(); ck(g.pages.length === 3 && await p.locator('#sheet.open').count() === 0, 'se elimina'); await toca(p.locator('#toast button')); g = await leer(); ck(g.pages.length === 4 && g.pages[1].name === 'Juegos', 'y se recupera desde el aviso', g.pages.map(x => x.name).join());
+    });
+    await caso('con mi OBS', async () => {
+      await poner([{ name: 'Inicio', keys: [] }]); await p.waitForTimeout(2300); await toca(p.getByText('Llenarla con mi OBS')); await p.waitForTimeout(900); const g = await leer(), ks = g.pages[0].keys.map(k => k.label).join(); ck(g.pages.length === 1 && ks === 'Directo,Grabar,Micro,A,Captura,Parar sonidos' && g.pages[0].keys.every(k => k.image), 'una página vacía se llena con lo que hay en OBS', ks);
+    });
+    await caso('nombres largos', async () => {
+      await poner([{ name: 'Inicio', keys: [tecla(0, { label: 'Transmisión en directo' }), tecla(1, { label: 'Una línea\ny otra bastante más larga' }), tecla(2, { label: 'Una palabra', action: { type: 'counter', id: 'c' } }), tecla(3, { label: 'x'.repeat(40) })] }], { cols: 8, rows: 3 });
+      const m = await p.evaluate(() => [...document.querySelectorAll('#grid .lb, #grid .num')].map(e => ({ t: e.textContent, s: parseFloat(getComputedStyle(e).fontSize) / geo.u, no: e.scrollWidth > e.clientWidth + 1 || e.offsetTop < 0 })));
+      ck(m.length === 5 && m.filter(x => x.no).map(x => x.t).join() === 'x'.repeat(40) && m[0].t === 'Transmisión\nen directo' && m[0].s > 10, 'los nombres largos caben enteros en su tecla, en dos líneas si hace falta', JSON.stringify(m.map(x => [x.t, +x.s.toFixed(1), x.no]))); await entero('con teclas pequeñas');
+    });
+    await caso('todo cabe', async () => {
+      await poner([{ name: 'Inicio', keys: [...Array(18).keys()].map(i => tecla(i)) }, { name: 'Una página con nombre largo', keys: [] }, { name: 'Tres', keys: [] }, { name: 'Cuatro', keys: [] }], { cols: 6, rows: 3 }); let ok = await entero('el panel'); await toca('#grid .key >> nth=17'); ok = await entero('una tecla') && ok; await cierra(); await toca('#settingsBtn');
+      for (const s of ['pantalla', 'obs', 'pc', 'act', 'copia', 'movil']) { await toca(`[data-set="${s}"]`); ok = await entero('los ajustes: ' + s) && ok; } ck(ok, movil ? 'nada se sale de la pantalla ni queda bajo sus esquinas redondeadas' : 'nada se sale de la pantalla'); await cierra();
+    });
+    if (movil) await caso('atrás', async () => {
+      await poner([{ name: 'Inicio', keys: [tecla(0, { action: { type: 'multi', actions: [media] } })] }]); const atras = () => p.evaluate(() => sdmBack()), ve = () => p.evaluate(() => [isOpen(), trail.length].join()); await toca('#grid .key'); await p.waitForTimeout(400); await toca(p.locator('.steps button', { hasText: 'Editar' })); await toca('#f-change'); const v = [await ve()]; for (let i = 0; i < 3; i++) { await atras(); v.push(await ve()); } ck(v.join(' ') === 'true,2 true,1 true,0 false,0' && !await atras(), '«Atrás» vuelve de pantalla en pantalla y, al final, sale', v.join(' '));
+      await toca('#settingsBtn'); await p.waitForTimeout(100); ck(await p.locator('#sheet.open').count() === 1, 'el toque que abre los ajustes no los cierra');
+    });
+    else await caso('con el panel a la vista', async () => {
+      await poner([{ name: 'Inicio', keys: [tecla(0), tecla(1)] }]); await toca('.slot >> nth=0'); await toca('#grid .key >> nth=1'); ck(await p.locator('#f-label').inputValue() === 'T1' && await p.locator('#grid .key').count() === 2, 'al tocar otra tecla se pasa a ella, y la que se dejó vacía se quita', await p.locator('#f-label').inputValue());
+      const caja = async l => { const r = await p.locator(l).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; }, a = await caja('#grid .key >> nth=1'), d = await caja('.slot >> nth=-1'); await p.mouse.move(...a); await p.mouse.down(); await p.mouse.move(...d, { steps: 5 }); await p.mouse.up(); const g = await leer(); ck(g.pages[0].keys[1].pos === 7 && await p.locator('#sheet.open').count() === 1, 'se puede mover con la tecla abierta', g.pages[0].keys[1].pos);
+      await p.mouse.click(300, 790); ck(await p.locator('#sheet.open').count() === 0, 'y al tocar fuera, se cierra'); await p.locator('#grid .key').first().focus(); await p.keyboard.press('Enter'); ck(await p.locator('#f-label').inputValue() === 'T0', 'también se abre con el teclado'); await p.keyboard.press('Escape');
+      await toca('#grid .key >> nth=0'); await toca('#f-change'); await elige('hotkey'); await p.locator('#f-capture').click(); await p.keyboard.press('Control+Shift+KeyM'); const k = primera(await leer()); ck(k.action.keys === 'ctrl+shift+m' && k.action.mac === 'cmd+shift+m', 'un atajo se graba pulsándolo', JSON.stringify(k.action));
+      await toca(p.locator('#sheetBody .chip', { hasText: 'Mayús' })); await toca(p.locator('#sheetBody .toggle').first()); const z = primera(await leer()); ck(z.action.keys === 'ctrl+m' && z.action.mac === 'ctrl+m', 'o se monta tocando, con o sin ⌘ en el Mac', JSON.stringify(z.action));
+    });
+    await c.close();
+  }
+  await b.close(); console.log(bad ? 'FALLOS ' + bad : 'TODO CORRECTO'); process.exit(bad ? 1 : 0);
+})().catch(e => { console.log('  ✗ excepción', e.message.slice(0, 500)); process.exit(1); });

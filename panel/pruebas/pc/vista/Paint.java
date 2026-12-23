@@ -2,12 +2,15 @@ package android.graphics;
 public class Paint {
     public enum Align { LEFT, CENTER, RIGHT }
     public enum Style { FILL, STROKE, FILL_AND_STROKE }
+    public enum Cap { BUTT, ROUND, SQUARE }
     private float size = 12; private Shader sh;
     public Paint(int flags) {}
     public void setTextAlign(Align a) {}
     public void setStyle(Style s) {}
-    public void setFakeBoldText(boolean b) {}
-    public void setShadowLayer(float r, float x, float y, int c) {}
+    public void setStrokeCap(Cap c) {}
+    public Xfermode setXfermode(Xfermode x) { return x; }
+    public Xfermode getXfermode() { return null; }
+    public Typeface setTypeface(Typeface t) { return t; }
     public void setColor(int c) {}
     public void setAlpha(int a) {}
     public void setStrokeWidth(float w) { size = w; }

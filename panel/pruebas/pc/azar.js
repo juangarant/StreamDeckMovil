@@ -47,17 +47,18 @@ const revisa = () => {
     { name: 'Dos', keys: [{ pos: 7, label: 'P', action: { type: 'page', to: 1 } }] }, { name: 'C', folder: true, keys: [{ pos: 0, label: 'D', action: { type: 'folder', page: 4 } }] }, { name: 'D', folder: true, keys: [{ pos: 3, label: 'n', action: media }] }] };
   const paso = async () => { const r = azar(100);
     if (r < 55) return p.evaluate(n => { // un botón, casilla o tecla cualquiera de los que se ven
-      const hoja = $('#sheet').classList.contains('open'), l = [...(hoja ? $('#sheet') : document.body).querySelectorAll('button, .key, .slot, .row.pick, input[type=checkbox]')].filter(e => e.offsetParent && !e.disabled && (hoja || !e.closest('#sheet')) && !/Descargar|Restaurar|Elegir…|Elegir sonido|Cambiar$/.test(e.textContent));
+      const hoja = $('#sheet').classList.contains('open'), l = [...(hoja ? $('#sheet') : document.body).querySelectorAll('button, .key, .slot, .row.pick, input[type=checkbox]')].filter(e => e.offsetParent && !e.disabled && (hoja || !e.closest('#sheet')) && !/Descargar|Restaurar|Elegir (un sonido|otro)|Añadir una imagen/.test(e.textContent + e.ariaLabel));
       const e = l[n % l.length]; if (!e) return 'nada'; if (e.matches('.key, .slot')) { const q = e.getBoundingClientRect(), o = { bubbles: true, clientX: q.x + 9, clientY: q.y + 9, pointerId: 1, isPrimary: true, button: 0, pointerType: 'mouse' }; for (const t of ['pointerdown', 'pointerup']) e.dispatchEvent(new PointerEvent(t, o)); }
       e.click(); return `clic «${e.textContent.trim().slice(0, 20)}»`; }, azar(1e6));
-    if (r < 76) return p.evaluate(([n, t]) => { const l = [...document.querySelectorAll('#sheet.open input:not([type=file]):not([type=checkbox]), #sheet.open textarea, #sheet.open select')].filter(e => e.offsetParent), e = l[n % l.length]; if (!e) return 'sin campo';
+    if (r < 76) return p.evaluate(([n, t]) => { const l = [...document.querySelectorAll('#sheet.open input:not([type=file]):not([type=checkbox]), #sheet.open textarea, #sheet.open select, #side input')].filter(e => e.offsetParent), e = l[n % l.length]; if (!e) return 'sin campo';
       if (e.matches('select')) e.selectedIndex = n % e.options.length; else { e.focus(); e.value = t; } for (const v of ['input', 'change']) e.dispatchEvent(new Event(v, { bubbles: true })); return `${e.id || e.type}=${e.value.slice(0, 20)}`; }, [azar(1e6), uno(['', 'Casa', 'ctrl+shift+m', '4455', 'hola «ñ» 😀', 'https://a.es', '<b>x</b>'])]);
     if (r < 84) { const l = await p.locator('#grid > *').all(); if (await p.locator('#sheet.open').count() || !l.length) return 'nada'; const A = await uno(l).boundingBox(), B = await uno(l).boundingBox(); if (!A || !B) return 'nada'; const z = azar(2) ? .5 : .97;
       await p.mouse.move(A.x + A.width * z, A.y + A.height * z); await p.mouse.down(); await p.mouse.move(B.x + B.width / 2, B.y + B.height / 2, { steps: 4 }); await p.mouse.up(); return z > .9 ? 'arrastra la esquina' : 'arrastra'; }
     if (r < 91) { const t = uno(['Control+z', 'Control+y', 'Delete', 'Escape']); await p.keyboard.press(t); return t; }
     if (r < 96) { await p.evaluate(() => closeSheet()); return 'cierra'; }
-    return p.evaluate(([a, d]) => { if (sheetMode === 'key' || sheetMode === 'step') return 'nada'; resizeGrid(a, d); return `cuadrícula de ${a}x${d}`; }, [2 + azar(9), 1 + azar(6)]); };
+    return p.evaluate(([a, d]) => { if (sheetMode === 'key') return 'nada'; resizeGrid(a, d); return `cuadrícula de ${a}x${d}`; }, [2 + azar(9), 1 + azar(6)]); };
   for (const [modo, nombre] of [['?movil=1', 'en el móvil'], ['', 'desde el ordenador']]) {
+    await p.setViewportSize(modo ? { width: 822, height: 393 } : { width: 1200, height: 950 }); // la pantalla del móvil, tumbado, sin la muesca
     await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1' }, data: base }); await abre(modo); const log = []; n = 0; fallo = ''; t0 = Date.now();
     while (Date.now() - t0 < SEG * 1000 && !fallo) { n++; log.push(await paso()); const m = await p.evaluate(`(${revisa})()`); if (m.length || errs.length) fallo = `${[...m, ...errs].slice(0, 3).join(' | ')} (semilla ${SEMILLA}, paso ${n}: ${log.slice(-8).join(' → ')})`; }
     ck(!fallo, `${n} pasos al azar ${nombre}: sin errores y con todo en su sitio`, fallo); errs.length = 0;

@@ -23,8 +23,9 @@ const taller = () => {
     if (q < 58 && k) { const d = azar(cfg.pages.length); return d !== page && !(folderOf(k) && k.action.page - 1 === d) && !dentro(k, d) ? moveToPage(k, d) : undefined; }
     if (q < 62 && k) { const w = 1 + azar(3), h = 1 + azar(2); return k.pos % cols() + w <= cols() && Math.floor(k.pos / cols()) + h <= rows() && !hitKeys(k.pos, w, h, k).length ? change(() => { k.w = w; k.h = h; }) : undefined; }
     if (q < 72 && k) return deleteKey(k);
-    if (q < 78 && k) return setCat(k, folderOf(k) ? 'clock' : 'folder');
-    if (q < 82) return addPage();
+    if (q < 78 && k) return give(k, ACT.get(folderOf(k) ? 'clock' : 'folder'));
+    if (q < 80) return addPage();
+    if (q < 83) return movePage(azar(2) ? 1 : -1);
     if (q < 87) return cfg.pages.filter(p => !p.folder).length > 1 || isFolderPage(page) ? change(() => removePage(page)) : undefined;
     if (q < 90) return resizeGrid(2 + azar(5), 1 + azar(4));
     if (q < 93) { const p = cfg.pages[page], a = p.name, b = nuevo(); return change(() => { for (const e of cfg.pages) if (e.overflow_of === a) e.overflow_of = b; p.name = b; }); }
@@ -145,10 +146,11 @@ const cable = s => { const f = window.fetch, azar = m => { s = (s * 1103515245 +
   await caso('escribir', async () => {
     await poner([{ name: 'Inicio', keys: [tecla(0), tecla(1)] }]); await p.evaluate(() => openKey(cfg.pages[0].keys[0])); await p.locator('#f-label').fill(''); await p.locator('#f-label').click();
     const teclea = p.keyboard.type('un nombre muy largo escrito poco a poco', { delay: 60 }); for (let i = 0; i < 4; i++) { await cambia(q, (c, i) => { c.pages[0].keys[1].label = 'v' + i; }, i); await q.evaluate(() => flush()); await q.waitForTimeout(450); } await teclea;
-    const abierta = await p.locator('#sheet.open').count(), g = nombres(await calma()); ck(abierta === 1 && g === 'Inicio:un nombre muy largo escrito poco a poco@0,v3@1', 'se puede seguir escribiendo en una tecla mientras el otro guarda en otra', abierta + ' ' + g);
+    const abierta = await p.locator('#sheet.open').count(), g = nombres(await calma()), sigue = await p.locator('#sheet.open').count(); ck(abierta === 1 && sigue === 1 && g === 'Inicio:un nombre muy largo escrito poco a poco@0,v3@1', 'se puede seguir escribiendo en una tecla mientras el otro guarda en otra, y no se cierra', [abierta, sigue, g]);
     await p.locator('#f-label').press('End'); await cambia(q, c => { c.pages[0].keys.shift(); }); await q.evaluate(() => flush()); await p.evaluate(() => poll()); const cerrada = await p.locator('#sheet.open').count(); await p.keyboard.type('zz'); const h = nombres(await calma());
     ck(cerrada === 0 && h === 'Inicio:v3@1', 'si el otro quita la tecla que está abierta, se cierra', cerrada + ' ' + h);
-    await p.click('#settingsBtn'); await p.locator('#s-name').fill('Casa'); await cambia(q, c => { c.brightness = .5; c.obs = { host: 'x', port: 1, password: 'secreta' }; }); await q.evaluate(() => flush()); await p.evaluate(() => poll()); await p.locator('#s-name').press('End'); await p.keyboard.type(' 2'); await p.locator('#s-port').press('End'); for (let i = 0; i < 4; i++) await p.keyboard.press('Backspace'); await p.keyboard.type('4456');
+    await p.locator('#s-name').fill('Casa'); await cambia(q, c => { c.brightness = .5; }); await q.evaluate(() => flush()); await p.evaluate(() => poll()); await p.locator('#s-name').press('End'); await p.keyboard.type(' 2'); await p.evaluate(() => { obsMore = true; openSettings('obs'); });
+    await p.locator('#s-port').click(); await cambia(q, c => { c.obs = { host: 'x', port: 1, password: 'secreta' }; }); await q.evaluate(() => flush()); await p.evaluate(() => poll()); await p.locator('#s-port').press('End'); for (let i = 0; i < 4; i++) await p.keyboard.press('Backspace'); await p.keyboard.type('4456');
     const j = await calma(); ck(j && j.pages[0].name === 'Casa 2' && j.brightness === .5 && j.obs.password === 'secreta' && j.obs.port === 4456, 'y en los ajustes abiertos no se pierde nada de ninguno', j && JSON.stringify([j.pages[0].name, j.brightness, j.obs]));
   });
   await caso('respuesta perdida', async () => {  // el móvil guarda, pero el cable se suelta antes de que conteste
@@ -168,7 +170,7 @@ const cable = s => { const f = window.fetch, azar = m => { s = (s * 1103515245 +
   console.log('— Salir del editor en el móvil');
   await caso('salir', async () => {
     await poner([{ name: 'Inicio', keys: [tecla(0)] }]); let falla = true; const listo = () => q.locator('#doneBtn').click(), nombre = async () => (await leer()).pages[0].keys[0].label;
-    await q.route('**/api/config', r => falla && r.request().method() === 'PUT' ? r.abort() : r.continue()); await cambia(q, c => { c.pages[0].keys[0].label = 'Uno'; }); await q.waitForTimeout(400); falla = false; await listo(); await q.waitForFunction(() => window.cerrado); ck(await nombre() === 'Uno', 'si un guardado ha fallado antes, «Listo» lo guarda antes de salir', await nombre());
+    await q.route('**/api/config', r => falla && r.request().method() === 'PUT' ? r.abort() : r.continue()); await cambia(q, c => { c.pages[0].keys[0].label = 'Uno'; }); await q.waitForTimeout(400); falla = false; await listo(); await q.waitForFunction(() => window.cerrado); ck(await nombre() === 'Uno', 'si un guardado ha fallado antes, «Salir» lo guarda antes de salir', await nombre());
     falla = true; await q.evaluate(() => { cerrado = false; }); await cambia(q, c => { c.pages[0].keys[0].label = 'Dos'; }); await listo(); await q.waitForTimeout(700); const c1 = await q.evaluate(() => cerrado), t = await q.locator('#toast').innerText(); await q.waitForTimeout(500); await listo(); await q.waitForTimeout(100);
     ck(!c1 && /No se ha podido guardar/.test(t) && await q.evaluate(() => cerrado), 'si no se puede guardar, lo dice y no sale; tocando otra vez, sí', c1 + ' ' + t); await q.unroute('**/api/config');
     await q.evaluate(() => { cerrado = false; leaving = 0; }); await q.route('**/api/config', async r => { if (r.request().method() === 'PUT') await new Promise(ok => setTimeout(ok, 2500)); await r.continue(); }); await cambia(q, c => { c.pages[0].keys[0].label = 'Tres'; }); await listo(); await q.waitForFunction(() => window.cerrado); const n = await nombre(); await q.unroute('**/api/config');

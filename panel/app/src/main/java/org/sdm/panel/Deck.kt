@@ -31,8 +31,8 @@ class Key(
     companion object { const val BACK = -2 }
 }
 
-/** Estado en vivo que manda el ordenador (p. ej. «grabando»): resalta la tecla y puede cambiar su texto o icono. */
-data class KeyState(val on: Boolean, val label: String?, val icon: String?)
+/** Estado en vivo de una tecla (p. ej. «grabando»): si está encendida, lo que dice en lugar de su nombre, el número que enseña en lugar de su icono y si va tachada (un audio silenciado). */
+data class KeyState(val on: Boolean, val label: String?, val icon: String?, val off: Boolean = false)
 
 class Page(val name: String, val keys: List<Key>, val isFolder: Boolean)
 

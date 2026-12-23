@@ -462,7 +462,7 @@ object Obs {
         fun label(now: Long): String {
             val ms = baseMs + if (paused) 0 else now - at
             val t = ms / 1000
-            return prefix + String.format(Locale.ROOT, "%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
+            return prefix + String.format(Locale.ROOT, "%d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
         }
     }
     val timers = ConcurrentHashMap<String, Timer>()
@@ -688,12 +688,12 @@ object Obs {
                 val d = a.optJSONObject("data") ?: JSONObject()
                 when (a.optString("request")) {
                     "ToggleStream" -> q("GetStreamStatus")?.takeIf { it.optBoolean("outputActive") }?.let {
-                        tm[id] = Timer("EN DIRECTO\n", it.optLong("outputDuration"), SystemClock.elapsedRealtime(), false)
+                        tm[id] = Timer("En directo\n", it.optLong("outputDuration"), SystemClock.elapsedRealtime(), false)
                         out[id] = KeyState(true, null, null)
                     }
                     "ToggleRecord" -> q("GetRecordStatus")?.takeIf { it.optBoolean("outputActive") }?.let {
                         val paused = it.optBoolean("outputPaused")
-                        tm[id] = Timer(if (paused) "⏸ " else "● ", it.optLong("outputDuration"), SystemClock.elapsedRealtime(), paused)
+                        tm[id] = Timer(if (paused) "En pausa\n" else "Grabando\n", it.optLong("outputDuration"), SystemClock.elapsedRealtime(), paused)
                         out[id] = KeyState(true, null, null)
                     }
                     "ToggleRecordPause" -> if (q("GetRecordStatus")?.optBoolean("outputPaused") == true) out[id] = KeyState(true, "En pausa", null)
@@ -701,7 +701,7 @@ object Obs {
                     "ToggleVirtualCam" -> if (q("GetVirtualCamStatus")?.optBoolean("outputActive") == true) out[id] = KeyState(true, null, null)
                     "SetCurrentProgramScene" -> if (q("GetCurrentProgramScene")?.optString("currentProgramSceneName") == d.optString("sceneName")) out[id] = KeyState(true, null, null)
                     "ToggleInputMute" -> if (q("GetInputMute", JSONObject().put("inputName", d.optString("inputName")))?.optBoolean("inputMuted") == true)
-                        out[id] = KeyState(true, "Silenciado", "🔇")
+                        out[id] = KeyState(true, "Silenciado", null, off = true)
                     "ToggleSourceFilter" -> if (q("GetSourceFilter", JSONObject().put("sourceName", d.optString("sourceName")).put("filterName", d.optString("filterName")))?.optBoolean("filterEnabled") == true)
                         out[id] = KeyState(true, null, null)
                     "ToggleStudioMode" -> if (q("GetStudioModeEnabled")?.optBoolean("studioModeEnabled") == true) out[id] = KeyState(true, null, null)
