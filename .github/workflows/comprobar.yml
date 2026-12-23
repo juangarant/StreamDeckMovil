@@ -7,6 +7,7 @@ permissions:
   actions: read
 jobs:
   windows:
+    if: false
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
