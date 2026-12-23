@@ -7,6 +7,7 @@ permissions:
   actions: read
 jobs:
   windows:
+    if: false
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -38,7 +39,6 @@ jobs:
           git diff --stat; cargo test --release --locked cortar; Write-Host "SIN EL ARREGLO: sale con $LASTEXITCODE"
           git checkout src/net.rs; cargo test --release --locked cortar; Write-Host "CON EL ARREGLO: sale con $LASTEXITCODE"; exit 0
   gnome:
-    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

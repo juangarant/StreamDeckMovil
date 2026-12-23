@@ -50,20 +50,16 @@ def write():
 
 
 win = lambda: js("global.get_window_actors().map(a => a.meta_window.get_wm_class() + (a.meta_window.demands_attention ? ' (pide atención)' : ''))")
-def mira(que, *orden, seg=8):
-    write(); t = time.time(); p = subprocess.run(orden, capture_output=True, text=True); d = time.time() - t; antes = None; fin = time.time() + seg
-    print(f"{que}: sale con {p.returncode} en {d:.2f} s {p.stdout.strip()} {p.stderr.strip()[:300]}", flush=True)
-    while time.time() < fin:
-        v = (win(), front())
-        if v != antes: antes = v; print(f"    {time.time() - t:5.2f} s ventanas {v[0]} · delante «{v[1]}»", flush=True)
-        time.sleep(.05)
-sh("gnome-extensions", "disable", "sdm-ventana@streamdeckmovil"); time.sleep(1); print("extensiones:", sh("gnome-extensions", "list", "--enabled"), "GLib", GLib.MAJOR_VERSION, GLib.MINOR_VERSION, flush=True)
-D = "/usr/share/applications/"
-for v in range(2):
-    for a in ("org.gnome.clocks", "org.gnome.Calculator", "org.gnome.Nautilus", "firefox"):
-        mira(f"gio launch {a}", "gio", "launch", D + a + ".desktop"); 
-    mira("gtk-launch clocks", "gtk-launch", "org.gnome.clocks"); mira("xdg-open web", "xdg-open", "http://127.0.0.2:7880/"); mira("xdg-open carpeta", "xdg-open", "/usr")
-    subprocess.run("pgrep -af 'clocks|nautilus|calculator'; pkill -f gnome-clocks; pkill -x nautilus; pkill -f gnome-calculator; pkill -x firefox", shell=True); time.sleep(2)
-print("con SDM, sin la extensión:"); apps = {os.path.basename(a["id"]): a["id"] for a in ph.ask(t="apps")[0]["apps"]}
-for a in ("org.gnome.clocks.desktop", "org.gnome.Calculator.desktop"): write(); print(a, ph.ask(t="open", app=apps[a])[0], flush=True); time.sleep(5); print("   ", win(), front(), flush=True)
-print(logtext()[-800:]); shell.terminate(); os._exit(0)
+def mira(que, *orden, app="clocks", seg=5):
+    write(); t = time.time(); p = subprocess.Popen(orden, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try: r = f"sale con {p.wait(1.5)} en {time.time() - t:.2f} s"
+    except subprocess.TimeoutExpired: r = "sigue abierto"
+    ok = wait(lambda: any(app in x.lower() for x in win()), seg); print(f"  {'SE ABRE' if ok else 'NO SALE'} {que}: {r} · {time.time() - t:.2f} s · {win()} · delante «{front()}»", flush=True)
+    sh("pkill", "-f", "gnome-clocks"); sh("pkill", "-x", "nautilus"); sh("pkill", "-f", "gnome-calculator"); time.sleep(1.2)
+sh("gnome-extensions", "disable", "sdm-ventana@streamdeckmovil"); time.sleep(1); print("GLib", GLib.MAJOR_VERSION, GLib.MINOR_VERSION, sh("dbus-daemon", "--version").splitlines()[0], flush=True)
+D = "/usr/share/applications/"; os.system(f"grep -l '^DBusActivatable=true' {D}*.desktop")
+for v in range(3):
+    mira("gio launch clocks", "gio", "launch", D + "org.gnome.clocks.desktop"); mira("gtk-launch clocks", "gtk-launch", "org.gnome.clocks")
+    mira("D-Bus Activate clocks", "gdbus", "call", "--session", "--dest", "org.gnome.clocks", "--object-path", "/org/gnome/clocks", "--method", "org.freedesktop.Application.Activate", "{}")
+    mira("gio launch calculator", "gio", "launch", D + "org.gnome.Calculator.desktop", app="calculator"); mira("xdg-open carpeta", "xdg-open", "/usr", app="nautilus"); mira("gio launch nautilus", "gio", "launch", D + "org.gnome.Nautilus.desktop", app="nautilus")
+shell.terminate(); os._exit(0)
