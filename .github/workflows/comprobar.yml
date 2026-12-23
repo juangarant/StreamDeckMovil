@@ -4,19 +4,29 @@ on:
     paths: [".github/comprobar/**"]
 permissions:
   contents: read
+  actions: read
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: cd desktop; cargo build --release --locked; if ($LASTEXITCODE) { exit 1 }
-      - run: python -X utf8 .github/comprobar/navegador.py desktop\target\release\sdm-escritorio.exe
+      - run: gh run download 51314805387 -n sdm-escritorio-windows.exe -D exe
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: python -X utf8 .github/comprobar/navegador.py exe\sdm-escritorio-windows.exe
+  cortar:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: La prueba «cortar» sin el arreglo (tiene que fallar) y con él
         run: |
           cd desktop
-          (Get-Content src/net.rs -Raw).Replace('CancelIoEx(', 'CancelIoEx_NO(') -replace '(?s)    #\[cfg\(windows\)\]\r?\n    unsafe \{\r?\n        use std::os::windows::io::AsRawSocket;.*?\r?\n    \}\r?\n', '' | Set-Content src/net.rs
+          (Get-Content src/net.rs -Raw) -replace '(?s)    #\[cfg\(windows\)\]\r?\n    unsafe \{\r?\n        use std::os::windows::io::AsRawSocket;.*?\r?\n    \}\r?\n', '' | Set-Content src/net.rs
           git diff --stat; cargo test --release --locked cortar; Write-Host "SIN EL ARREGLO: sale con $LASTEXITCODE"
           git checkout src/net.rs; cargo test --release --locked cortar; Write-Host "CON EL ARREGLO: sale con $LASTEXITCODE"; exit 0

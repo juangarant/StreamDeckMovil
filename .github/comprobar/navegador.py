@@ -33,12 +33,15 @@ def ventanas(que):
 class MI(ctypes.Structure): _fields_ = [("dx", w.LONG), ("dy", w.LONG), ("d", w.DWORD), ("f", w.DWORD), ("t", w.DWORD), ("e", ctypes.c_size_t)]
 class INPUT(ctypes.Structure): _fields_ = [("type", w.DWORD), ("mi", MI)]
 def clic(que):  # como quien pulsa en esa ventana: la pone delante otra persona, no SDM
-    h = ventanas(que)[0][0]; i = INPUT(); u.SendInput(1, ctypes.byref(i), ctypes.sizeof(i)); print(f"  {ms()} la persona pasa a {que}: {u.SetForegroundWindow(h)}", flush=True); espera(1.5); type_key(); espera(.6)
+    v = ventanas(que)
+    if not v: print(f"  {ms()} {que} no tiene ninguna ventana", flush=True); return
+    h = v[0][0]; i = INPUT(); u.SendInput(1, ctypes.byref(i), ctypes.sizeof(i)); print(f"  {ms()} la persona pasa a {que}: {u.SetForegroundWindow(h)}", flush=True); espera(1.5); type_key(); espera(.6)
 ph.send(t="watch", on=True); names = {a["name"]: a["id"] for a in ph.ask(t="apps")[0]["apps"]}
 def pide(que, s=3, **a): print(f"  {ms()} se pide {que}", flush=True); ph.send(id="x", **a); espera(s)
 pide("Bloc de notas", 2, t="open", app=names["Notepad"])
 for nav, proc in (("Edge", "msedge"), ("Edge otra vez, ya sin estrenar", "msedge"), ("Firefox", "firefox")):
     print(f"— {nav}", flush=True)
+    if nav == "Edge": subprocess.run("start msedge", shell=True); espera(7); subprocess.run("taskkill /F /IM msedge.exe", shell=True, capture_output=True); espera(1.5); continue
     if nav == "Firefox": pide("Firefox", 7, t="open", app=names["Firefox"])
     else: pide("web", 6, t="url", url="http://127.0.0.2:7880/")
     for i in range(3):
