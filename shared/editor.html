@@ -604,6 +604,9 @@ function normalize(c) {
     }
   });
   naming(c);
+  // Las páginas extra (lo que no cabía en otra) dicen de cuál son por su «id»; las de antes, por su nombre.
+  const homes = c.pages.filter(p => p.overflow_of === undefined);
+  for (const p of c.pages) if (p.overflow_of !== undefined && !homes.some(q => q.id === p.overflow_of)) { const q = homes.find(q => (q.name || "") === p.overflow_of); if (q) p.overflow_of = q.id; }
   return c;
 }
 // Cada página y cada tecla llevan un nombre propio («id»): así, al juntar los cambios de dos editores, se sabe cuál es cuál
@@ -1082,8 +1085,8 @@ function startTab(e, el) {
     to = at; while (to + 1 < tabs.length && r > mid(to + 1)) to++; while (to <= at && to > 0 && l < mid(to - 1)) to--;
     tabs.forEach((t, i) => { t.style.transform = i === at ? `translateX(${d}px) scale(1.06)` : i > at && i <= to ? `translateX(${-room}px)` : i < at && i >= to ? `translateX(${room}px)` : ""; });
   };
-  const roll = () => { // cerca de un borde, la barra se desliza sola
-    const b = seg.getBoundingClientRect(), v = x < b.left + 44 ? x - b.left - 44 : x > b.right - 44 ? x - b.right + 44 : 0;
+  const roll = () => { // al llevarla a un borde, la barra se desliza sola
+    const b = seg.getBoundingClientRect(), v = x < Math.min(b.left + 44, x0 - 6) ? x - b.left - 44 : x > Math.max(b.right - 44, x0 + 6) ? x - b.right + 44 : 0;
     if (v) { seg.scrollLeft += Math.max(-44, Math.min(44, v)) / 4; draw(); }
     if (el.isConnected) frame = requestAnimationFrame(roll);
   };
@@ -1745,11 +1748,10 @@ function drawSide() {
 }
 function pageParts() {
   const p = cfg.pages[page], alone = !p.folder && cfg.pages.filter(q => !q.folder).length < 2;
-  const extras = cfg.pages.filter(q => q.overflow_of !== undefined && q.overflow_of === (p.name || "")).map(q => q.id); // sus páginas extra (lo que no cabía) van con su nombre
   return [field("Nombre", h("input", { id: "s-name", class: "field", type: "text", value: p.name || "", maxlength: 24, autocomplete: "off", oninput: e => change(() => {
       const p = cfg.pages[page], key = p.folder && cfg.pages.flatMap(q => q.keys).find(k => folderOf(k) === p), name = e.target.value;
       if (key && (key.label || "Carpeta") === p.name) key.label = name;
-      p.name = name; for (const q of cfg.pages) if (extras.includes(q.id)) q.overflow_of = name; }, "pname") })),
+      p.name = name; }, "pname") })),
     ...(p.folder ? [] : profileParts(p)),
     !alone ? h("div", { class: "btns", style: "margin-top:24px" }, button(p.folder ? "Eliminar la carpeta" : "Eliminar la página", () => {
       const n = p.keys.length; change(() => removePage(page)); closeSheet(true); toast(`Se ha eliminado «${p.name}»${n ? ` con ${n} tecla${n === 1 ? "" : "s"}` : ""}`, ["Deshacer", undo]);
@@ -1794,9 +1796,15 @@ function remapGrid(nc, nr) {
   const rc = k => k.orig_r !== undefined ? [k.orig_r, k.orig_c] : [Math.floor(k.pos / oc), k.pos % oc];
   const fits = (r, c, w, h) => c + w <= nc && r + h <= nr;
   // 1) Recoge todas las teclas de cada página «de verdad», incluidas las que se fueron a páginas extra.
-  // (Si la página de origen ya no está, la extra pasa a ser una página como las demás.)
-  const isHome = p => p.overflow_of === undefined, homeOf = p => cfg.pages.find(x => isHome(x) && (x.name || "") === p.overflow_of);
+  // (Si la página de origen ya no está, la extra pasa a ser una página como las demás. También si con sus teclas volviera a
+  // una carpeta la que la abre: quedaría dentro de sí misma, sin forma de entrar.)
+  const isHome = p => p.overflow_of === undefined, homeOf = p => cfg.pages.find(x => isHome(x) && x.id === p.overflow_of);
   for (const p of cfg.pages) if (!isHome(p) && !homeOf(p)) delete p.overflow_of;
+  for (;;) {
+    const seen = new Set(), walk = p => { if (!p || seen.has(p)) return; seen.add(p); for (const q of cfg.pages) if (q === p || homeOf(q) === p) for (const k of q.keys) walk(folderOf(k)); };
+    for (const p of cfg.pages) if (isHome(p) && !p.folder) walk(p);
+    const stuck = cfg.pages.find(p => !isHome(p) && !seen.has(homeOf(p))); if (!stuck) break; delete stuck.overflow_of;
+  }
   const homes = cfg.pages.filter(isHome);
   const pool = new Map(homes.map(p => [p, []]));
   for (const p of cfg.pages) for (const k of p.keys) {
@@ -1828,7 +1836,7 @@ function remapGrid(nc, nr) {
     p.keys = kept;
     for (let i = 0, n = 2; i < extra.length; i += nc * nr, n++) {
       const chunk = extra.slice(i, i + nc * nr); chunk.forEach((k, j) => { k.pos = j; });
-      extraPages.push({ name: `${p.name || "Página"} ${n}`, overflow_of: p.name || "", keys: chunk });
+      extraPages.push({ name: `${p.name || "Página"} ${n}`, overflow_of: p.id, keys: chunk });
       report.push(`${chunk.length} de «${p.name}»`);
     }
   }

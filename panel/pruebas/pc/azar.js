@@ -4,7 +4,7 @@
 const nav = require('./navegador');
 const U = 'http://127.0.0.1:7880/', SEMILLA = +process.env.SEMILLA || 1, SEG = +process.env.SEG || 12; let mal = 0;
 const ck = (ok, t, x) => { console.log((ok ? '  ✓ ' : '  ✗ ') + t + (ok ? '' : '  ' + x)); if (!ok) mal++; };
-let x = SEMILLA * 7919 + 13; const azar = n => { x = (x * 1103515245 + 12345) & 0x7fffffff; return Math.floor(x / 0x7fffffff * n); }, uno = l => l[azar(l.length)], varios = (n, f) => Array.from({ length: azar(n) }, f);
+let d; const empieza = parte => { d = nav.dado(SEMILLA * 7919 + parte); }, azar = n => d(n), uno = l => l[azar(l.length)], varios = (n, f) => Array.from({ length: azar(n) }, f);
 
 // ---- Datos sin sentido
 const TEXTOS = ['', 'a', 'ñ😀', 'ctrl+c', '+', 'x'.repeat(300), '<img src=x onerror="window.ajeno=1">', 'back', '#zzz', 'red', 'data:image/png;base64,AAAA', '-1', 'null', '__proto__', 'constructor', 'lock', 'ToggleInputMute'];
@@ -28,7 +28,8 @@ const revisa = () => {
   cfg.pages.forEach((p, i) => { if (p.folder && abren[i] !== 1) m.push(`carpeta «${p.name}» con ${abren[i] || 0} teclas que la abren`); });
   const ve = document.querySelectorAll('#grid .key').length, hay = keys().length, lado = $('#side #s-name'), q = cfg.pages[page]; if (ve !== hay && !(isOpen() && !wide.matches)) m.push(`en pantalla hay ${ve} teclas de ${hay}`);
   if (wide.matches && !isOpen() && (!lado || lado.value !== (q.name || '') || !!$('#side #delPage') !== (!!q.folder || cfg.pages.filter(p => !p.folder).length > 1))) m.push('al lado no está la página que se ve');
-  adopt(JSON.parse(una)); if (JSON.stringify(cfg) !== una) m.push('volver a leerla la cambia'); cfg = ahora; if (window.ajeno) m.push('se ejecuta código de un texto'); return m; };
+  const que = (a, b, d) => { if (JSON.stringify(a) === JSON.stringify(b)) return ''; if (!isObj(a) || !isObj(b)) return `${d}: ${JSON.stringify(a)} → ${JSON.stringify(b)}`.slice(0, 300); return Object.keys({ ...a, ...b }).map(n => que(a[n], b[n], d + '.' + n)).find(x => x) || d + ': otro orden'; };
+  adopt(JSON.parse(una)); if (JSON.stringify(cfg) !== una) m.push('volver a leerla la cambia: ' + que(JSON.parse(una), JSON.parse(JSON.stringify(cfg)), 'cfg')); cfg = ahora; if (window.ajeno) m.push('se ejecuta código de un texto'); return m; };
 
 (async () => {
   const b = await nav.abre(), c = await b.newContext({ viewport: { width: 1200, height: 950 } }), p = await c.newPage(), errs = [];
@@ -37,7 +38,7 @@ const revisa = () => {
   await c.addInitScript(() => { const f = Element.prototype.setPointerCapture; Element.prototype.setPointerCapture = function (id) { try { f.call(this, id); } catch {} }; });
   const abre = async modo => { await p.goto(U + modo); await p.waitForFunction(() => loaded); };
 
-  await p.route('**/api/config', r => r.request().method() === 'PUT' ? r.fulfill({ json: { ok: true } }) : r.continue()); await abre('?movil=1'); let n = 0, fallo = '', t0 = Date.now();
+  empieza(0); await p.route('**/api/config', r => r.request().method() === 'PUT' ? r.fulfill({ json: { ok: true } }) : r.continue()); await abre('?movil=1'); let n = 0, fallo = '', t0 = Date.now();
   while (Date.now() - t0 < SEG * 500 && !fallo) { n++; const dato = JSON.stringify(configuracion());
     const m = await p.evaluate(([dato, revisa]) => { try { closeSheet(true); adopt(JSON.parse(dato)); page = firstMain(); past = []; future = []; render(); const m = eval(revisa)(); if (m.length) return m;
       cfg.pages.forEach((q, i) => { page = i; render(); for (const k of [...q.keys].slice(0, 2)) { openKey(k); closeSheet(true); } }); page = firstMain(); openSettings(); closeSheet(true); resizeGrid(3, 2); resizeGrid(6, 3); return eval(revisa)(); } catch (e) { return [(e.stack || e.message).split('\n').slice(0, 4).join(' ')]; } }, [dato, `(${revisa})`]);
@@ -63,7 +64,8 @@ const revisa = () => {
     return p.evaluate(([a, d]) => { if (sheetMode === 'key') return 'nada'; resizeGrid(a, d); return `cuadrícula de ${a}x${d}`; }, [2 + azar(9), 1 + azar(6)]); };
   for (const [modo, nombre] of [['?movil=1', 'en el móvil'], ['', 'desde el ordenador']]) {
     await p.setViewportSize(modo ? { width: 822, height: 393 } : { width: 1200, height: 950 }); // la pantalla del móvil, tumbado, sin la muesca
-    await p.goto('about:blank'); await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1' }, data: base }); await abre(modo); const log = [], v = await p.evaluate(() => cfg.pages.map(q => q.name).join()); if (v !== 'Inicio,Dos,C,D') ck(false, 'empieza con la configuración de la prueba', v); n = 0; fallo = ''; t0 = Date.now();
+    await p.goto('about:blank'); await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1' }, data: base }); await abre(modo); const log = [], v = await p.evaluate(() => cfg.pages.map(q => q.name).join()); empieza(modo ? 1 : 2); // cada parte, siempre igual con la misma semilla
+    if (v !== 'Inicio,Dos,C,D') ck(false, 'empieza con la configuración de la prueba', v); n = 0; fallo = ''; t0 = Date.now();
     while (Date.now() - t0 < SEG * 1000 && !fallo) { n++; log.push(await paso()); const m = await p.evaluate(`(${revisa})()`); if (m.length || errs.length) fallo = `${[...m, ...errs].slice(0, 3).join(' | ')} (semilla ${SEMILLA}, paso ${n}: ${log.slice(-8).join(' → ')})`; }
     ck(!fallo, `${n} pasos al azar ${nombre}: sin errores y con todo en su sitio`, fallo); errs.length = 0;
     await p.evaluate(() => closeSheet()); await p.waitForTimeout(1500); const ig = await p.evaluate(async () => JSON.stringify(await (await fetch('/api/config')).json()) === JSON.stringify(cfg)); ck(ig || fallo, 'y lo guardado en el móvil es lo que se ve');

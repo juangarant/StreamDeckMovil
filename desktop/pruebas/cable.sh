@@ -30,6 +30,7 @@ PY
   pkill -x sdm-escritorio; sleep 1; n=$(grep -c SALUDO /tmp/movil.log)
   sudo ip link set sdm0 address 02:5d:4d:00:00:09; sleep 1; ver "otra red con la misma dirección (no es el móvil)" "$NO"
   HOME=$H "$H/.local/bin/sdm-escritorio" & sleep 5; pkill -x sdm-escritorio; [ "$(grep -c SALUDO /tmp/movil.log)" = "$n" ] && echo "  ✓ y no le habla" || { echo "  ✗ habla con un desconocido"; bad=1; }
-  sudo pkill -f /tmp/movil.py; sudo ip netns del movil
+  # La tarjeta, a mano: con una conexión a medio cerrar, la red «movil» y su tarjeta pueden tardar minutos en irse solas.
+  sudo pkill -f /tmp/movil.py; sudo ip link del sdm0; sudo ip netns del movil
 fi
 exit $bad

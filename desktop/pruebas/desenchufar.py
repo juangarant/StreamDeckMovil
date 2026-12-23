@@ -15,7 +15,7 @@ elif SYS == "mac": LOG = Path.home() / "Library/Application Support/SDM/sdm.log"
 else: env["HOME"] = tempfile.mkdtemp(); env.pop("XDG_DATA_HOME", None); LOG = Path(env["HOME"]) / ".local/share/sdm/sdm.log"
 def check(ok, what, extra=""):
     global bad; bad += not ok; print(("  ✓ " if ok else "  ✗ ") + what + (f"  [{extra}]" if extra != "" else ""), flush=True); return ok
-def sh(*a): return subprocess.run((["sudo"] if SYS != "windows" and os.geteuid() else []) + list(a), capture_output=True, text=True, encoding="utf-8", errors="replace")
+def sh(*lines): return "".join(subprocess.run((["sudo"] if os.geteuid() else []) + l.split(), capture_output=True, text=True, encoding="utf-8", errors="replace").stderr for l in lines) # lo que haya salido mal
 def ps(t): return subprocess.run(["powershell", "-NoProfile", "-Command", t], capture_output=True, text=True, encoding="utf-8", errors="replace")
 def said(what): return LOG.read_text(encoding="utf-8", errors="replace").count(what) if LOG.exists() else 0
 def until(f, limit):
@@ -25,15 +25,14 @@ def until(f, limit):
         time.sleep(0.02)
     return round((time.perf_counter() - t) * 1000)
 
-# El móvil simulado y la app están en el mismo ordenador: la dirección del móvil es la de la propia tarjeta. (En Linux, la de
-# la prueba anterior puede tardar un instante en irse del todo.)
+# El móvil simulado y la app están en el mismo ordenador: la dirección del móvil es la de la propia tarjeta.
 def plug():
-    if SYS == "linux": until(lambda: sh("ip", "link", "add", "sdm0", "address", "02:5d:4d:00:00:02", "type", "veth", "peer", "name", "sdm1").returncode == 0, 10); sh("ip", "addr", "add", "192.168.77.1/24", "dev", "sdm0"); sh("ip", "link", "set", "sdm1", "up"); return sh("ip", "link", "set", "sdm0", "up").stderr
-    if SYS == "mac": sh("ifconfig", "feth0", "create"); sh("ifconfig", "feth0", "ether", "02:5d:4d:00:00:02"); return sh("ifconfig", "feth0", "inet", "192.168.77.1/24", "up").stderr
+    if SYS == "linux": return sh("ip link add sdm0 address 02:5d:4d:00:00:02 type veth peer name sdm1", "ip addr add 192.168.77.1/24 dev sdm0", "ip link set sdm1 up", "ip link set sdm0 up")
+    if SYS == "mac": return sh("ifconfig feth0 create", "ifconfig feth0 ether 02:5d:4d:00:00:02", "ifconfig feth0 inet 192.168.77.1/24 up")
     return ps("$ErrorActionPreference='Stop'; if (-not (Get-VMSwitch -Name sdm -ErrorAction Ignore)) { New-VMSwitch -Name sdm -SwitchType Internal | Out-Null }; Add-VMNetworkAdapter -ManagementOS -SwitchName sdm -Name movil -StaticMacAddress '025D4D000002'; Start-Sleep 2; New-NetIPAddress -InterfaceAlias 'vEthernet (movil)' -IPAddress 192.168.77.1 -PrefixLength 24 | Out-Null").stderr
 def unplug():
-    if SYS == "linux": sh("ip", "link", "del", "sdm0")
-    elif SYS == "mac": sh("ifconfig", "feth0", "destroy")
+    if SYS == "linux": sh("ip link del sdm0")
+    elif SYS == "mac": sh("ifconfig feth0 destroy")
     else: ps("Remove-VMNetworkAdapter -ManagementOS -Name movil")
 def seen(): return "02:5d:4d:00:00:02 192.168.77.1" in subprocess.run([APP, "--red"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
 

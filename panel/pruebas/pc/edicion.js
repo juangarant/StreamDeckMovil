@@ -101,11 +101,13 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   if (N === 'chromium') await caso('ordenar las páginas con el dedo', async () => {
     const c2 = await b.newContext({ viewport: { width: 822, height: 393 }, hasTouch: true }), q = await c2.newPage(), s = await c2.newCDPSession(q), dedo = (t, x, y) => s.send('Input.dispatchTouchEvent', { type: 'touch' + t, touchPoints: t === 'End' ? [] : [{ x, y }] });
     const centro = async t => { const r = await q.locator('#pages [data-page]', { hasText: t }).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; }, barra = () => q.evaluate(() => Math.round($('#pages').scrollLeft)), orden = () => q.evaluate(() => cfg.pages.map(p => p.name.slice(7)).join(' ')), vista = () => q.locator('#pages .sel').innerText();
-    const desliza = async (x, y, x2, espera, fin = 0) => { await dedo('Start', x, y); await q.waitForTimeout(espera); for (let i = 1; i <= 8; i++) { await dedo('Move', x + (x2 - x) * i / 8, y + 2); await q.waitForTimeout(16); } await q.waitForTimeout(fin); await dedo('End'); await q.waitForTimeout(350); };
+    let quieta; const desliza = async (x, y, x2, espera, alFinal) => { await dedo('Start', x, y); await q.waitForTimeout(espera); quieta = await barra(); for (let i = 1; i <= 8; i++) { await dedo('Move', x + (x2 - x) * i / 8, y + 2); await q.waitForTimeout(16); } if (alFinal) await q.waitForFunction(() => { const s = $('#pages'); return s.scrollLeft > s.scrollWidth - s.clientWidth - 2; }, null, { timeout: 15000 }).catch(() => {}); await dedo('End'); await q.waitForTimeout(350); };
     const abre = async n => { await poner(Array.from({ length: n }, (_, i) => ({ name: 'Página ' + (i + 1), keys: [] }))); await q.goto(U + '?movil=1'); await q.waitForSelector('.slot'); await q.waitForTimeout(150); };
     await abre(12); let [x, y] = await centro('Página 5'); await desliza(x, y, x - 200, 0); const corrida = await barra(); ck(corrida > 60 && await orden() === '1 2 3 4 5 6 7 8 9 10 11 12' && await vista() === 'Página 1', 'con muchas páginas, pasar el dedo desliza la barra y no mueve ninguna', corrida + ' · ' + await orden());
-    [x, y] = await centro('Página 6'); const [x2] = await centro('Página 4'); await desliza(x, y, x2, 400); ck(await orden() === '1 2 3 6 4 5 7 8 9 10 11 12' && await barra() === corrida && await vista() === 'Página 1', 'al mantenerla pulsada, se arrastra ella y no la barra', await orden() + ' · ' + await barra());
-    [x, y] = await centro('Página 4'); const b0 = await q.locator('#pages').boundingBox(); await desliza(x, y, b0.x + b0.width - 8, 400, 1500); ck(await orden() === '1 2 3 6 5 7 8 9 10 11 12 4' && await barra() > corrida, 'y llevándola al borde, la barra corre hasta el final', await orden() + ' · ' + await barra());
+    [x, y] = await centro('Página 7'); const [x2] = await centro('Página 5'); await desliza(x, y, x2, 400); ck(await orden() === '1 2 3 4 7 5 6 8 9 10 11 12' && await barra() === corrida && await vista() === 'Página 1', 'al mantenerla pulsada, se arrastra ella y no la barra', await orden() + ' · ' + await barra());
+    const antes = await q.evaluate(() => { const s = $('#pages'), r = s.querySelector('[data-page="3"]').getBoundingClientRect(); s.scrollLeft += r.left + r.width / 2 - s.getBoundingClientRect().left - 30; return Math.round(s.scrollLeft); }); // «Página 4», pegada al borde
+    [x, y] = await centro('Página 4'); const b0 = await q.locator('#pages').boundingBox(); await desliza(x, y, b0.x + b0.width - 8, 700, true); ck(quieta === antes, 'al levantar una que está junto al borde, la barra no se mueve', antes + ' ' + quieta);
+    ck(await orden() === '1 2 3 7 5 6 8 9 10 11 12 4' && await barra() > corrida, 'y llevándola al otro, la barra corre hasta el final', await orden() + ' · ' + await barra());
     [x, y] = await centro('Página 11'); await dedo('Start', x, y); await dedo('End'); await q.waitForTimeout(200); ck(await vista() === 'Página 11', 'un toque la abre', await vista());
     await abre(3); [x, y] = await centro('Página 1'); const [x3] = await centro('Página 3'); await desliza(x, y, x3, 0); ck(await orden() === '2 3 1' && await vista() === 'Página 1' && await q.locator('#sheet.open').count() === 0, 'con pocas, basta con arrastrarla', await orden());
     await c2.close();
@@ -128,6 +130,21 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     await poner([{ name: 'Inicio', keys: [...Array(8).keys()].map(i => tecla(i, media())) }, { name: 'Dos', keys: [tecla(0, { type: 'page', to: 3 })] }]);
     await p.evaluate(() => { resizeGrid(3, 2); change(() => { cfg.pages[2].name = 'Más'; }); resizeGrid(2, 2); }); g = await leer();
     ck(g.pages.map(x => x.name + ':' + x.keys.length).join() === 'Inicio:4,Dos:1,Más:4' && g.pages[1].keys[0].action.to === 3, 'y las teclas que llevan a la página extra siguen llevando a ella', JSON.stringify(g.pages[1].keys[0]));
+  });
+
+  await caso('cuadrícula: cada tecla vuelve a la suya', async () => {
+    const T = (...n) => n.map((l, i) => tecla(i, Array.isArray(l) ? carpeta(l[1]) : media(), { label: Array.isArray(l) ? l[0] : l })), hojas = g => g.pages.map(q => `${q.name}${q.folder ? '*' : ''}[${q.keys.map(k => k.label).join(' ')}]`).join(' '), tres = { cols: 3, rows: 1 };
+    const igual = async (que, bien) => { const g = await leer(); ck(hojas(g) === bien && await p.evaluate(() => { const a = JSON.stringify(cfg); adopt(JSON.parse(a)); return JSON.stringify(cfg) === a; }), que, hojas(g)); };
+    await poner([{ name: 'Casa', keys: T('x', 'y', 'z') }, { name: 'Casa', keys: T('a', 'b', 'c') }], tres);
+    await p.evaluate(() => { resizeGrid(2, 1); movePage(1, 0); resizeGrid(3, 1); }); await igual('con dos páginas que se llaman igual, y aunque se cambien de orden', 'Casa[a b c] Casa[x y z]');
+    await poner([{ name: 'Casa', folder: true, keys: T('a') }, { name: 'Casa', keys: T('x', 'y', ['Casa', 1]) }], tres);
+    await p.evaluate(() => { resizeGrid(2, 1); resizeGrid(3, 1); }); await igual('o una página y una carpeta', 'Casa*[a] Casa[x y Casa]');
+    await poner([{ name: 'Casa', keys: T('x', 'y') }, { name: 'Casa 2', overflow_of: 'Casa', keys: [tecla(0, media(), { label: 'z', orig_r: 0, orig_c: 2, orig_w: 1, orig_h: 1 })] }], { cols: 2, rows: 1 });
+    await p.evaluate(() => resizeGrid(3, 1)); await igual('también lo que se guardó con las versiones de antes', 'Casa[x y z]');
+    await poner([{ name: 'Inicio', keys: T(['C', 2], 'x') }, { name: 'C', folder: true, keys: T('a', 'b', 'c') }], tres);
+    await p.evaluate(() => { resizeGrid(2, 1); moveToPage(cfg.pages[0].keys[0], 2); resizeGrid(4, 2); }); await igual('la tecla que abre una carpeta no acaba dentro de ella', 'Inicio[x] C*[a b] C 2[c C]');
+    await poner([{ name: 'Inicio', keys: T(['C', 2]) }, { name: 'C', folder: true, keys: T('a', 'b', ['D', 3]) }, { name: 'D', folder: true, keys: T('d', 'e', 'f') }], tres);
+    await p.evaluate(() => { resizeGrid(2, 1); moveToPage(cfg.pages[0].keys[0], cfg.pages.findIndex(q => q.name === 'D 2')); resizeGrid(4, 2); }); await igual('ni dentro de otra que está en ella', 'Inicio[] C*[a b] D*[d e f C] C 2[D]');
   });
 
   await caso('elegir página', async () => {

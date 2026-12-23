@@ -1,7 +1,7 @@
 // Dos editores a la vez (el del móvil y el del ordenador), o editar con el cable suelto: ninguno pisa al otro.
 // Primero, casos concretos; después, al azar: miles de cambios en los dos lados que hay que juntar, y dos navegadores de
-// verdad con cortes de cable. Al fallar dice la semilla:  SEMILLA=7 SEG=60 node dos.js
-const { N, abre } = require('./navegador');
+// verdad con cortes de cable. Al fallar dice la semilla:  SEMILLA=7 SEG=60 CASO=juntar node dos.js
+const { N, dado, abre } = require('./navegador');
 const U = 'http://127.0.0.1:7880/', SEMILLA = +process.env.SEMILLA || 1, SEG = +process.env.SEG || 12; let bad = 0;
 const ck = (ok, w, x = '') => { console.log((ok ? '  ✓ ' : '  ✗ ') + w + (x !== '' && !ok ? '  [' + x + ']' : '')); if (!ok) bad++; };
 const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
@@ -9,7 +9,7 @@ const tecla = (pos, mas = {}) => ({ pos, label: 'T' + pos, icon: '⭐', color: '
 
 // ---- Se ejecuta en la página: cambios al azar con las funciones del propio editor, y juntarlos.
 const taller = () => {
-  let x = 1, n = 0; const azar = m => { x = (x * 1103515245 + 12345) & 0x7fffffff; return Math.floor(x / 0x7fffffff * m); }, uno = l => l[azar(l.length)], nuevo = () => 'n' + (++n);
+  let d = dado(1), n = 0; const azar = m => d(m), uno = l => l[azar(l.length)], nuevo = () => 'n' + (++n);
   const copia = o => JSON.parse(JSON.stringify(o)), en = f => { const p = cfg.pages.findIndex(f); return p < 0 ? firstMain() : p; };
   const accion = d => uno([() => ({ type: 'media', key: nuevo() }), () => ({ type: 'hotkey', keys: nuevo() }), () => ({ type: 'page', to: azar(4) ? 1 + uno([...cfg.pages.keys()].filter(i => !cfg.pages[i].folder)) : 'back' }), () => d ? { type: 'clock' } : { type: 'multi', actions: [accion(1), accion(1)] }, () => d ? { type: 'clock' } : { ...media(), doble: accion(1) }])();
   const media = () => ({ type: 'media', key: 'next' }), libres = () => { const o = occupied(); return [...Array(cols() * rows()).keys()].filter(i => !o.has(i)); };
@@ -27,9 +27,9 @@ const taller = () => {
     if (q < 80) return addPage();
     if (q < 83) return movePage(page, azar(cfg.pages.filter(p => !p.folder).length));
     if (q < 87) return cfg.pages.filter(p => !p.folder).length > 1 || isFolderPage(page) ? change(() => removePage(page)) : undefined;
-    if (q < 90) return resizeGrid(2 + azar(5), 1 + azar(4));
-    if (q < 93) { const p = cfg.pages[page], a = p.name, b = nuevo(); return change(() => { for (const e of cfg.pages) if (e.overflow_of === a) e.overflow_of = b; p.name = b; }); }
-    if (q < 95) return change(() => { cfg.mis_iconos = [nuevo(), ...(cfg.mis_iconos || [])]; if (azar(2)) cfg.mis_iconos.splice(azar(3), 1); });
+    if (q < 91) return azar(2) ? resizeGrid(2 + azar(5), 1 + azar(4)) : resizeGrid(1 + azar(2), 1 + azar(2)); // a menudo, tan pequeña que no caben todas
+    if (q < 94) return change(() => { cfg.pages[page].name = azar(3) ? 'Casa' : nuevo(); }); // también con nombres repetidos
+    if (q < 96) return change(() => { cfg.mis_iconos = [nuevo(), ...(cfg.mis_iconos || [])]; if (azar(2)) cfg.mis_iconos.splice(azar(3), 1); });
     if (q < 97) return change(() => { cfg.obs = { ...cfg.obs, [uno(['password', 'host'])]: nuevo() }; });
     if (q < 98) return change(() => { cfg.pages[page].perfil = [...(cfg.pages[page].perfil || []), nuevo()]; });
     return change(() => { cfg.brightness = (1 + azar(9)) / 10; });
@@ -49,12 +49,13 @@ const taller = () => {
   const junta = (base, theirs) => {
     const B = pieces(base), M = pieces(cfg), T = pieces(theirs), m = []; let mueve = 0; const f = remapGrid; remapGrid = (...a) => { mueve++; return f(...a); };
     if (![M, T].some(S => S.order.some(id => !S.pages.get(id).folder))) m.push('¿sin páginas?'); const antes = new Map(cfg.pages.flatMap(p => [p, ...p.keys]).map(o => [o.id, o])); merge(base, theirs); remapGrid = f; const R = pieces(cfg), igual = (a, b) => same(a, b);
+    const tocada = (S, id, ya = new Set()) => { if (ya.has(id)) return false; ya.add(id); return !igual(S.pages.get(id), B.pages.get(id)) || [...S.keys].some(([n, k]) => k.place.page === id && (!igual(k, B.keys.get(n)) || !!k.action && k.action.type === 'folder' && tocada(S, k.action.page, ya))); };
     for (const id of new Set([...M.keys.keys(), ...T.keys.keys()])) { const b = B.keys.get(id), y = M.keys.get(id), z = T.keys.get(id), r = R.keys.get(id);
-      if (!y || !z) { const q = y || z, vuelve = !R.keys.has(id) ? 0 : 1; if (!igual(q, b) && !vuelve) m.push(`se pierde «${q.label}», que ${b ? 'había cambiado' : 'era nueva'}`); if (igual(q, b) && vuelve && B.pages.has(q.place.page) && M.pages.has(q.place.page) && T.pages.has(q.place.page)) m.push(`vuelve «${q.label}», que se había quitado`); if (!vuelve) continue; if (r.label !== q.label) m.push(`«${q.label}» cambia de nombre`); continue; }
+      if (!y || !z) { const q = y || z, vuelve = !R.keys.has(id) ? 0 : 1; if (!igual(q, b) && !vuelve) m.push(`se pierde «${q.label}», que ${b ? 'había cambiado' : 'era nueva'}`); if (igual(q, b) && vuelve && !(q.action && q.action.type === 'folder' && tocada(y ? M : T, q.action.page)) && B.pages.has(q.place.page) && M.pages.has(q.place.page) && T.pages.has(q.place.page)) m.push(`vuelve «${q.label}», que se había quitado`); if (!vuelve) continue; if (r.label !== q.label) m.push(`«${q.label}» cambia de nombre`); continue; }
       if (!r) { m.push(`se pierde «${y.label}», que está en los dos`); continue; }
       for (const u of ['label', 'look', 'action', 'place']) { const mio = !igual(y[u], b && b[u]), suyo = !igual(z[u], b && b[u]), q = mio || !suyo ? y[u] : z[u]; if (igual(r[u], q)) continue;
         if (u === 'place' && (mueve || M.top.cols !== T.top.cols || M.top.rows !== T.top.rows)) continue; // ha habido que buscarle sitio
-        if (u === 'action') { let quita = 0; const vale = relink({ type: 'multi', actions: [q || {}] }, v => R.pages.has(v) || typeof v === 'number' ? v : void quita++); if (quita && (igual(vale.actions[0], r[u]) || !r[u])) continue; if (q ? q.type === 'folder' && !r[u] : r[u].type === 'folder') continue; } // llevaba a una página que ha quitado el otro, o su carpeta ha vuelto
+        if (u === 'action') { let quita = 0; const vale = relink({ type: 'multi', actions: [q || {}] }, v => R.pages.has(v) || typeof v === 'number' ? v : void quita++); if (quita && (igual(vale.actions[0], r[u]) || !r[u] || !vale.actions.length && r[u].type === 'folder')) continue; if (q ? q.type === 'folder' && !r[u] : r[u].type === 'folder') continue; } // llevaba a una página que ha quitado el otro, o su carpeta ha vuelto
         m.push(`${u} de «${y.label}»: ${JSON.stringify(r[u])} y no ${JSON.stringify(q)}`); } }
     for (const id of new Set([...M.order, ...T.order])) { const y = M.pages.get(id), z = T.pages.get(id), b = B.pages.get(id), r = R.pages.get(id); if (!b && !r && !(y || z).overflow_of) m.push(`se pierde la página nueva «${(y || z).name}»`); if (y && z && !r && !mueve) m.push(`se pierde la página «${y.name}»`); if (r && y && z) { const q = igual(y.name, b && b.name) ? z.name : y.name; if (r.name !== q) m.push(`la página «${q}» se llama «${r.name}»`); } }
     for (const p of cfg.pages) for (const o of [p, ...p.keys]) if (antes.has(o.id) && antes.get(o.id) !== o) m.push('ha cambiado de objeto'); // lo abierto en pantalla dejaría de valer
@@ -63,15 +64,15 @@ const taller = () => {
     if (!R.order.some(id => M.pages.has(id) || T.pages.has(id))) m.push('no queda ninguna página');
     return [...m, ...revisa()];
   };
-  return window.T = { semilla: s => { x = s * 7919 + 13; }, azar, cambio, revisa, junta, copia };
+  return window.T = { semilla: s => { d = dado(s * 7919); }, azar, cambio, revisa, junta, copia };
 };
 // El cable, también en la página: a veces lo que se manda no llega, a veces llega y se pierde la respuesta, y a veces todo tarda.
-const cable = s => { const f = window.fetch, azar = m => { s = (s * 1103515245 + 12345) & 0x7fffffff; return Math.floor(s / 0x7fffffff * m); }; window.mal = 0;
+const cable = s => { const f = window.fetch, azar = dado(s * 104729); window.mal = 0;
   window.fetch = async (...a) => { const corta = azar(100) < mal, llega = mal === 100 || azar(2); if (azar(4) === 0) await new Promise(ok => setTimeout(ok, azar(60))); if (corta && !llega) throw new TypeError('cable'); const r = await f(...a); if (corta) throw new TypeError('cable'); return r; }; };
 
 (async () => {
   const b = await abre(), errs = []; const nuevo = async movil => {
-    const c = await b.newContext({ viewport: { width: 1200, height: 950 } }); if (movil) await c.addInitScript(() => { window.SDM = { close() { window.cerrado = true; }, page() {} }; });
+    const c = await b.newContext({ viewport: { width: 1200, height: 950 } }); await c.addInitScript(`window.dado = ${dado}`); if (movil) await c.addInitScript(() => { window.SDM = { close() { window.cerrado = true; }, page() {} }; });
     const p = await c.newPage(); p.on('pageerror', e => errs.push((e.stack || e.message).split('\n').slice(0, 3).join(' '))); p.on('dialog', d => d.accept()); return p; };
   const p = await nuevo(false), q = await nuevo(true); // p: el ordenador; q: el móvil
   const manda = (data, mas = {}) => p.request.put(U + 'api/config', { headers: { 'X-SDM': '1', ...mas }, data }), leer = async () => (await p.request.get(U + 'api/config')).json();
@@ -80,7 +81,7 @@ const cable = s => { const f = window.fetch, azar = m => { s = (s * 1103515245 +
   const corta = x => x.route('**/api/**', r => r.abort()), suelta = x => x.unroute('**/api/**');
   // Los dos guardan lo suyo y ven lo del otro.
   const calma = async () => { for (let i = 0; i < 40; i++) { for (const x of [q, p]) await x.evaluate(async () => { await flush(); await poll(); }); const g = await leer(), r = await Promise.all([p, q].map(x => x.evaluate(g => !dirty && !saving && cfg.saved === g.saved && same(pieces(cfg), pieces(g)), g))); if (r[0] && r[1]) return g; await p.waitForTimeout(60); } return null; };
-  const caso = async (nombre, fn) => { try { await fn(); } catch (e) { ck(false, nombre, e.message.split('\n')[0].slice(0, 300)); } if (errs.length) ck(false, nombre + ': sin errores', errs.splice(0)[0]); };
+  const caso = async (nombre, fn) => { if (process.env.CASO && process.env.CASO !== nombre) return; try { await fn(); } catch (e) { ck(false, nombre, e.message.split('\n')[0].slice(0, 300)); } if (errs.length) ck(false, nombre + ': sin errores', errs.splice(0)[0]); };
   const nombres = g => g ? g.pages.map(x => x.name + ':' + x.keys.map(k => k.label + '@' + k.pos).join(',')).join(' ') : 'no se ponen de acuerdo';
   const cambia = (x, f, a) => x.evaluate(([f, a]) => change(() => eval(f)(cfg, a)), [`(${f})`, a]);
 
@@ -199,7 +200,7 @@ const cable = s => { const f = window.fetch, azar = m => { s = (s * 1103515245 +
     ck(!r.m.length, `${r.n} veces, cambios al azar en los dos sitios: al juntarlos no se pierde nada y todo queda en su sitio`, `semilla ${SEMILLA}, vez ${r.n}: ${r.m.slice(0, 3).join(' | ')} con ${(r.dato || '').slice(0, +process.env.LARGO || 1500)}`);
   });
   await caso('dos navegadores', async () => {
-    await poner([{ name: 'Inicio', keys: [tecla(0), tecla(1), tecla(5, { w: 2 })] }]); let x = SEMILLA * 104729 + 7; const azar = m => { x = (x * 1103515245 + 12345) & 0x7fffffff; return Math.floor(x / 0x7fffffff * m); };
+    await poner([{ name: 'Inicio', keys: [tecla(0), tecla(1), tecla(5, { w: 2 })] }]); const azar = dado(SEMILLA * 15485863);
     for (const e of [p, q]) await e.evaluate(([t, c, s]) => { eval(t)(); T.semilla(s); eval(c)(s); }, [`(${taller})`, `(${cable})`, SEMILLA + (e === p ? 0 : 5000)]);
     await p.evaluate(() => { save(); return flush(); }); // si en la primera tanda no cambia nada, en el móvil ya está como la dejan los editores
     const cortes = m => Promise.all([p, q].map(e => e.evaluate(m => { mal = m; }, m)));
