@@ -87,9 +87,23 @@ http_("PUT", "/api/config", json.dumps({**cfg, "pages": [{"name": "Página A", "
 sh(tab[0]); time.sleep(1); shot("gestos.png"); got = []  # a la primera página
 for c in ("input tap 250 250", "input tap 250 250; input tap 250 250", "input swipe 250 250 252 250 900", "input tap 700 250; sleep 1; input tap 250 250"): sh(c); time.sleep(1.5); got.append(count())
 check(got == [1, 11, 111, 111], "cada gesto hace lo suyo, y en otra página no hace nada", got)
+pa, pb = ({"id": i, "name": f"Página {n}", "keys": [{"pos": 0, "label": n, "action": more(s)}]} for i, n, s in (("pa", "A", 1000), ("pb", "B", 5000)))
+http_("PUT", "/api/config", json.dumps({**cfg, "pages": [pa, pb]})); time.sleep(1.5); sh(tab[1]); time.sleep(0.8); n = count(); http_("PUT", "/api/config", json.dumps({**cfg, "pages": [pb, pa]})); time.sleep(1.5); sh("input tap 250 250"); time.sleep(1)
+check(count() - n == 5000, "si desde el ordenador se cambian las páginas de orden, el panel sigue en la misma", count() - n)
 http_("PUT", "/api/config", json.dumps(cfg)); time.sleep(2)
 
-print("— Editor en el móvil"); tap(200, H - 30); time.sleep(6); shot("editor.png"); f = sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"); check("EditorActivity" in f, "se abre", f[:120]); sh("input keyevent 4"); time.sleep(2); check("MainActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "y vuelve al panel")
+def where(t):  # el centro de lo que se llama «t» en la pantalla
+    for _ in range(5):
+        x = sh("uiautomator dump /sdcard/v.xml >/dev/null; cat /sdcard/v.xml")
+        for n in re.findall(r"<node [^>]*>", x):
+            if f'text="{t}"' in n or f'content-desc="{t}"' in n: a = [int(v) for v in re.findall(r"\d+", re.search(r'bounds="([^"]*)"', n)[1])]; return (a[0] + a[2]) // 2, (a[1] + a[3]) // 2
+        time.sleep(1)
+names = lambda: [p["name"][-1] for p in json.loads(http_("GET", "/api/config")[1])["pages"]]
+print("— Editor en el móvil"); tap(200, H - 30); time.sleep(6); shot("editor.png"); f = sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"); check("EditorActivity" in f, "se abre", f[:120])
+a, b = where("Página A"), where("Página B"); check(a and b and a[0] < b[0], "se ven sus pestañas", (a, b))
+if a and b:  # mantener pulsada la primera y llevarla detrás de la segunda, con un dedo
+    sh(f"input draganddrop {a[0]} {a[1]} {b[0] + 40} {b[1]} 500"); time.sleep(1.5); shot("editor-paginas.png"); check(names() == ["B", "A"], "manteniendo pulsada una página y arrastrándola, cambia de sitio", names()); f = sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'")
+if "EditorActivity" in f: sh("input keyevent 4"); time.sleep(2); check("MainActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "y vuelve al panel")
 
 print("— Con iconos, carpeta, reloj y nombres largos")
 k = lambda pos, label, icon, color, action, **m: {"pos": pos, "label": label, "icon": icon, "color": color, "action": action, **m}

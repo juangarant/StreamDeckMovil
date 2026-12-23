@@ -46,7 +46,7 @@ small { display: block; font-size: 13px; font-weight: 400; line-height: 1.35; co
 header { display: flex; align-items: center; gap: 2px; height: 48px; padding: 0 12px; flex: none; }
 .app header { padding: 0 max(6px, calc(var(--esq) * .42)); }
 .brand { display: none; }
-.pages { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 3px; }
+.pages { display: flex; align-items: center; align-self: stretch; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 0 3px; }
 .pages::-webkit-scrollbar { display: none; }
 .pages button { flex: none; display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: 18px; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .pages button:hover { color: var(--text); }
@@ -55,6 +55,9 @@ header { display: flex; align-items: center; gap: 2px; height: 48px; padding: 0 
 .pages .add { width: 36px; padding: 0; justify-content: center; }
 .pages .add .i { width: 19px; height: 19px; }
 .pages .droptab { background: var(--fill); color: #fff !important; }
+.pages [data-page] { position: relative; transition: transform .16s cubic-bezier(.2,.8,.2,1); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.pages .lifted { z-index: 1; cursor: grabbing; transition: none; box-shadow: 0 2px 9px rgba(0,0,0,.4); }
+.pages .lifted:not(.sel) { background: var(--card2); color: var(--text); }
 .pages .here { display: flex; align-items: center; gap: 8px; padding: 0 6px; font-weight: 650; }
 .link { display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 13.5px; color: var(--muted); white-space: nowrap; }
 .link > i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
@@ -317,7 +320,7 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
 <main>
   <section class="table" id="table">
     <div class="deck" id="deck"><div class="grid" id="grid"></div><div class="tip" id="tip" hidden></div></div>
-    <p class="hint" id="hint">Toca una tecla para cambiarla. Arrástrala para moverla, también a la pestaña de otra página.</p>
+    <p class="hint" id="hint">Toca una tecla para cambiarla. Arrástrala para moverla, también a la pestaña de otra página. Las páginas se ordenan igual: arrastra su pestaña.</p>
   </section>
   <aside class="side" id="side"></aside>
   <section class="sheet" id="sheet">
@@ -719,7 +722,7 @@ function merge(base, theirs) {
 // Trae lo que tiene el móvil y lo junta con lo de aquí. Devuelve si queda algo de aquí por guardar; null: no ha podido ser.
 async function pull(ok = () => true) {
   const was = synced, c = await api("GET", "/api/config").catch(() => null);
-  if (!c || c.error || synced !== was || !ok() || $(".key.lifted")) return null; // con una tecla en el aire, en la próxima vuelta
+  if (!c || c.error || synced !== was || !ok() || $(".lifted")) return null; // con una tecla o una página en el aire, en la próxima vuelta
   const mine = cfg, at = page; adopt(c); const theirs = cfg, now = { saved: version(c), text: JSON.stringify(cfg) }; cfg = mine; page = at;
   const T = pieces(theirs); let base = JSON.parse(synced.text), clash = false;
   if (lost && same(pieces(JSON.parse(lost)), T)) base = theirs; // lo que se mandó sí llegó
@@ -771,7 +774,7 @@ async function send() {
     if (!r.changed) return r;
     // Ha cambiado en otro sitio: se juntan los cambios y se vuelve a mandar.
     const left = await pull();
-    if (left === null) { if ($(".key.lifted")) return {}; break; }
+    if (left === null) { if ($(".lifted")) return {}; break; }
     if (!left) return { ok: true };
   }
   return { error: "el móvil no está conectado. Se guardará al volver a enchufarlo" };
@@ -801,7 +804,7 @@ async function status() {
     if (!loaded) await load();
     if (dirty && !saving && !saveTimer) flush();
     // ¿Ha cambiado en otro sitio (el móvil, otro navegador)? Se pone al día.
-    const calm = () => !dirty && !saving && !$(".key.lifted");
+    const calm = () => !dirty && !saving && !$(".lifted");
     if (s.saved !== undefined && s.saved !== synced.saved && calm() && await pull(calm)) save();
     if ("detected" in s) detected = s.detected;
     if (s.update) { const was = JSON.stringify(updInfo); updInfo = s.update; if (was !== JSON.stringify(updInfo) && sheetMode === "settings") stale = true; }
@@ -832,12 +835,13 @@ function remember(keepFuture) {
   naming(cfg, true); const snap = JSON.stringify(cfg); past.push(snap); pastChars += snap.length; if (!keepFuture) future = [];
   while (past.length > 1 && (past.length > 200 || pastChars > 25e6)) pastChars -= past.shift().length;
 }
-function undo() { if (!past.length) return; future.push(JSON.stringify(cfg)); const prev = past.pop(); pastChars -= prev.length; cfg = JSON.parse(prev); lastTag = null; afterRestore(); toast("Deshecho"); }
-function redo() { if (!future.length) return; remember(true); cfg = JSON.parse(future.pop()); lastTag = null; afterRestore(); toast("Rehecho"); }
+function undo() { if (!past.length) return; future.push(JSON.stringify(cfg)); const prev = past.pop(); pastChars -= prev.length; restore(prev); toast("Deshecho"); }
+function redo() { if (!future.length) return; remember(true); restore(future.pop()); toast("Rehecho"); }
 // Con sitio para verlo todo, la tecla que se estaba cambiando sigue abierta.
-function afterRestore() {
-  const id = wide.matches && sheetMode === "key" && editing && editing.id, was = sheetMode, on = tab;
-  editing = null; if (!cfg.pages[page]) page = firstMain();
+function restore(text) {
+  const id = wide.matches && sheetMode === "key" && editing && editing.id, was = sheetMode, on = tab, at = (cfg.pages[page] || {}).id;
+  cfg = JSON.parse(text); lastTag = null; editing = null;
+  const i = cfg.pages.findIndex(p => p.id === at); if (i >= 0) page = i; else if (!cfg.pages[page]) page = firstMain(); // la que se ve sigue siendo la misma
   const k = id && keys().find(x => x.id === id);
   if (was === "settings" && wide.matches) { render(); drawSettings(true); }
   else { shut(true); if (k && !isBlank(k)) { openKey(k); tab = on; drawKeySheet(); } else render(); }
@@ -994,8 +998,16 @@ function render() {
       h("span", { class: "here" }, icon("folder-open"), cfg.pages[page].name || "Carpeta"), h("button", { class: "add", title: "Cambiar el nombre de la carpeta o eliminarla", "aria-label": "Opciones de la carpeta", onclick: openPage }, icon("ellipsis")));
   } else {
     const main = cfg.pages.map((p, i) => i).filter(i => !isFolderPage(i));
-    seg.replaceChildren(...main.map(i => h("button", { class: i === page ? "sel" : "", "data-page": i, title: i === page ? "Nombre y opciones de esta página" : null,
-      onclick: () => { if (i === page && !isOpen()) openPage(); else goPage(i); } }, cfg.pages[i].name || `Página ${i + 1}`, i === page ? icon("pencil") : null)),
+    seg.replaceChildren(...main.map((i, n) => {
+      const b = h("button", { class: i === page ? "sel" : "", "data-page": i, title: i === page ? "Nombre y opciones de esta página" : null,
+        onclick: () => { if (i === page && !isOpen()) openPage(); else goPage(i); } }, cfg.pages[i].name || `Página ${i + 1}`, i === page ? icon("pencil") : null);
+      b.addEventListener("pointerdown", e => startTab(e, b));
+      b.addEventListener("keydown", e => { // con el teclado, Alt y las flechas
+        if (!e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+        e.preventDefault(); const c = movePage(i, n + (e.key === "ArrowLeft" ? -1 : 1)); if (c !== undefined) $(`[data-page="${c}"]`, seg).focus();
+      });
+      return b;
+    }),
       h("button", { class: "add", title: "Nueva página", "aria-label": "Nueva página", onclick: addPage }, icon("plus")));
   }
   $("#undo").disabled = !past.length; $("#redo").disabled = !future.length;
@@ -1058,6 +1070,41 @@ function startDrag(e, k, el) {
   };
   el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
 }
+// Las páginas se ordenan como las teclas: se mantiene pulsada su pestaña y se arrastra. Si hay tantas que la barra se desliza,
+// un dedo que se mueve sin esperar la está deslizando.
+function startTab(e, el) {
+  const seg = $("#pages"), tabs = [...seg.querySelectorAll("[data-page]")], at = tabs.indexOf(el);
+  if (e.button !== 0 || tabs.length < 2 || $(".lifted", seg)) return;
+  const box = tabs.map(t => [t.offsetLeft, t.offsetLeft + t.offsetWidth]), mid = i => (box[i][0] + box[i][1]) / 2, room = box[1][0] - box[0][1] + box[at][1] - box[at][0]; // lo que ocupa la suya, con su hueco
+  const slides = seg.scrollWidth > seg.clientWidth, x0 = e.clientX, s0 = seg.scrollLeft; let x = x0, far = 0, to = at, lifted = false, frame = 0;
+  const draw = () => {
+    const d = Math.max(box[0][0] - box[at][0] - 6, Math.min(x - x0 + seg.scrollLeft - s0, box[tabs.length - 1][1] - box[at][1] + 6)), l = box[at][0] + d, r = box[at][1] + d;
+    to = at; while (to + 1 < tabs.length && r > mid(to + 1)) to++; while (to <= at && to > 0 && l < mid(to - 1)) to--;
+    tabs.forEach((t, i) => { t.style.transform = i === at ? `translateX(${d}px) scale(1.06)` : i > at && i <= to ? `translateX(${-room}px)` : i < at && i >= to ? `translateX(${room}px)` : ""; });
+  };
+  const roll = () => { // cerca de un borde, la barra se desliza sola
+    const b = seg.getBoundingClientRect(), v = x < b.left + 44 ? x - b.left - 44 : x > b.right - 44 ? x - b.right + 44 : 0;
+    if (v) { seg.scrollLeft += Math.max(-44, Math.min(44, v)) / 4; draw(); }
+    if (el.isConnected) frame = requestAnimationFrame(roll);
+  };
+  const lift = () => { clearTimeout(hold); lifted = true; el.classList.add("lifted"); if (navigator.vibrate) navigator.vibrate(10); draw(); if (slides) roll(); };
+  const move = ev => {
+    x = ev.clientX; far = Math.max(far, Math.abs(x - x0));
+    if (lifted) draw(); else if (far > 6) { if (slides && ev.pointerType !== "mouse") stop(); else lift(); }
+  };
+  const stop = () => { clearTimeout(hold); cancelAnimationFrame(frame); el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); };
+  const up = ev => {
+    stop(); if (!lifted) return; // un toque: lo recoge el clic
+    if (far > 15 || to !== at) { const no = c => { c.stopPropagation(); c.preventDefault(); }; addEventListener("click", no, true); setTimeout(() => removeEventListener("click", no, true)); } // al soltarla no se abre
+    const centre = t => { const r = t.getBoundingClientRect(); return r.left + r.width / 2; }, from = centre(el), now = ev.type === "pointerup" && to !== at ? movePage(+el.dataset.page, to) : undefined;
+    el.classList.remove("lifted"); for (const t of tabs) t.style.transform = "";
+    const n = now === undefined ? null : $(`[data-page="${now}"]`, seg); if (n) n.animate([{ transform: `translateX(${from - centre(n)}px) scale(1.06)` }, { transform: "none" }], { duration: still.matches ? 0 : 160, easing: "ease-out" });
+  };
+  const hold = setTimeout(lift, 300);
+  el.setPointerCapture(e.pointerId); el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+}
+// Con una página en el aire, el dedo no desliza la barra ni abre el menú del navegador.
+for (const t of ["touchmove", "contextmenu"]) $("#pages").addEventListener(t, e => { if ($(".lifted", $("#pages"))) e.preventDefault(); }, { passive: false });
 // Mueve una tecla a otra página (al primer hueco donde quepa; si no cabe, a 1×1 en cualquier hueco).
 function moveToPage(k, dest) {
   if (editing) { shut(true); render(); }
@@ -1697,28 +1744,30 @@ function drawSide() {
   el.dataset.of = p.id;
 }
 function pageParts() {
-  const p = cfg.pages[page], main = cfg.pages.map((q, i) => i).filter(i => !isFolderPage(i)), at = main.indexOf(page);
+  const p = cfg.pages[page], alone = !p.folder && cfg.pages.filter(q => !q.folder).length < 2;
   const extras = cfg.pages.filter(q => q.overflow_of !== undefined && q.overflow_of === (p.name || "")).map(q => q.id); // sus páginas extra (lo que no cabía) van con su nombre
   return [field("Nombre", h("input", { id: "s-name", class: "field", type: "text", value: p.name || "", maxlength: 24, autocomplete: "off", oninput: e => change(() => {
       const p = cfg.pages[page], key = p.folder && cfg.pages.flatMap(q => q.keys).find(k => folderOf(k) === p), name = e.target.value;
       if (key && (key.label || "Carpeta") === p.name) key.label = name;
       p.name = name; for (const q of cfg.pages) if (extras.includes(q.id)) q.overflow_of = name; }, "pname") })),
     ...(p.folder ? [] : profileParts(p)),
-    ...(at >= 0 && main.length > 1 ? [h("h3", {}, "Orden de las pestañas"), h("div", { class: "btns", style: "margin-top:0" },
-      button("Antes", () => movePage(-1), { ic: "arrow-left", off: at === 0 }), button("Después", () => movePage(1), { ic: "arrow-right", off: at === main.length - 1 }))] : []),
-    p.folder || main.length > 1 ? h("div", { class: "btns", style: "margin-top:24px" }, button(p.folder ? "Eliminar la carpeta" : "Eliminar la página", () => {
+    !alone ? h("div", { class: "btns", style: "margin-top:24px" }, button(p.folder ? "Eliminar la carpeta" : "Eliminar la página", () => {
       const n = p.keys.length; change(() => removePage(page)); closeSheet(true); toast(`Se ha eliminado «${p.name}»${n ? ` con ${n} tecla${n === 1 ? "" : "s"}` : ""}`, ["Deshacer", undo]);
     }, { ic: "trash-2", cls: "btn danger", id: "delPage" })) : null].filter(Boolean);
 }
 const redrawPage = () => { if (sheetMode === "page") drawPage(true); else drawSide(); };
-// Cambia la página de sitio con la de al lado. Lo que lleva a una página guarda su número: se corrige.
-function movePage(dir) {
-  const main = cfg.pages.map((p, i) => i).filter(i => !isFolderPage(i)), a = page, b = main[main.indexOf(a) + dir]; if (b === undefined) return;
+// Pone la página «i» en el puesto «to» de las pestañas (las carpetas no tienen) y devuelve su número nuevo. Lo que lleva a una
+// página guarda su número: se corrige.
+function movePage(i, to) {
+  const main = cfg.pages.map((p, j) => j).filter(j => !isFolderPage(j)), seq = main.filter(j => j !== i); if (seq.length === main.length || main[to] === undefined || main[to] === i) return;
+  seq.splice(to, 0, i); const was = cfg.pages.slice(), now = new Map(seq.map((j, n) => [j, main[n]])), moved = j => now.has(j) ? now.get(j) : j;
   change(() => {
-    [cfg.pages[a], cfg.pages[b]] = [cfg.pages[b], cfg.pages[a]]; page = b;
-    for (const p of cfg.pages) for (const k of p.keys) eachAction(k, x => { const f = pageField(x); if (f) x[f] = x[f] === a + 1 ? b + 1 : x[f] === b + 1 ? a + 1 : x[f]; });
+    for (const [a, b] of now) cfg.pages[b] = was[a];
+    page = moved(page);
+    for (const p of cfg.pages) for (const k of p.keys) eachAction(k, x => { const f = pageField(x); if (f) x[f] = moved(x[f] - 1) + 1; });
   });
-  redrawPage();
+  if (editing) drawKeySheet(true); // puede enseñar la lista de páginas
+  return main[to];
 }
 // Perfil automático: la página se muestra sola al usar ciertas apps del ordenador (como los perfiles de Elgato).
 const appName = id => (cfg.nombres_apps || {})[id] || id.replace(/\.(exe|desktop|app)$/i, "").split(/[\\/.]/).pop().replace(/[-_]+/g, " ").replace(/^obs(64)?\b/i, "OBS").replace(/^./, c => c.toUpperCase());

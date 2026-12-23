@@ -94,7 +94,7 @@ fun editor(port: Int) {
     var cfg = """{"version":1,"saved":1,"cols":5,"rows":3,"iconos_lucide":1,"pages":[{"name":"Inicio","keys":[]},{"name":"Dos","keys":[]}]}"""
     var n = 0
     EditorServer(Ctx(d), object : EditorServer.Api {
-        override fun config() = cfg; override fun saved() = JSONObject(cfg).optLong("saved"); override fun saveConfig(json: JSONObject): String? { cfg = json.toString(); try { distinto(json)?.let { println("  ✗ PANEL DISTINTO: $it") } } catch (e: Exception) { println("(rara: $e)") }; return null }
+        override fun config() = cfg; override fun saved() = JSONObject(cfg).optLong("saved"); override fun saveConfig(json: JSONObject): String? { cfg = json.toString(); try { distinto(json)?.let { println("  ✗ PANEL DISTINTO: $it en ${cfg.take(700)}") } } catch (e: Exception) { println("(rara: $e en ${cfg.take(700)})") }; return null }
         override fun status() = JSONObject("""{"connected":true,"phone":true,"hid":true,"net":true,"obs":true,"system":"Darwin","detected":"mac","app_version":170,"update":{"latest":170,"state":""},"agent":{"connected":true,"os":"mac","version":"0.1.0","build":14}}""").put("saved", saved())
         override fun test(a: JSONObject): String? { println("PRUEBA $a"); return null }
         override fun obs() = JSONObject("""{"scenes":["A"],"inputs":["Mic"],"filters":{}}"""); override fun setCounter(id: String, value: Int) {}
@@ -117,6 +117,10 @@ fun teclas() {
     fun pasa(vararg v: Any): String { val a = AutoPage(); var p = 0; return v.joinToString("") { if (it is Int) a.next(p, it)?.let { n -> p = n } else p = it.toString().drop(1).toInt(); "$p" } }
     val r = listOf(pasa(1, -1), pasa(1, 3, -1), pasa(1, "t2", -1), pasa(1, "t2", 3, -1), pasa(1, "t3", 3, -1), pasa(1, 1, -1, -1, 1, -1), pasa("t1", 1, -1), pasa(1, "t2", 1, -1))
     check(r == listOf("10", "130", "122", "1232", "1333", "110010", "111", "1212"), "páginas automáticas: vuelve a la de antes, salvo si has cambiado tú", r)
+    // Si desde el ordenador se cambian las páginas de orden o se quita alguna, el móvil sigue en la misma.
+    fun hojas(vararg n: String) = Deck.parse(n.joinToString(",", "{\"pages\":[", "]}") { "{\"id\":\"$it\",\"keys\":[]}" })
+    val (h1, h2, h3) = listOf(hojas("a", "b", "c"), hojas("c", "a"), hojas("", "")); val donde = listOf(h2.find(0, h1), h2.find(1, h1), h2.find(2, h1), h3.find(1, h3), h2.find(9, h1))
+    check(donde == listOf(1, -1, 0, 1, 9), "si cambia el orden de las páginas, se sigue en la misma", donde)
     // El reloj sigue la zona horaria del móvil aunque se cambie con el panel abierto.
     val lo = Local(Ctx(File("teclas").apply { mkdirs() })); val dk = Deck.parse("""{"pages":[{"keys":[{"pos":0,"action":{"type":"clock"}}]}]}"""); val tz = java.util.TimeZone.getDefault()
     val h = listOf("GMT+1", "GMT+6").map { java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(it)); lo.states(dk)["0:0"]!!.icon!! }; java.util.TimeZone.setDefault(tz)

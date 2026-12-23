@@ -34,10 +34,17 @@ class Key(
 /** Estado en vivo de una tecla (p. ej. «grabando»): si está encendida, lo que dice en lugar de su nombre, el número que enseña en lugar de su icono y si va tachada (un audio silenciado). */
 data class KeyState(val on: Boolean, val label: String?, val icon: String?, val off: Boolean = false)
 
-class Page(val name: String, val keys: List<Key>, val isFolder: Boolean)
+/** [id]: el nombre propio que le da el editor. Así se la reconoce aunque cambie de sitio o de nombre. */
+class Page(val name: String, val keys: List<Key>, val isFolder: Boolean, val id: String = "")
 
 /** Configuración completa. raw es el JSON original, que se guarda tal cual en el móvil. */
 class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String, val brightness: Float) {
+
+    /** Dónde está aquí la página que en [was] era la [i]. -1 = ya no está. */
+    fun find(i: Int, was: Deck): Int {
+        val id = was.pages.getOrNull(i)?.id.orEmpty()
+        return if (id.isEmpty()) i else pages.indexOfFirst { it.id == id }
+    }
 
     companion object {
         fun parse(text: String): Deck {
@@ -74,7 +81,7 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String,
                         )
                     )
                 }
-                pages.add(Page(p.optString("name", "Página ${i + 1}"), keys, p.optBoolean("folder", false)))
+                pages.add(Page(p.optString("name", "Página ${i + 1}"), keys, p.optBoolean("folder", false), p.optString("id")))
             }
             // Al final, como el editor: las teclas de carpeta dicen el número de su página, y así no cambia.
             if (pages.none { !it.isFolder }) pages.add(Page("Inicio", emptyList(), false))

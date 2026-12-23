@@ -37,6 +37,9 @@ class DeckView(ctx: Context) : View(ctx) {
 
     var deck: Deck = Deck.parse("{}")
         set(v) {
+            // Si desde el ordenador se cambian de orden o se quita alguna, aquí se sigue viendo la misma.
+            val was = field
+            page = v.find(page, was); folder = folder?.let { v.find(it, was) }; history.replaceAll { v.find(it, was) }
             field = v
             looks.clear(); used.clear(); tabsReady = false; behind = null; inside = null
             for ((pi, pg) in v.pages.withIndex()) for (k in pg.keys) looks[k] = Look("$pi:${k.pos}", k, v)

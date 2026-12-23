@@ -57,14 +57,14 @@ jobs:
         working-directory: desktop
       - run: npm install --no-save --ignore-scripts playwright@1.63.0
         working-directory: panel/pruebas/pc
-      - if: matrix.navegador == 'webkit'
-        run: sudo env "PATH=$PATH" HOME=/root npx playwright install --with-deps webkit
+      - if: matrix.navegador == 'webkit' # la descarga se queda parada a veces: se corta y se vuelve a intentar
+        run: for i in 1 2 3; do sudo env "PATH=$PATH" HOME=/root timeout -k 5 170 npx playwright install --with-deps webkit && exit 0; sudo pkill apt-get; sleep 3; done; exit 1
         working-directory: panel/pruebas/pc
       - run: sudo -E env -u XDG_RUNTIME_DIR "PATH=$PATH" HOME=/root CHROME=1 NAVEGADORES=${{ matrix.navegador }} bash panel/pruebas/pc/pruebas.sh desktop/target/release/sdm-escritorio
 
   # Y en el Safari de verdad, en un Mac: es donde más se va a usar.
   safari:
-    runs-on: macos-latest
+    runs-on: macos-15 # en la máquina de macOS 26 no tiene con qué dibujar: ninguna página se ve
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

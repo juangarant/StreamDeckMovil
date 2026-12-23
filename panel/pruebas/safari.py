@@ -42,12 +42,12 @@ def wd(m, path, body=None):
 def check(ok, w, x=""):
     global bad
     print(("  ✓ " if ok else "  ✗ ") + w + (f"  [{x}]" if x != "" else ""), flush=True); bad += not ok
-def foto(name):  # la pantalla de verdad (la foto que hace el propio Safari para las pruebas sale solo con el fondo); en pequeño, va al registro
-    Path("driver.png").write_bytes(base64.b64decode(wd("GET", sid + "/screenshot"))); subprocess.run(["screencapture", "-x", "pantalla.png"], capture_output=True)
-    for f in ("driver", "pantalla"):
-        subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "60", "-Z", "1300", f + ".png", "--out", f + ".jpg"], capture_output=True); print(f"CAPTURA {name}-{f}.jpg {base64.b64encode(Path(f + '.jpg').read_bytes()).decode()}", flush=True)
-    subprocess.run(["sips", "-Z", "640", "pantalla.png", "--out", "mini.png"], capture_output=True); ancho, rgb = barra.filas(Path("mini.png").read_bytes(), 640)
-    print("  · colores en la pantalla:", [sum(max(abs(r[x + i] - c[i]) for i in range(3)) < 50 for r in rgb for x in range(0, ancho * 3, 3)) for c in ((255, 74, 64), (61, 214, 140), (47, 111, 235), (138, 90, 60), (242, 179, 61))], flush=True)
+COLORES = {"rojo": (255, 74, 64), "verde": (61, 214, 140), "azul": (47, 111, 235), "marrón": (138, 90, 60), "amarillo": (242, 179, 61)}
+def foto(name):  # la pantalla del Mac, que queda en el registro en pequeño. Devuelve cuánto se ve de cada color, sin contar la barra de arriba ni el Dock.
+    subprocess.run(["screencapture", "-x", "pantalla.png"]); subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "60", "-Z", "1300", "pantalla.png", "--out", "pantalla.jpg"], capture_output=True)
+    print(f"CAPTURA {name}.jpg {base64.b64encode(Path('pantalla.jpg').read_bytes()).decode()}", flush=True)
+    subprocess.run(["sips", "-Z", "640", "pantalla.png", "--out", "mini.png"], capture_output=True); ancho, f = barra.filas(Path("mini.png").read_bytes(), 640)
+    return {n: sum(max(abs(r[x + i] - c[i]) for i in range(3)) < 50 for r in f[len(f) // 6:len(f) * 7 // 8] for x in range(0, ancho * 3, 3)) for n, c in COLORES.items()}
 s = wd("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "safari"}}}); sid = "/session/" + s["sessionId"]; print("  Safari", s["capabilities"].get("browserVersion"))
 js = lambda code, *a: wd("POST", sid + "/execute/sync", {"script": code, "args": list(a)})
 try:
@@ -74,7 +74,7 @@ try:
     wd("POST", sid + "/window/rect", {"width": 1440, "height": 900}); wd("POST", sid + "/url", {"url": "http://localhost:7880/"}); time.sleep(2)
     js("window.fallos=[]; addEventListener('error',e=>fallos.push(e.message)); addEventListener('securitypolicyviolation',e=>fallos.push(e.violatedDirective+' '+e.blockedURI));")
     check(js("return document.querySelectorAll('#grid .key').length") == 5 and js("return document.querySelector('.face, .key').getBoundingClientRect().width") > 40, "en grande, con sus teclas", js("return innerWidth+'x'+innerHeight+' '+document.querySelectorAll('#grid .key').length"))
-    foto("safari-panel")
+    ve = foto("safari-panel"); check(min(ve.values()) > 1000, "y se ven de verdad en la pantalla, cada una de su color", ve)
     # Escribir de verdad en el nombre de una carpeta y salir con Escape: al lado tiene que quedar la página.
     js("openFolderEditor(cfg.pages[0].keys[2])"); time.sleep(0.8); e = list(wd("POST", sid + "/element", {"using": "css selector", "value": "#s-name"}).values())[0]
     wd("POST", sid + f"/element/{e}/click", {}); wd("POST", sid + f"/element/{e}/value", {"text": " míos"}); wd("POST", sid + "/actions", {"actions": [{"type": "key", "id": "t", "actions": [{"type": "keyDown", "value": "\ue00c"}, {"type": "keyUp", "value": "\ue00c"}]}]}); time.sleep(1.5)

@@ -25,15 +25,16 @@ def until(f, limit):
         time.sleep(0.02)
     return round((time.perf_counter() - t) * 1000)
 
-# El móvil simulado y la app están en el mismo ordenador: la dirección del móvil es la de la propia tarjeta.
+# El móvil simulado y la app están en el mismo ordenador: la dirección del móvil es la de la propia tarjeta. (En Linux, la de
+# la prueba anterior puede tardar un instante en irse del todo.)
 def plug():
-    if SYS == "linux": sh("ip", "link", "add", "sdm0", "address", "02:5d:4d:00:00:02", "type", "veth", "peer", "name", "sdm1"); sh("ip", "addr", "add", "192.168.77.1/24", "dev", "sdm0"); sh("ip", "link", "set", "sdm1", "up"); return sh("ip", "link", "set", "sdm0", "up").stderr
+    if SYS == "linux": until(lambda: sh("ip", "link", "add", "sdm0", "address", "02:5d:4d:00:00:02", "type", "veth", "peer", "name", "sdm1").returncode == 0, 10); sh("ip", "addr", "add", "192.168.77.1/24", "dev", "sdm0"); sh("ip", "link", "set", "sdm1", "up"); return sh("ip", "link", "set", "sdm0", "up").stderr
     if SYS == "mac": sh("ifconfig", "feth0", "create"); sh("ifconfig", "feth0", "ether", "02:5d:4d:00:00:02"); return sh("ifconfig", "feth0", "inet", "192.168.77.1/24", "up").stderr
-    return ps("$ErrorActionPreference='Stop'; New-VMSwitch -Name sdm -SwitchType Internal | Out-Null; Set-VMNetworkAdapter -ManagementOS -Name sdm -StaticMacAddress '025D4D000002'; Start-Sleep 2; New-NetIPAddress -InterfaceAlias 'vEthernet (sdm)' -IPAddress 192.168.77.1 -PrefixLength 24 | Out-Null").stderr
+    return ps("$ErrorActionPreference='Stop'; if (-not (Get-VMSwitch -Name sdm -ErrorAction Ignore)) { New-VMSwitch -Name sdm -SwitchType Internal | Out-Null }; Add-VMNetworkAdapter -ManagementOS -SwitchName sdm -Name movil -StaticMacAddress '025D4D000002'; Start-Sleep 2; New-NetIPAddress -InterfaceAlias 'vEthernet (movil)' -IPAddress 192.168.77.1 -PrefixLength 24 | Out-Null").stderr
 def unplug():
     if SYS == "linux": sh("ip", "link", "del", "sdm0")
     elif SYS == "mac": sh("ifconfig", "feth0", "destroy")
-    else: ps("Remove-VMSwitch -Name sdm -Force")
+    else: ps("Remove-VMNetworkAdapter -ManagementOS -Name movil")
 def seen(): return "02:5d:4d:00:00:02 192.168.77.1" in subprocess.run([APP, "--red"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
 
 err = plug()

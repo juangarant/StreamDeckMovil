@@ -25,7 +25,7 @@ const taller = () => {
     if (q < 72 && k) return deleteKey(k);
     if (q < 78 && k) return give(k, ACT.get(folderOf(k) ? 'clock' : 'folder'));
     if (q < 80) return addPage();
-    if (q < 83) return movePage(azar(2) ? 1 : -1);
+    if (q < 83) return movePage(page, azar(cfg.pages.filter(p => !p.folder).length));
     if (q < 87) return cfg.pages.filter(p => !p.folder).length > 1 || isFolderPage(page) ? change(() => removePage(page)) : undefined;
     if (q < 90) return resizeGrid(2 + azar(5), 1 + azar(4));
     if (q < 93) { const p = cfg.pages[page], a = p.name, b = nuevo(); return change(() => { for (const e of cfg.pages) if (e.overflow_of === a) e.overflow_of = b; p.name = b; }); }
@@ -136,6 +136,10 @@ const cable = s => { const f = window.fetch, azar = m => { s = (s * 1103515245 +
     const caja = async l => { const r = await l.boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; }, a = await caja(p.locator('.key').first()), d = await caja(p.locator('.slot').last()); await p.mouse.move(...a); await p.mouse.down(); await p.mouse.move(a[0] + 30, a[1] + 20, { steps: 4 }); await p.waitForTimeout(500); await p.mouse.move(...d, { steps: 6 });
     const aire = await p.locator('.key.lifted').count(); await suelta(p); await p.evaluate(() => poll()); await p.waitForTimeout(300); const sigue = await p.locator('.key.lifted').count(); await p.mouse.up(); g = await calma(); const s = g && g.pages[0].keys.map(k => k.label + '@' + k.pos).sort().join();
     ck(aire === 1 && sigue === 1 && s === 'Dos@1,Otra vez@7', 'con una tecla en el aire, espera a que se suelte para juntar los cambios', [aire, sigue, s]);
+    // Y lo mismo con una página, mientras el otro cambia su nombre y añade una.
+    await poner([{ name: 'Uno', keys: [tecla(0, { action: { type: 'page', to: 2 } })] }, { name: 'Dos', keys: [tecla(1)] }, { name: 'Tres', keys: [] }]); const u = await caja(p.locator('#pages [data-page]').first()), f = await caja(p.locator('#pages [data-page]').last()); await p.mouse.move(...u); await p.mouse.down(); await p.mouse.move(...f, { steps: 6 });
+    await cambia(q, c => { c.pages[0].name = 'Primera'; c.pages.push({ name: 'Cuatro', keys: [] }); }); await q.evaluate(() => flush()); await p.evaluate(() => poll()); const alza = await p.locator('#pages .lifted').count(); await p.mouse.up(); g = await calma();
+    ck(alza === 1 && g && g.pages.map(x => x.name).join() === 'Dos,Tres,Primera,Cuatro' && g.pages[2].keys[0].action.to === 1, 'y con una página en el aire, también', [alza, nombres(g)]);
   });
   await caso('cuadrícula', async () => {
     await poner([{ name: 'Inicio', keys: [...Array(8).keys()].map(i => tecla(i)) }]); await q.evaluate(() => resizeGrid(5, 3)); await q.evaluate(() => flush()); await cambia(p, c => { c.pages[0].keys[7].label = 'Última'; c.pages[0].keys.splice(2, 1); });
