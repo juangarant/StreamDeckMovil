@@ -26,6 +26,7 @@ const revisa = () => {
     if (!(k.pos >= 0) || k.pos % C + w > C || Math.floor(k.pos / C) + h > R) { m.push(`tecla fuera (${i}/${k.pos})`); continue; } for (const n of cellsOf(k.pos, w, h)) { if (sitios.has(n)) m.push(`teclas encima (${i}/${n})`); sitios.add(n); }
     if (k.action && k.action.type === 'folder') { const j = k.action.page - 1; if (!isFolderPage(j)) m.push(`tecla de carpeta que no abre una carpeta (${i}/${k.pos})`); abren[j] = (abren[j] || 0) + 1; } } });
   cfg.pages.forEach((p, i) => { if (p.folder && abren[i] !== 1) m.push(`carpeta «${p.name}» con ${abren[i] || 0} teclas que la abren`); });
+  const ve = document.querySelectorAll('#grid .key').length, hay = keys().length, tapado = APP && isOpen(); if (ve !== hay && !tapado) m.push(`en pantalla hay ${ve} teclas de ${hay}`);
   adopt(JSON.parse(una)); if (JSON.stringify(cfg) !== una) m.push('volver a leerla la cambia'); cfg = ahora; if (window.ajeno) m.push('se ejecuta código de un texto'); return m; };
 
 (async () => {
@@ -40,7 +41,9 @@ const revisa = () => {
     const m = await p.evaluate(([dato, revisa]) => { try { closeSheet(true); adopt(JSON.parse(dato)); page = firstMain(); past = []; future = []; render(); const m = eval(revisa)(); if (m.length) return m;
       cfg.pages.forEach((q, i) => { page = i; render(); for (const k of [...q.keys].slice(0, 2)) { openKey(k); closeSheet(true); } }); page = firstMain(); openSettings(); closeSheet(true); resizeGrid(3, 2); resizeGrid(6, 3); return eval(revisa)(); } catch (e) { return [(e.stack || e.message).split('\n').slice(0, 4).join(' ')]; } }, [dato, `(${revisa})`]);
     if (m.length || errs.length) fallo = [...m, ...errs].slice(0, 3).join(' | ') + ' con ' + dato.slice(0, 1500); }
-  ck(!fallo, `${n} configuraciones sin sentido: el editor se abre, y cada tecla y cada carpeta quedan en su sitio`, fallo); await p.unroute('**/api/config');
+  ck(!fallo, `${n} configuraciones sin sentido: el editor se abre, y cada tecla y cada carpeta quedan en su sitio`, fallo); 
+  // Antes de seguir se deja la página: si no, lo último sin sentido que quedara por guardar se mezclaría con lo que viene ahora.
+  await p.goto('about:blank'); await p.unroute('**/api/config');
 
   const media = { type: 'media', key: 'next' }, base = { version: 1, saved: 5, cols: 5, rows: 3, iconos_lucide: 1, pages: [
     { name: 'Inicio', keys: [{ pos: 0, label: 'C', icon: '📁', action: { type: 'folder', page: 3 } }, { pos: 1, w: 2, h: 2, label: 'Gran', icon: '⭐', action: { ...media, doble: { type: 'page', to: 2 } } }, { pos: 4, label: 'V', action: { type: 'multi', actions: [media, { type: 'wait', ms: 500 }] } }, { pos: 14, label: 'T', action: { type: 'timer', mode: 'countdown', seconds: 60, id: 't' } }] },
@@ -52,14 +55,14 @@ const revisa = () => {
       e.click(); return `clic «${e.textContent.trim().slice(0, 20)}»`; }, azar(1e6));
     if (r < 76) return p.evaluate(([n, t]) => { const l = [...document.querySelectorAll('#sheet.open input:not([type=file]):not([type=checkbox]), #sheet.open textarea, #sheet.open select, #side input')].filter(e => e.offsetParent), e = l[n % l.length]; if (!e) return 'sin campo';
       if (e.matches('select')) e.selectedIndex = n % e.options.length; else { e.focus(); e.value = t; } for (const v of ['input', 'change']) e.dispatchEvent(new Event(v, { bubbles: true })); return `${e.id || e.type}=${e.value.slice(0, 20)}`; }, [azar(1e6), uno(['', 'Casa', 'ctrl+shift+m', '4455', 'hola «ñ» 😀', 'https://a.es', '<b>x</b>'])]);
-    if (r < 84) { const l = await p.locator('#grid > *').all(); if (await p.locator('#sheet.open').count() || !l.length) return 'nada'; const A = await uno(l).boundingBox(), B = await uno(l).boundingBox(); if (!A || !B) return 'nada'; const z = azar(2) ? .5 : .97;
+    if (r < 84) { const l = await p.evaluate(() => document.querySelector('#sheet.open') ? [] : [...document.querySelectorAll('#grid > *')].map(e => { const { x, y, width, height } = e.getBoundingClientRect(); return { x, y, width, height }; })); if (!l.length) return 'nada'; const A = uno(l), B = uno(l), z = azar(2) ? .5 : .97;
       await p.mouse.move(A.x + A.width * z, A.y + A.height * z); await p.mouse.down(); await p.mouse.move(B.x + B.width / 2, B.y + B.height / 2, { steps: 4 }); await p.mouse.up(); return z > .9 ? 'arrastra la esquina' : 'arrastra'; }
     if (r < 91) { const t = uno(['Control+z', 'Control+y', 'Delete', 'Escape']); await p.keyboard.press(t); return t; }
     if (r < 96) { await p.evaluate(() => closeSheet()); return 'cierra'; }
     return p.evaluate(([a, d]) => { if (sheetMode === 'key') return 'nada'; resizeGrid(a, d); return `cuadrícula de ${a}x${d}`; }, [2 + azar(9), 1 + azar(6)]); };
   for (const [modo, nombre] of [['?movil=1', 'en el móvil'], ['', 'desde el ordenador']]) {
     await p.setViewportSize(modo ? { width: 822, height: 393 } : { width: 1200, height: 950 }); // la pantalla del móvil, tumbado, sin la muesca
-    await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1' }, data: base }); await abre(modo); const log = []; n = 0; fallo = ''; t0 = Date.now();
+    await p.goto('about:blank'); await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1' }, data: base }); await abre(modo); const log = [], v = await p.evaluate(() => cfg.pages.map(q => q.name).join()); if (v !== 'Inicio,Dos,C,D') ck(false, 'empieza con la configuración de la prueba', v); n = 0; fallo = ''; t0 = Date.now();
     while (Date.now() - t0 < SEG * 1000 && !fallo) { n++; log.push(await paso()); const m = await p.evaluate(`(${revisa})()`); if (m.length || errs.length) fallo = `${[...m, ...errs].slice(0, 3).join(' | ')} (semilla ${SEMILLA}, paso ${n}: ${log.slice(-8).join(' → ')})`; }
     ck(!fallo, `${n} pasos al azar ${nombre}: sin errores y con todo en su sitio`, fallo); errs.length = 0;
     await p.evaluate(() => closeSheet()); await p.waitForTimeout(1500); const ig = await p.evaluate(async () => JSON.stringify(await (await fetch('/api/config')).json()) === JSON.stringify(cfg)); ck(ig || fallo, 'y lo guardado en el móvil es lo que se ve');
