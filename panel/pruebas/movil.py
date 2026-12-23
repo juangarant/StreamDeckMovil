@@ -105,11 +105,12 @@ http_("PUT", "/api/config", json.dumps(rich)); time.sleep(1); sh(tab[0]); time.s
 c = json.loads(http_("GET", "/api/config")[1]); check(sum("image" in x for x in c["pages"][0]["keys"]) == 7, "el editor, en el móvil, pone los iconos nuevos", [x["label"] for x in c["pages"][0]["keys"] if "image" in x])
 key(9); time.sleep(2); shot("editor-tecla.png"); sh("input keyevent 4"); time.sleep(1); check("EditorActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "«Atrás» cierra la tecla y sigue en el editor"); sh("input keyevent 4"); time.sleep(2)
 shot("panel-iconos.png"); key(5); time.sleep(1); shot("carpeta.png"); tap(60, H // 2); time.sleep(1)
-sh("settings put global animator_duration_scale 20"); time.sleep(1); key(5); shot("carpeta-abriendo.png"); time.sleep(7)  # a cámara lenta, para verla a medias
+sh("settings put global animator_duration_scale 20"); time.sleep(1); key(5); time.sleep(0.7); shot("carpeta-abriendo.png"); time.sleep(7)  # a cámara lenta, para verla a medias
 sh("settings put global animator_duration_scale 1"); time.sleep(0.5); tap(60, H // 2); time.sleep(1)
 key(10); time.sleep(1.5); shot("chat.png"); sh("input keyevent 4"); time.sleep(0.5)
 sh(f"input swipe 200 {H - 30} 200 {H - 30} 10600"); time.sleep(1); shot("aviso.png"); check("kiosco" in sh("uiautomator dump /sdcard/v.xml >/dev/null; cat /sdcard/v.xml"), "«Editar» 10 segundos: sale el menú"); sh("input keyevent 4"); time.sleep(0.5)
 sh("dumpsys battery unplug"); time.sleep(2); shot("sin-cable.png"); sh("dumpsys battery reset"); time.sleep(1.5)
+sh(tab[1]); time.sleep(0.8); shot("pagina-vacia.png"); tap(W // 2, H // 2); time.sleep(3); check("EditorActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "tocar el cartel de una página vacía abre el editor"); sh("input keyevent 4"); time.sleep(2); sh(tab[0]); time.sleep(1)
 sh(f"dumpsys gfxinfo {PKG} reset")
 for _ in range(5): key(5); time.sleep(0.6); tap(60, H // 2); time.sleep(0.6)
 g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez al abrir y cerrar una carpeta:", " · ".join(l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th|90th|99th", l))[:300]); check(pid() == P0, "y sigue abierta", (P0, pid()))

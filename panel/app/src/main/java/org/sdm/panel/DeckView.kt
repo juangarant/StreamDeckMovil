@@ -464,11 +464,12 @@ class DeckView(ctx: Context) : View(ctx) {
         // fotograma, con cada letra a un tamaño distinto, es lo que más le cuesta a un móvil modesto.
         val moving = f != null && t > 0.02f && t < 1f && Build.VERSION.SDK_INT >= 29 && canvas.isHardwareAccelerated
         if (!moving) { behind = null; inside = null }
-        if (moving) (behind ?: Snap(width, height) { drawBack(it) }.also { behind = it }).show(canvas, 1f) else drawBack(canvas)
+        // Lo de detrás se oscurece: un velo negro encima o, si ya es un dibujo hecho, ese dibujo más transparente sobre negro (se ve
+        // igual y es una pasada menos por toda la pantalla).
+        if (moving) { canvas.drawColor(Color.BLACK); (behind ?: Snap(width, height) { drawBack(it) }.also { behind = it }).show(canvas, 1f - t * VEIL) }
+        else drawBack(canvas)
         if (f == null) return
-        // Fondo oscurecido.
-        fill.color = Color.argb((t * 178).toInt(), 0, 0, 0)
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
+        if (!moving) { fill.color = Color.argb((t * VEIL * 255).toInt(), 0, 0, 0); canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill) }
         // El panel es la propia tecla, que crece (y va tomando su color) hasta su tamaño final.
         useFolderArea()
         val src = folderFrom
@@ -511,6 +512,20 @@ class DeckView(ctx: Context) : View(ctx) {
             drawKey(canvas, k, look, now)
             canvas.restore()
         }
+        if (keys.isEmpty()) drawTip(canvas, if (deck.pages[p].isFolder) "Carpeta vacía" else "Página vacía")
+    }
+
+    private val tip = RectF()
+    /** Una página sin teclas dice qué hacer. Al tocar el cartel se abre el editor en ella. */
+    private fun drawTip(canvas: Canvas, title: String) {
+        val todo = "Toca aquí para crear la primera tecla."
+        text.typeface = plain[0]; text.textSize = 14 * dp
+        val w = text.measureText(todo) / 2 + 24 * dp
+        tip.set(area.centerX() - w, area.centerY() - 33 * dp, area.centerX() + w, area.centerY() + 33 * dp)
+        fill.color = CARD
+        canvas.drawRoundRect(tip, 16 * dp, 16 * dp, fill)
+        write(canvas, title, tip.centerX(), tip.top + 28 * dp, bold, 17 * dp, Color.WHITE)
+        write(canvas, todo, tip.centerX(), tip.top + 49 * dp, plain, 14 * dp, GRAY)
     }
 
     /** Una tecla: su base, la tapa iluminada desde dentro y lo que lleva escrito. [r] es su sitio. */
@@ -770,6 +785,8 @@ class DeckView(ctx: Context) : View(ctx) {
 
     private companion object {
         const val PANEL = 0xFF1A1F2A.toInt()
+        const val CARD = 0xFF232A3A.toInt()
+        const val VEIL = 0.7f // cuánto se oscurece lo de detrás de una carpeta
         const val GRAY = 0xFF9BA5BA.toInt()
         const val GREEN = 0xFF3DD68C.toInt()
         const val AMBER = 0xFFF2B33D.toInt()
@@ -851,6 +868,7 @@ class DeckView(ctx: Context) : View(ctx) {
                     postDelayed(editLong, 10_000)
                     return true
                 }
+                if (deck.pages[open ?: page].keys.isEmpty() && tip.contains(e.x, e.y)) { editTouch = true; return true }
                 if (Build.VERSION.SDK_INT >= 30) requestUnbufferedDispatch(e) // cada toque llega al momento
                 press(e, 0)
             }
