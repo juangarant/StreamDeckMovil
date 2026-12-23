@@ -38,17 +38,22 @@ def clic(que):  # como quien pulsa en esa ventana: la pone delante otra persona,
     h = v[0][0]; i = INPUT(); u.SendInput(1, ctypes.byref(i), ctypes.sizeof(i)); print(f"  {ms()} la persona pasa a {que}: {u.SetForegroundWindow(h)}", flush=True); espera(1.5); type_key(); espera(.6)
 ph.send(t="watch", on=True); names = {a["name"]: a["id"] for a in ph.ask(t="apps")[0]["apps"]}
 def pide(que, s=3, **a): print(f"  {ms()} se pide {que}", flush=True); ph.send(id="x", **a); espera(s)
-pide("Bloc de notas", 2, t="open", app=names["Notepad"])
-for nav, proc in (("Edge", "msedge"), ("Edge otra vez, ya sin estrenar", "msedge"), ("Firefox", "firefox")):
-    print(f"— {nav}", flush=True)
-    if nav == "Edge": subprocess.run("start msedge", shell=True); espera(7); subprocess.run("taskkill /F /IM msedge.exe", shell=True, capture_output=True); espera(1.5); continue
-    if nav == "Firefox": pide("Firefox", 7, t="open", app=names["Firefox"])
-    else: pide("web", 6, t="url", url="http://127.0.0.2:7880/")
-    for i in range(3):
-        clic("notepad")
-        if nav == "Firefox": pide("Firefox, ya abierto", 3, t="open", app=names["Firefox"])
-        else: pide(f"otra web ({i}), ya abierto", 3, t="url", url=f"http://127.0.0.2:7880/{i}")
-        print(f"    {ms()} ventanas: {ventanas(proc)}", flush=True)
-    clic("notepad"); print("  la persona vuelve al navegador", flush=True); clic(proc)
-    subprocess.run(f"taskkill /F /IM {proc}.exe", shell=True, capture_output=True); espera(1.5)
+def foto(n):
+    os.makedirs("fotos", exist_ok=True); subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save('" + os.path.abspath(f"fotos/{n}.png") + "')"], capture_output=True)
+def todas():
+    out = []
+    def each(h, _):
+        t = ctypes.create_unicode_buffer(300); u.GetWindowTextW(h, t, 300); e = exe(h)
+        if e.startswith("msedge ["): out.append(f"{e[8:-1]} visible={u.IsWindowVisible(h)} minimizada={u.IsIconic(h)} «{t.value[:50]}»")
+        return True
+    u.EnumWindows(ENUM(each), 0); return [x for x in out if "visible=1" in x] or out[:6]
+pide("Bloc de notas", 2, t="open", app=names["Notepad"]); n = 0
+for estreno in (True, False):
+    print(f"— Edge, {'recién estrenado' if estreno else 'ya estrenado'}", flush=True)
+    for pausa in (.4, 5):
+        pide("web", 1.5 + pausa, t="url", url="http://127.0.0.2:7880/"); foto(f"{n}-abierto")
+        for i in range(2):
+            clic("notepad"); print(f"    {ms()} Edge: {todas()}", flush=True)
+            pide(f"otra web ({i}), ya abierto", 3, t="url", url=f"http://127.0.0.2:7880/{i}"); print(f"    {ms()} Edge: {todas()}", flush=True); foto(f"{n}-otra-{i}")
+        n += 1; subprocess.run("taskkill /F /IM msedge.exe", shell=True, capture_output=True); espera(1.5)
 os._exit(0)
