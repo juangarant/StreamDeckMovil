@@ -285,7 +285,7 @@ mod imp {
             return LRESULT(0);
         }
         if msg == WM_TIMER && wp.0 == LOOK {
-            look(hwnd, LEFT.load(Ordering::Relaxed).saturating_sub(1));
+            look(GetForegroundWindow(), LEFT.load(Ordering::Relaxed).saturating_sub(1));
             return LRESULT(0);
         }
         let tc = TASKBAR_CREATED.load(Ordering::Relaxed);
@@ -300,23 +300,24 @@ mod imp {
     /// Veces que quedan por mirar qué app hay delante.
     static LEFT: AtomicU32 = AtomicU32::new(0);
 
-    /// Mira qué app hay delante. Las de la Tienda (Calculadora, Configuración…) salen dentro de un marco: Windows avisa
-    /// cuando aparece el marco, aún vacío, y no vuelve a avisar cuando la app está dentro (alrededor de un segundo
-    /// después). Mientras no se sepa cuál es, se mira otra vez cada cuarto de segundo.
-    fn look(hwnd: HWND, tries: u32) {
-        let left = if crate::active::check() { 0 } else { tries };
+    /// Mira de qué app es la ventana de delante. Las de la Tienda (Calculadora, Configuración…) salen dentro de un marco:
+    /// Windows avisa cuando aparece el marco, aún vacío, y no vuelve a avisar cuando la app está dentro (alrededor de un
+    /// segundo después). Mientras no se sepa cuál es, se mira otra vez cada cuarto de segundo.
+    fn look(front: HWND, tries: u32) {
+        let left = if crate::active::front(front) { 0 } else { tries };
         LEFT.store(left, Ordering::Relaxed);
+        let tray = Some(HWND(HWND_TRAY.load(Ordering::Relaxed) as _));
         unsafe {
             if left > 0 {
-                SetTimer(Some(hwnd), LOOK, 250, None);
+                SetTimer(tray, LOOK, 250, None);
             } else {
-                let _ = KillTimer(Some(hwnd), LOOK);
+                let _ = KillTimer(tray, LOOK);
             }
         }
     }
 
-    unsafe extern "system" fn foreground(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
-        look(HWND(HWND_TRAY.load(Ordering::Relaxed) as _), 60);
+    unsafe extern "system" fn foreground(_: HWINEVENTHOOK, _: u32, window: HWND, _: i32, _: i32, _: u32, _: u32) {
+        look(window, 60);
     }
 
     pub fn wake() {
@@ -345,7 +346,7 @@ mod imp {
             if hook.is_invalid() {
                 crate::log::line("App activa: Windows no avisa de los cambios de ventana");
             }
-            look(hwnd, 60);
+            look(GetForegroundWindow(), 60);
             wake(); // por si el móvil se ha conectado mientras se creaba el icono
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -421,7 +422,7 @@ mod imp {
             fn app_activa(&self, aviso: &NSNotification) {
                 let app = aviso.userInfo().and_then(|i| i.objectForKey(unsafe { NSWorkspaceApplicationKey }));
                 if let Some(app) = app.and_then(|a| a.downcast::<NSRunningApplication>().ok()) {
-                    crate::active::activated(&app);
+                    crate::active::front(&app);
                 }
             }
         }
@@ -532,7 +533,9 @@ mod imp {
             center.addObserver_selector_name_object(&target, sel!(appActiva:), Some(NSWorkspaceDidActivateApplicationNotification), None);
             center.addObserver_selector_name_object(&target, sel!(despierta:), Some(NSWorkspaceDidWakeNotification), None);
         }
-        crate::active::check();
+        if let Some(app) = NSWorkspace::sharedWorkspace().frontmostApplication() {
+            crate::active::front(&app);
+        }
         // Sin esto, macOS «duerme» las apps sin ventanas (App Nap) y las teclas responderían tarde.
         let _awake = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
             NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,

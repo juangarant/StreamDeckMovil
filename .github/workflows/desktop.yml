@@ -141,6 +141,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          reg add HKLM\SOFTWARE\Policies\Microsoft\Edge /v HideFirstRunExperience /t REG_DWORD /d 1 /f # recién estrenado, solo enseña su bienvenida
           python desktop/pruebas/prueba.py ${{ matrix.out }}
           if ($LASTEXITCODE) { exit 1 }
           powershell -NoProfile -ExecutionPolicy Bypass -File desktop/pruebas/cable.ps1 ${{ matrix.out }}

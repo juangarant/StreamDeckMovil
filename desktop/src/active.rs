@@ -1,6 +1,8 @@
 //! App que tienes delante: para los perfiles automáticos del móvil («Mostrar esta página al usar…»).
 //! - Windows y Mac avisan ellos mismos cuando cambia la app de delante: no se vigila nada y la página
-//!   cambia al instante. El aviso llega al hilo del icono (tray.rs), que llama a `check()`.
+//!   cambia al instante. El aviso llega al hilo del icono (tray.rs). Vale la app que dice el aviso: si en ese
+//!   momento se les pregunta cuál hay delante, a veces contestan aún la anterior, y ya no vuelven a avisar
+//!   (medido: en Windows, siempre que un navegador ya abierto se pone delante; en Mac, una de cada muchas).
 //! - Linux no avisa: un hilo lo mira cada 0,4 s si el móvil tiene perfiles, y cada 1,5 s si no.
 //!   En X11 es la ventana activa (WM_CLASS); en GNOME con Wayland lo dice la extensión que instala la app.
 //!
@@ -63,13 +65,6 @@ fn seen(id: String, name: String) {
     }
 }
 
-/// Mira qué app está delante ahora (Windows: al avisar el sistema; Mac: al empezar, y solo desde el hilo principal).
-/// Devuelve si se sabe cuál es.
-#[cfg(any(windows, target_os = "macos"))]
-pub fn check() -> bool {
-    current().map(|(id, name)| seen(id, name)).is_some()
-}
-
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn start() {
     use std::sync::Once;
@@ -92,14 +87,16 @@ pub fn start() {
 
 // ---------------------------------------------------------------- Windows
 
+/// Esta ventana está delante. Devuelve si se sabe de qué app es.
 #[cfg(windows)]
-fn current() -> Option<(String, String)> {
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+pub fn front(window: windows::Win32::Foundation::HWND) -> bool {
+    app_of(window).map(|(id, name)| seen(id, name)).is_some()
+}
+
+#[cfg(windows)]
+fn app_of(hwnd: windows::Win32::Foundation::HWND) -> Option<(String, String)> {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
     unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.0.is_null() {
-            return None;
-        }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         if pid == std::process::id() {
@@ -164,18 +161,12 @@ fn inner_pid(frame: windows::Win32::Foundation::HWND, frame_pid: u32) -> Option<
 
 // ---------------------------------------------------------------- Mac
 
-/// macOS avisa de que esta app ha pasado delante. Vale lo que dice el aviso: si en ese momento se le pregunta cuál hay
-/// delante, a veces contesta aún la anterior (medido: una de cada muchas, al cambiar deprisa), y ya no vuelve a avisar.
+/// Esta app está delante.
 #[cfg(target_os = "macos")]
-pub fn activated(app: &objc2_app_kit::NSRunningApplication) {
+pub fn front(app: &objc2_app_kit::NSRunningApplication) {
     if let Some((id, name)) = named(app) {
         seen(id, name);
     }
-}
-
-#[cfg(target_os = "macos")]
-fn current() -> Option<(String, String)> {
-    named(&*objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?)
 }
 
 #[cfg(target_os = "macos")]
