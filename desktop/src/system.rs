@@ -121,10 +121,30 @@ fn open_with_system(target: &str) -> Result<(), String> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
+        if gnome_open(target) {
+            return Ok(());
+        }
         let mut c = tool("xdg-open");
         c.arg(target);
         spawn_detached(c)
     }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn is_gnome() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| v.to_uppercase().contains("GNOME"))
+}
+
+/// En GNOME, solo el propio escritorio puede poner delante algo que ya estaba abierto: si lo pide un programa en segundo
+/// plano se queda detrás, con un aviso de «… está lista» (medido). Por eso lo abre la extensión de SDM, igual que al
+/// pulsar su icono en la barra. `what`: «app.desktop», una dirección o una ruta. Devuelve si lo ha abierto.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn gnome_open(what: &str) -> bool {
+    let ask = || {
+        let c = zbus::blocking::connection::Builder::session()?.method_timeout(Duration::from_secs(8)).build()?;
+        c.call_method(Some("org.gnome.Shell"), "/org/sdm/Ventana", Some("org.sdm.Ventana"), "Abrir", &(what,))?.body().deserialize::<bool>()
+    };
+    is_gnome() && ask().unwrap_or(false)
 }
 
 /// COM iniciado en este hilo mientras exista (lo necesitan las funciones de escritorio de Windows).
@@ -151,10 +171,18 @@ impl Drop for Com {
 #[cfg(windows)]
 pub fn shell_open(target: &str) -> Result<(), String> {
     use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT};
     use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY, SW_SHOWNORMAL};
     let _com = Com::new();
-    let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    let r = unsafe {
+        // Si acabas de escribir en otra ventana, Windows no deja que un programa en segundo plano ponga nada delante: lo que
+        // se abría desde el móvil salía detrás (medido: 10 de 10). Solo puede el último que haya usado el teclado o el ratón;
+        // por eso se mueve antes el ratón cero píxeles. Y se cede el permiso, para las apps que ya estaban abiertas.
+        SendInput(&[INPUT::default()], std::mem::size_of::<INPUT>() as i32);
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        ShellExecuteW(None, w!("open"), &HSTRING::from(target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
+    };
     // ShellExecute devuelve un valor > 32 si ha ido bien.
     if r.0 as isize > 32 { Ok(()) } else { Err("Windows no ha podido abrirlo".into()) }
 }

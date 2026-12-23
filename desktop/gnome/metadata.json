@@ -1,7 +1,7 @@
 {
   "uuid": "sdm-ventana@streamdeckmovil",
   "name": "SDM: app activa",
-  "description": "Dice a SDM Escritorio qué aplicación tienes delante, para que el móvil cambie de página solo (perfiles automáticos). No muestra nada ni guarda nada.",
+  "description": "Dice a SDM Escritorio qué aplicación tienes delante, para que el móvil cambie de página solo (perfiles automáticos), y pone delante lo que abres desde el móvil. No muestra nada ni guarda nada.",
   "shell-version": ["45", "46", "47", "48", "49", "50", "51", "52"],
   "url": "https://github.com/juangarant/StreamDeckMovil"
 }

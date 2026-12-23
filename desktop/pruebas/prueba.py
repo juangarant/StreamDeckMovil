@@ -108,6 +108,17 @@ class Phone:
         return None, None
 
 
+def type_key():
+    """Pulsa una «x», como la persona que está escribiendo en otra ventana."""
+    import ctypes as C
+    if SYS == "windows":
+        for up in (0, 2): C.windll.user32.keybd_event(0x58, 0, up, 0)
+    else:
+        cg = C.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"); cg.CGEventCreateKeyboardEvent.restype = C.c_void_p
+        cg.CGEventCreateKeyboardEvent.argtypes = [C.c_void_p, C.c_uint16, C.c_bool]; cg.CGEventPost.argtypes = [C.c_uint32, C.c_void_p]
+        for down in (True, False): cg.CGEventPost(0, cg.CGEventCreateKeyboardEvent(None, 7, down))
+
+
 def sh(*a, timeout=60): return subprocess.run(a, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout).stdout
 def pids():
     if SYS == "windows": return [int(l.split('","')[1]) for l in sh("tasklist", "/FO", "CSV", "/NH", "/FI", f"IMAGENAME eq {APP.name}").splitlines() if l.startswith('"')]
@@ -214,6 +225,15 @@ if SYS != "linux":
         t = time.perf_counter(); os.startfile("ms-settings:"); at, m = ph.wait_active(t, lambda m: m["app"] == "systemsettings", 25)
         check(at is not None, "avisa de las apps de la Tienda, que aparecen después que su marco (ms)", f"{(at - t) * 1000:.0f}" if at else since(t))
         sh("taskkill", "/F", "/IM", "SystemSettings.exe"); time.sleep(1)
+    # Lo normal es estar escribiendo en otra ventana. Entonces Windows deja detrás lo que abre un programa que está en segundo plano.
+    for what, ask, app in (("una aplicación", dict(t="open", app=names[pick[1]]), None), ("una carpeta", dict(t="folder", path="C:\\Windows" if SYS == "windows" else "/Applications"), "explorer finder"),
+                           ("una web", dict(t="url", url="http://127.0.0.2:7880/"), "msedge firefox chrome safari google chrome"), ("otra web, con el navegador abierto,", dict(t="url", url="http://127.0.0.2:7880/otra"), "msedge firefox chrome safari google chrome")):
+        t = time.perf_counter(); ph.ask(t="open", app=names[pick[0]]); ph.wait_active(t, timeout=6); time.sleep(0.7); type_key(); time.sleep(0.4)
+        t = time.perf_counter(); r, _ = ph.ask(**ask); at, m = ph.wait_active(t, lambda m: app is None or m["app"] in app, 15)
+        check(r.get("ok") is True and at is not None, f"escribiendo en otra ventana, {what} sale delante (ms)", f"{(at - t) * 1000:.0f} · {m['name']}" if at else (r, since(t)))
+        time.sleep(1)
+    if SYS == "windows": [sh("taskkill", "/F", "/IM", f"{n}.exe") for n in ("msedge", "firefox", "chrome")]  # lo ha abierto esta prueba
+    else: sh("pkill", "-x", "Safari")
     rec = ph.ask(t="recent")[0].get("apps", []); check(len(rec) >= 2, "recuerda las últimas aplicaciones", [a["name"] for a in rec][:6])
 
     print("— Teclas y páginas creadas en Ubuntu")

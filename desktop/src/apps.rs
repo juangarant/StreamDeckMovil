@@ -266,6 +266,11 @@ fn desktop_name(p: &std::path::Path, full: &str, short: &str) -> Option<String> 
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn launch_os(id: &str) -> Result<(), String> {
+    // «…/applications/wine/Juego.desktop» es, para el escritorio, «wine-Juego.desktop».
+    let short = id.rsplit_once("/applications/").map_or(id, |(_, f)| f).replace('/', "-");
+    if crate::system::gnome_open(&short) {
+        return Ok(());
+    }
     // gio (de GLib, en cualquier escritorio GNOME/Ubuntu); si no está, gtk-launch.
     let mut c = crate::system::tool("gio");
     c.args(["launch", id]);

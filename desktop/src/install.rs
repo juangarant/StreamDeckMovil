@@ -177,19 +177,18 @@ fn autostart(exe: &std::path::Path) {
 #[cfg(all(unix, not(target_os = "macos")))]
 const GNOME_UUID: &str = "sdm-ventana@streamdeckmovil";
 
-/// GNOME con Wayland no deja saber qué ventana tienes delante: se instala (y activa) una
-/// extensión mínima que se lo dice a SDM (perfiles automáticos). Solo la primera vez hace falta
-/// cerrar sesión y volver a entrar para que GNOME la cargue.
+/// GNOME con Wayland no deja saber qué ventana tienes delante, ni poner una delante: se instala (y activa)
+/// una extensión mínima que lo hace para SDM (perfiles automáticos y abrir cosas desde el móvil). GNOME solo
+/// carga una extensión al entrar en la sesión: hace falta salir y volver a entrar al instalarla o cambiarla.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn gnome_extension() {
-    let gnome = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| v.to_uppercase().contains("GNOME"));
-    if !gnome {
+    if !crate::system::is_gnome() {
         return;
     }
     let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share"));
     let dir = data.join("gnome-shell/extensions").join(GNOME_UUID);
     let files: [(&str, &str); 2] = [("metadata.json", include_str!("../gnome/metadata.json")), ("extension.js", include_str!("../gnome/extension.js"))];
-    let mut new = false;
+    let (first, mut new) = (!dir.exists(), false);
     for (name, body) in files {
         let p = dir.join(name);
         if fs::read_to_string(&p).ok().as_deref() != Some(body) {
@@ -215,10 +214,12 @@ pub fn gnome_extension() {
     if new {
         crate::log::line("Instalada la extensión de GNOME «SDM: app activa»");
         if std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland") {
-            crate::tray::notify(
-                "SDM: falta un paso para los perfiles automáticos",
-                "Cierra sesión y vuelve a entrar una vez: así Ubuntu deja a SDM saber qué app tienes delante.",
-            );
+            let (title, text) = if first {
+                ("SDM: falta un paso para los perfiles automáticos", "Cierra sesión y vuelve a entrar una vez: así Ubuntu deja a SDM saber qué app tienes delante.")
+            } else {
+                ("SDM: cierra sesión cuando te venga bien", "Al volver a entrar, lo que abras desde el móvil saldrá siempre delante de las demás ventanas.")
+            };
+            crate::tray::notify(title, text);
         }
     }
 }

@@ -202,7 +202,7 @@ struct Os {
 impl Os {
     fn new() -> Self {
         let gnome = if std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland")
-            && std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| v.to_uppercase().contains("GNOME"))
+            && crate::system::is_gnome()
         {
             zbus::blocking::Connection::session().ok()
         } else {

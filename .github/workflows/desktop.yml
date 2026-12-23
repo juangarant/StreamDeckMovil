@@ -161,6 +161,22 @@ jobs:
           bash desktop/pruebas/cable.sh ./${{ matrix.out }}
           python3 desktop/pruebas/actualizar.py prueba/sdm-escritorio ${{ matrix.out }} $SDM_BUILD
 
+  # El último Ubuntu, con su escritorio de verdad: la extensión de GNOME, y que lo abierto desde el móvil salga delante.
+  gnome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: GNOME y algunas de sus apps
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev gnome-shell gnome-text-editor gnome-calculator gnome-clocks nautilus python3-gi dconf-service dconf-gsettings-backend libglib2.0-bin xdg-utils
+      - run: cargo build --release --locked
+        working-directory: desktop
+      - run: bash desktop/pruebas/gnome.sh "$PWD/desktop/target/release/sdm-escritorio"
+      - if: failure()
+        run: tail -80 gnome-shell.log
+
   # ¿Alguna biblioteca que usa la app tiene un fallo de seguridad conocido?
   bibliotecas:
     runs-on: ubuntu-latest
@@ -174,7 +190,7 @@ jobs:
         working-directory: desktop
 
   publish:
-    needs: [build, bibliotecas]
+    needs: [build, gnome, bibliotecas]
     if: ${{ !contains(github.event.head_commit.message, '[sin publicar]') }} # para probar en las máquinas de verdad sin publicar
     runs-on: ubuntu-latest
     timeout-minutes: 10
