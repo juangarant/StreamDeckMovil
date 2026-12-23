@@ -45,7 +45,7 @@ class Local(private val ctx: Context) {
      * abría un programa, la tecla de volumen tenía que esperar.
      */
     private val keyboard = lane("teclado")
-    private val obs = lane("obs")
+    private val obs = Executors.newSingleThreadScheduledExecutor { Thread(it, "sdm-obs-teclas").apply { isDaemon = true } }
     private val computer = lane("ordenador")
     private val sounds = lane("sonidos")
     /** Las «varias acciones» llevan pausas: cada una en su propio hilo. */
@@ -120,46 +120,46 @@ class Local(private val ctx: Context) {
         "mac", "windows", "linux" -> o
         else -> HostDetect.host
     }
+    private fun needKeyboard() {
+        if (HidOut.ready) return
+        HidOut.start(ctx)
+        throw IllegalStateException("teclado USB no activo (${HidOut.problem})")
+    }
+
+    /** Se ha levantado el dedo: se suelta lo que mantenía esa tecla (si no mantenía nada, no hace nada). */
+    private fun lift(cfg: JSONObject, keyId: String) {
+        val mic = talking.remove(keyId)
+        try { HidOut.letGo(keyId) } finally { if (mic != null) hush(cfg, mic) }
+    }
+
     private fun exec(a: JSONObject, cfg: JSONObject, phase: String, keyId: String) {
+        if (phase == "up") return lift(cfg, keyId)
         HidOut.os = system(cfg)
         val t = a.optString("type")
-        val hold = a.optBoolean("hold") || a.optBoolean("ptt")
-        if (phase == "up" && !hold) return
-        val needsHid = t in setOf("hotkey", "text", "media", "obs") || (t == "system" && a.optString("op") == "lock")
-        if (needsHid && !HidOut.ready) {
-            HidOut.start(ctx)
-            throw IllegalStateException("teclado USB no activo (${HidOut.problem})")
-        }
+        if (t in setOf("hotkey", "text", "media") || (t == "system" && a.optString("op") == "lock")) needKeyboard()
         when (t) {
             "hotkey" -> {
                 val combo = if (HidOut.mac && a.optString("mac").isNotEmpty()) a.optString("mac") else a.optString("keys")
-                if (combo.isBlank()) { if (phase == "up") return; throw IllegalStateException("esta tecla no tiene atajo: elígelo en el editor") }
-                if (a.optBoolean("hold")) HidOut.hold(combo, phase == "down") else HidOut.hotkey(combo)
+                if (combo.isBlank()) throw IllegalStateException("esta tecla no tiene atajo: elígelo en el editor")
+                if (a.optBoolean("hold")) HidOut.hold(combo, keyId) else HidOut.hotkey(combo)
             }
             "text" -> HidOut.text(a.optString("text"))
             "media" -> HidOut.media(a.optString("key"))
             "obs" -> {
-                val combo = a.optString("hotkey"); val ptt = a.optBoolean("ptt")
-                // El micrófono se abrió con el atajo (OBS aún no contestaba): se cierra igual, o el atajo quedaría pulsado.
-                if (ptt && phase == "up" && talking.remove(combo)) { HidOut.hold(combo, false); return }
+                val combo = a.optString("hotkey"); val req = a.optString("request"); val data = a.optJSONObject("data")
+                val mic = if (a.optBoolean("ptt") && req == "ToggleInputMute") data?.optString("inputName").orEmpty() else null // pulsar para hablar
                 // Primero, directo a OBS por la red del cable. Si OBS no contesta, con su atajo de teclado.
-                if (HidOut.netUp) {
-                    try {
-                        val req = a.optString("request")
-                        val data = a.optJSONObject("data")
-                        if (ptt && req == "ToggleInputMute") talk(cfg, data?.optString("inputName").orEmpty(), phase == "down")
-                        else Obs.request(cfg, req, data, quick = true)
-                        Obs.poke()
-                        return
-                    } catch (e: Obs.ObsError) {
-                        throw IllegalStateException(e.message)
-                    } catch (e: Exception) {
-                        if (combo.isEmpty() || phase == "up") throw IllegalStateException(e.message)
-                    }
+                if (HidOut.netUp) try {
+                    if (mic == null) Obs.request(cfg, req, data, quick = true) else { talking[keyId] = mic; mute(cfg, mic, false) }
+                    Obs.poke()
+                    return
+                } catch (e: Exception) {
+                    if (e !is Obs.Unanswered) talking.remove(keyId) // no le ha llegado: al soltar no hay micrófono que cerrar
+                    if (e is Obs.ObsError || combo.isEmpty()) throw e
                 }
-                if (phase == "up") return
                 if (combo.isEmpty()) throw IllegalStateException("esta tecla de OBS no tiene atajo asignado (ábrela en el editor)")
-                if (ptt) { HidOut.hold(combo, true); talking.add(combo) } else HidOut.hotkey(combo)
+                needKeyboard()
+                if (mic != null) HidOut.hold(combo, keyId) else HidOut.hotkey(combo)
             }
             "counter" -> { counters.merge(idOf(a, keyId), a.optInt("step", 1)) { x, y -> x + y }; saveCounters() }
             "timer" -> timerToggle(idOf(a, keyId))
@@ -197,14 +197,25 @@ class Local(private val ctx: Context) {
         }
     }
 
-    /** Atajos de «pulsar para hablar» que están pulsados ahora (solo los usa el carril de OBS). */
-    private val talking = HashSet<String>()
+    /** Pulsar para hablar: teclas pulsadas ahora y el micrófono que ha abierto cada una en OBS. */
+    private val talking = ConcurrentHashMap<String, String>()
 
-    /** Pulsar para hablar. Al soltar se insiste un poco: si OBS justo no contesta, el micrófono se quedaría abierto. */
-    private fun talk(cfg: JSONObject, input: String, open: Boolean) {
-        val d = JSONObject().put("inputName", input).put("inputMuted", !open)
-        for (i in 1..3) try { Obs.request(cfg, "SetInputMute", d, quick = open); return }
-            catch (e: Exception) { if (open || e is Obs.ObsError || i == 3) throw e; Thread.sleep(1000) }
+    private fun mute(cfg: JSONObject, mic: String, on: Boolean) =
+        Obs.request(cfg, "SetInputMute", JSONObject().put("inputName", mic).put("inputMuted", on), quick = !on)
+
+    /**
+     * Cierra el micrófono al soltar la tecla. Si OBS no contesta justo entonces (está abriendo una escena, se ha soltado el
+     * cable…), se sigue intentando hasta que lo haga (10 minutos como mucho): no se puede quedar abierto sin que nadie lo note.
+     */
+    private fun hush(cfg: JSONObject, mic: String, tries: Int = 0) {
+        if (talking.containsValue(mic)) return // lo mantiene abierto otra tecla, o se ha vuelto a pulsar esta
+        try {
+            if (tries == 0 || Obs.connected) { mute(cfg, mic, true); Obs.poke(); return }
+        } catch (e: Obs.ObsError) {
+            if (tries == 0) throw e else return
+        } catch (_: Exception) {}
+        if (tries < 600) obs.schedule({ hush(Obs.deckCfg ?: cfg, mic, tries + 1) }, 1, java.util.concurrent.TimeUnit.SECONDS)
+        if (tries == 0) throw IllegalStateException("OBS no contesta: el micrófono se cerrará en cuanto vuelva")
     }
 
     /** Sonidos: suenan en el ordenador a través de OBS (así se oyen en el directo), no en el móvil. */

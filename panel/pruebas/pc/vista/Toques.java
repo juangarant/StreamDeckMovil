@@ -62,6 +62,8 @@ public class Toques {
         fresh(); press(0, 0); View.tick(100); v.showPage(2); View.tick(300); up(0); check(is("pulsa 1:0", "suelta 1:0") && clean(), "si cambia la página sola con una tecla mantenida, al levantar el dedo se suelta");
         fresh(); press(0, 0); View.tick(100); v.setDeck(deck(CONF)); View.tick(300); up(0); check(is("pulsa 1:0", "suelta 1:0") && clean(), "y si se guarda desde el editor");
         fresh(); press(0, 3); View.tick(20); press(1, 6); View.tick(100); up(1); up(0); View.tick(500); check(is() && clean(), "dos dedos (gesto): no se pulsa ni se suelta nada");
+        fresh(); v.setSwipePages(false); press(0, 0); press(1, 0); up(0); View.tick(100); draw(); boolean dos = is("pulsa 1:0", "pulsa 1:0"); up(1); check(dos && is("pulsa 1:0", "pulsa 1:0", "suelta 1:0") && clean(), "dos dedos en la misma tecla: sigue pulsada hasta levantar el último");
+        fresh(); v.setSwipePages(false); press(0, 0); press(1, 6); up(0); boolean una = is("pulsa 1:0", "pulsa 1:6", "suelta 1:0"); up(1); check(una && log.get(3).equals("suelta 1:6") && clean(), "dos teclas a la vez: cada una se suelta con su dedo");
         fresh(); tap(3); View.tick(50); tap(3); View.tick(500); check(is("double 1:3") && clean(), "doble toque");
         fresh(); tap(3); View.tick(500); check(is("tap 1:3"), "un toque en una tecla con doble toque");
         fresh(); press(0, 4); View.tick(600); up(0); View.tick(500); check(is("hold 1:4") && clean(), "mantener pulsado");
@@ -78,7 +80,8 @@ public class Toques {
         fresh(); v.setSleeping(true); tap(6); boolean s = is("despierta"); tap(6); check(s && log.size() == 3, "salvapantallas: el primer toque solo despierta");
         fresh(); press(0, 0); View.tick(100); send(3, 0); fingers.clear(); check(is("pulsa 1:0", "suelta 1:0") && clean(), "si Android quita los toques, se suelta todo");
         // Al azar: dedos, tiempo, páginas y configuración cambiando a la vez. Al levantar los dedos no puede quedar nada pulsado.
-        String err = null; Random r = new Random(7); fresh();
+        // Con el gesto de dos dedos y sin él (así se pueden pulsar varias teclas a la vez, o la misma con dos dedos).
+        String err = null; Random r = new Random(Long.getLong("semilla", 7)); fresh();
         for (int i = 0; i < 60_000 && err == null; i++) {
             try {
                 int id = r.nextInt(3), w = r.nextInt(20);
@@ -87,10 +90,10 @@ public class Toques {
                 else if (w < 16) View.tick(r.nextInt(400)); else if (w == 16) v.showPage(r.nextInt(5)); else if (w == 17) v.back(); else if (w == 18) draw(); else v.setDeck(deck(r.nextBoolean() ? CONF : CONF.replace(",{\"name\":\"C\",\"keys\":[]}", "")));
                 if (r.nextInt(50) == 0) {
                     for (Integer q : new ArrayList<>(fingers.keySet())) up(q);
-                    View.tick(1000); draw(); Map<String, Integer> n2 = new HashMap<>();
-                    for (String l : log) { String[] p = l.split(" "); if (l.startsWith("pulsa")) n2.merge(p[1], 1, Integer::sum); else if (l.startsWith("suelta") && n2.merge(p[1], -1, Integer::sum) < 0) err = "suelta sin pulsar " + l; }
-                    for (Map.Entry<String, Integer> q : n2.entrySet()) if (q.getValue() != 0) err = "se queda pulsada " + q;
-                    if (!clean()) err = "queda algo a medias"; log.clear();
+                    View.tick(1000); draw(); Set<String> on = new HashSet<>();
+                    for (String l : log) { String k = l.substring(l.indexOf(' ') + 1); if (l.startsWith("pulsa")) on.add(k); else if (l.startsWith("suelta") && !on.remove(k)) err = "suelta sin pulsar " + k; }
+                    if (!on.isEmpty()) err = "se quedan pulsadas " + on;
+                    if (!clean()) err = "queda algo a medias"; if (err != null) err += " " + log; log.clear(); v.setSwipePages(r.nextBoolean());
                 }
             } catch (RuntimeException e) { err = "paso " + i + ": " + e; e.printStackTrace(); }
         }

@@ -255,6 +255,34 @@ a, ms = ph.ask(t="mic"); b, _ = ph.ask(t="mic")
 if SYS == "mac": check(a.get("ok") and b.get("ok") and a["muted"] != b["muted"], "silencia y vuelve a activar", [a, b]); measure("silenciar el micrófono (ms)", f"{ms:.0f}", 100)
 else: print("  · en esta máquina:", a, b)
 
+print("— Puente con OBS")
+OBS = socket.create_server(("127.0.0.1", 0)); PORT = OBS.getsockname()[1]
+def echo(c):  # un OBS de mentira: devuelve lo que recibe
+    try:
+        while d := c.recv(65536): c.sendall(d)
+    except OSError: pass
+    c.close()
+def obs():
+    while True: threading.Thread(target=echo, args=(OBS.accept()[0],), daemon=True).start()
+threading.Thread(target=obs, daemon=True).start()
+def tunnel():
+    ph.id += 1; ph.send(t="obs", id=str(ph.id), port=PORT); ph.srv.settimeout(10); c, _ = ph.srv.accept(); c.settimeout(10)
+    return c, json.loads(c.makefile("rb").readline()) == {"t": "tunnel", "key": str(ph.id)}
+def through(c, d):
+    threading.Thread(target=c.sendall, args=(d,), daemon=True).start(); got = b""
+    while len(got) < len(d) and (x := c.recv(65536)): got += x
+    return got == d
+def handles():
+    """Conexiones, archivos… que tiene abiertos la app."""
+    if SYS == "windows": return int(sh("powershell", "-NoProfile", "-Command", f"(Get-Process -Id {pids()[0]}).HandleCount"))
+    return len(os.listdir(f"/proc/{pids()[0]}/fd")) if SYS == "linux" else len(sh("lsof", "-p", str(pids()[0])).splitlines())
+c, key = tunnel(); check(key and through(c, os.urandom(2_000_000)), "lleva la conexión del móvil hasta OBS, sin perder nada"); c.close()
+time.sleep(1); n0 = handles(); good = 0
+for _ in range(60): c, key = tunnel(); good += key and through(c, b"hola"); c.close()
+time.sleep(2); n1 = handles(); check(good == 60 and n1 - n0 < 20, "60 conexiones seguidas: al terminar no se queda ninguna abierta", f"{n0} → {n1}")
+with socket.create_server(("127.0.0.1", 0)) as x: closed = x.getsockname()[1]
+for port in (closed, 22, 70000, "x"): r, _ = ph.ask(t="obs", port=port); check("error" in r and r["error"] != "sin respuesta", f"si no hay OBS, lo dice (puerto {port})", r)
+
 print("— Editor en localhost")
 s, d, ms = web(); check(s == 200 and b"editor" in d, "abre el editor"); measure("editor a través de la app (ms)", f"{ms:.1f}", 300)
 check(web(host="malo.com")[0] == 403 and web(host="malo.com:7880")[0] == 403, "rechaza a una web ajena")
@@ -290,7 +318,10 @@ def hang(c):
     try: c.shutdown(socket.SHUT_RDWR)
     except OSError: pass
     c.close()
-t = time.perf_counter(); hang(ph.c); ph.accept(10); measure("vuelve a conectar tras un corte (ms)", f"{(time.perf_counter() - t) * 1000:.0f}", 4000)
+c, _ = tunnel(); t = time.perf_counter(); hang(ph.c); ph.accept(10); measure("vuelve a conectar tras un corte (ms)", f"{(time.perf_counter() - t) * 1000:.0f}", 4000)
+try: cut = c.recv(1) == b""
+except OSError as e: cut = not isinstance(e, TimeoutError)
+check(cut, "y con el corte se ha cerrado también la conexión con OBS")
 try: ph.c.sendall(b"x" * 3_000_000)
 except OSError: pass
 try: ph.accept(10); check(True, "corta una línea desmesurada y vuelve a conectar")

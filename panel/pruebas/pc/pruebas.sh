@@ -24,7 +24,7 @@ wifi() { rm -rf wifi-*; mkdir -p su; printf '%s\n' '#!/bin/bash' 'echo "$2" >> "
 con_obs() { python3 "$AQUI/obs_falso.py" 127.0.0.3 & O=$!; sleep 1; movil obs; r=$?; kill $O; return $r; }
 # El editor de verdad (EditorServer) y un navegador, en una red aparte: así caben varios a la vez, todos en el puerto 7880.
 navegador() { mkdir -p "tmp-$1"; ip link set lo up; TMPDIR="$T/tmp-$1" JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$T/tmp-$1" movil editor 7880 > "editor-$1.log" 2>&1 & E=$!
-  for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:7880/ && break; sleep 0.25; done; (cd "$AQUI" && NAVEGADOR=$2 timeout -k 5 240 node "$1.js"); r=$?; [ $r != 124 ] || echo "  ✗ se ha quedado esperando después de lo último de arriba"; [ "$1" != azar ] || ! grep -m3 "PANEL DISTINTO" "editor-$1.log" || r=1; pkill -P $E; kill $E 2>/dev/null; return $r; }
+  for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:7880/ && break; sleep 0.25; done; (cd "$AQUI" && NAVEGADOR=$2 timeout -k 5 240 node "$1.js"); r=$?; [ $r != 124 ] || echo "  ✗ se ha quedado esperando después de lo último de arriba"; [[ "$1" != @(dos|azar) ]] || ! grep -m3 "PANEL DISTINTO" "editor-$1.log" || r=1; pkill -P $E; kill $E 2>/dev/null; return $r; }
 export -f movil navegador; export AQUI RAIZ STD JAR T
 # Varias a la vez, cada una con su registro, y después se enseñan en orden.
 declare -A P; lanza() { "${@:2}" > "paso-$1.log" 2>&1 & P[$1]=$!; }
@@ -33,9 +33,9 @@ lanza dhcp red; lanza teclas movil teclas; lanza reposo movil reposo; lanza toqu
 recoge dhcp "Direcciones de red (DHCP)"; recoge teclas "Teclado y acciones"; recoge reposo "Teclado con el ordenador en reposo"; recoge toques "Toques en el panel"; recoge wifi "Actualizaciones y wifi"
 export SEMILLA=${GITHUB_RUN_NUMBER:-1} # cada vez, un recorrido distinto
 for n in chromium ${NAVEGADORES:-}; do # en GitHub, además, «webkit» (el motor de Safari) y «firefox»
-  for e in editor edicion azar; do ip netns add "sdm-$e" 2>/dev/null; lanza $e ip netns exec "sdm-$e" bash -c "navegador $e $n"; done
+  for e in editor edicion dos azar; do ip netns add "sdm-$e" 2>/dev/null; lanza $e ip netns exec "sdm-$e" bash -c "navegador $e $n"; done
   [ "$n" != chromium ] || recoge obs "OBS"
-  recoge editor "Editor en $n"; recoge edicion "Editor en $n: editar sin perder nada"; recoge azar "Editor en $n: usado al azar"; for e in editor edicion azar; do ip netns del "sdm-$e"; done
+  recoge editor "Editor en $n"; recoge edicion "Editor en $n: editar sin perder nada"; recoge dos "Editor en $n: dos a la vez"; recoge azar "Editor en $n: usado al azar"; for e in editor edicion dos azar; do ip netns del "sdm-$e"; done
 done
 echo "== El móvil y SDM Escritorio, por el cable"
 # La dirección física, ya al crear la tarjeta: si se pone después, Ubuntu (udev) puede cambiarla por otra un instante más tarde.

@@ -327,7 +327,10 @@ object HidOut {
         return mods to codes
     }
 
-    /** Lo que se mantiene pulsado ahora mismo (pulsar para hablar…): lo que se pulse mientras tanto no lo suelta. */
+    /**
+     * Lo que se mantiene pulsado ahora mismo (pulsar para hablar…), según la tecla del panel que lo mantiene: lo que se
+     * pulse mientras tanto no lo suelta, y dos teclas con el mismo atajo no se estorban.
+     */
     private val held = LinkedHashMap<String, Pair<Int, List<Int>>>()
     private fun heldKeys() = held.values.flatMap { it.second }
     /** El teclado «en reposo»: solo lo que se mantiene. */
@@ -338,11 +341,12 @@ object HidOut {
         // Ctrl, Mayús… de lo que se mantiene no van: harían de este atajo otro distinto.
         write("kbd", listOf(kbd(m, heldKeys() + k), rest()), pause = true)
     }
-    fun hold(c: String, down: Boolean) = synchronized(held) {
-        val k = combo(c)
-        if (down) held[c] = k else held.remove(c)
-        try { write("kbd", listOf(rest())) } catch (e: Exception) { held.remove(c); throw e }
+    fun hold(c: String, who: String) = synchronized(held) {
+        held[who] = combo(c)
+        try { write("kbd", listOf(rest())) } catch (e: Exception) { held.remove(who); throw e }
     }
+    /** Suelta lo que mantenía esa tecla, si mantenía algo. Sin mirar el atajo: desde que se pulsó puede haber cambiado (otro ordenador). */
+    fun letGo(who: String) { synchronized(held) { if (held.remove(who) != null) write("kbd", listOf(rest())) } }
     fun media(key: String) {
         val u = MEDIA[key] ?: throw IllegalArgumentException("tecla multimedia desconocida: $key")
         write("media", listOf(byteArrayOf((u and 0xFF).toByte(), (u shr 8).toByte()), ByteArray(2)), pause = true)

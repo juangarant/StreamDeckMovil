@@ -447,14 +447,13 @@ function textColorFor(hex) {
 }
 
 // ------------------------------------------------------------------ API
-async function api(method, url, body, ms = 30000) {
-  const r = await fetch(url, { method, headers: { "Content-Type": "application/json", "X-SDM": "1" },
-    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(ms) });
+async function api(method, url, body, ms = 30000, more = {}) {
+  const r = await fetch(url, { method, headers: { "Content-Type": "application/json", "X-SDM": "1", ...more },
+    body: body === undefined || typeof body === "string" ? body : JSON.stringify(body), signal: AbortSignal.timeout(ms) });
   return r.json();
 }
 function defaults() {
-  return { version: 1, cols: 6, rows: 3, obs: { host: "localhost", port: 4455, password: "" },
-    pages: [{ name: "Inicio", keys: [] }] };
+  return { version: 1, cols: 6, rows: 3, pages: [{ name: "Inicio", keys: [] }] };
 }
 const isObj = x => !!x && typeof x === "object" && !Array.isArray(x);
 // Cada dato, con la forma que espera el editor. Lo que no se entiende se quita.
@@ -477,22 +476,23 @@ function tidyAction(a, second) {
 // Deja la configuración como la espera el editor, venga de donde venga (una copia antigua, un archivo tocado a mano…):
 // el editor tiene que abrirse siempre. Lo que está bien no se toca.
 function normalize(c) {
-  if (!isObj(c) || !Array.isArray(c.pages) || !c.pages.length) return defaults();
+  if (!isObj(c) || !Array.isArray(c.pages) || !c.pages.length) c = defaults();
   tidy(c, { text: ["ordenador"], num: ["cols", "rows", "saved", "brightness", "salvapantallas"], obj: ["obs", "twitch"] });
   const size = (v, max, def) => v ? Math.min(Math.max(Math.trunc(v), 1), max) : def; // como el móvil
   c.cols = size(c.cols, 12, 6); c.rows = size(c.rows, 8, 3);
-  if (c.obs) tidy(c.obs, { text: ["host", "password"], num: ["port"] });
+  if (!c.obs) c.obs = { host: "localhost", port: 4455, password: "" };
+  tidy(c.obs, { text: ["host", "password"], num: ["port"] });
   if (c.twitch) tidy(c.twitch, { text: ["channel"] });
   const texts = (o, n) => { if (n in o) o[n] = Array.isArray(o[n]) ? o[n].filter(x => typeof x === "string") : []; };
   texts(c, "mis_iconos");
   c.pages = c.pages.map(p => isObj(p) ? p : { name: "", keys: [] }); // sin quitarla: las teclas dicen el número de su página
   if (c.pages.every(p => p.folder)) c.pages.push({ name: "Inicio", keys: [] });
   c.pages.forEach((p, i) => {
-    tidy(p, { text: ["name", "overflow_of"] }); texts(p, "perfil");
+    tidy(p, { text: ["id", "name", "overflow_of"] }); texts(p, "perfil");
     if ("folder" in p && typeof p.folder !== "boolean") delete p.folder;
     p.keys = Array.isArray(p.keys) ? p.keys.filter(isObj) : [];
     for (const k of p.keys) {
-      tidy(k, { text: ["label", "icon", "color", "text_color", "image", "svg"], num: ["pos", "w", "h", "orig_r", "orig_c", "orig_w", "orig_h"] });
+      tidy(k, { text: ["id", "label", "icon", "color", "text_color", "image", "svg"], num: ["pos", "w", "h", "orig_r", "orig_c", "orig_w", "orig_h"] });
       if ("action" in k && !tidyAction(k.action)) delete k.action;
       const int = (n, min) => Number.isInteger(k[n]) && k[n] >= min;
       if (!int("pos", 0)) k.pos = c.cols * c.rows; // fuera: adopt() le busca sitio
@@ -502,7 +502,17 @@ function normalize(c) {
       if (k.action && ["counter", "timer"].includes(k.action.type) && !k.action.id) k.action.id = `${i}:${k.pos}`;
     }
   });
+  naming(c);
   return c;
+}
+// Cada página y cada tecla llevan un nombre propio («id»): así, al juntar los cambios de dos editores, se sabe cuál es cuál
+// aunque hayan cambiado de sitio. Las nuevas lo reciben al azar; las que vienen sin él, según su sitio: el mismo en los dos.
+function naming(c, random) {
+  const seen = new Set(), own = (o, id) => {
+    id = o.id || (random ? newId() : id); while (seen.has(id)) id = random ? newId() : id + "+";
+    seen.add(id); o.id = id;
+  };
+  c.pages.forEach((p, i) => { own(p, "p" + i); for (const k of p.keys) own(k, `${p.id}.${k.pos}`); });
 }
 // Pone en uso una configuración. Además de su forma, comprueba lo que siempre tiene que cumplirse.
 function adopt(c) {
@@ -523,12 +533,118 @@ function adopt(c) {
   const C = cols(), R = rows();
   if (cfg.pages.some(p => { const occ = new Set(); return p.keys.some(k => { const w = k.w || 1, hh = k.h || 1;
     if (k.pos % C + w > C || Math.floor(k.pos / C) + hh > R) return true;
-    const cells = cellsOf(k.pos, w, hh), hit = cells.some(n => occ.has(n)); cells.forEach(n => occ.add(n)); return hit; }); })) remapGrid(C, R);
+    const cells = cellsOf(k.pos, w, hh), hit = cells.some(n => occ.has(n)); cells.forEach(n => occ.add(n)); return hit; }); })) { remapGrid(C, R); naming(cfg); }
+}
+
+// ------------------------------------------------------------------ Dos editores a la vez
+// Puede haber otro abierto (el del móvil y el del ordenador), o haberse editado aquí con el cable suelto. El móvil solo
+// guarda si aquí se partía de lo último que tiene; si no, antes se juntan los cambios de los dos: ninguno pisa al otro.
+let synced = { saved: 0, text: "" }; // lo último que este editor y el móvil han tenido igual, y su número
+let lost = ""; // lo último que se mandó sin que llegara la respuesta: quizá se guardó
+const version = c => Math.trunc(Number(c.saved)) || 0;
+const same = (a, b) => a === b || (Array.isArray(a) ? Array.isArray(b) && a.length === b.length && a.every((x, i) => same(x, b[i]))
+  : a instanceof Map ? b instanceof Map && a.size === b.size && [...a].every(([n, x]) => same(x, b.get(n)))
+  : isObj(a) && isObj(b) && !(b instanceof Map) && Object.keys({ ...a, ...b }).every(n => same(a[n], b[n])));
+// Deja «o» como «v» sin cambiar de objeto: así sigue valiendo lo que hay abierto en pantalla (una tecla a medio escribir).
+function put(o, v) {
+  for (const n of Object.keys(o)) if (v[n] === undefined) delete o[n];
+  for (const n of Object.keys(v)) if (v[n] !== undefined && !same(o[n], v[n])) { if (isObj(o[n]) && isObj(v[n])) put(o[n], v[n]); else o[n] = v[n]; }
+  return o;
+}
+// Dónde lleva el número de página una acción: las carpetas, en «page»; «ir a la página», en «to».
+const pageField = a => a.type === "folder" ? "page" : a.type === "page" && a.to !== undefined && a.to !== "back" ? "to" : null;
+// Copia de una acción con cada página cambiada por lo que diga «to». Lo que lleva a una que ya no está, se quita.
+function relink(action, to) {
+  const k = { action: action && JSON.parse(JSON.stringify(action)) };
+  eachAction(k, (a, drop) => { const f = pageField(a), v = f && to(a[f]); if (f && v === undefined) drop(); else if (f) a[f] = v; });
+  return k.action;
+}
+// La configuración en trozos que se comparan uno a uno. Las páginas, por su nombre propio (su número cambia al quitar otra);
+// el sitio de cada tecla, por fila y columna (el número cambia con la cuadrícula).
+function pieces(c) {
+  const { pages, saved, ...top } = c, keys = new Map();
+  for (const p of pages) for (const { id, pos, w = 1, h: hh = 1, orig_r, orig_c, orig_w, orig_h, icon, image, svg, color, text_color, action, ...rest } of p.keys)
+    keys.set(id, { ...rest, place: { page: p.id, r: Math.floor(pos / c.cols), c: pos % c.cols, w, h: hh, orig_r, orig_c, orig_w, orig_h },
+      look: { icon, image, svg, color, text_color }, action: relink(action, n => pages[n - 1] ? pages[n - 1].id : n) });
+  return { top, keys, pages: new Map(pages.map(({ keys, ...own }) => [own.id, own])), order: pages.map(p => p.id) };
+}
+// Junta en «cfg» lo de aquí con lo que ha cambiado el otro desde «base». Lo que ha tocado uno solo, como lo ha dejado; lo
+// que han tocado los dos, como está aquí (y devuelve true). Lo que uno ha quitado y el otro ha cambiado, se queda.
+function merge(base, theirs) {
+  naming(cfg, true);
+  const B = pieces(base), M = pieces(cfg), T = pieces(theirs), keep = new Set(); let clash = false;
+  const texts = x => Array.isArray(x) && x.every(y => typeof y === "string");
+  const one = (b, m, t, deep) => {
+    if (same(m, b)) return t;
+    if (same(t, b) || same(m, t)) return m;
+    if (deep && isObj(m) && isObj(t)) return fields(b, m, t);
+    if (texts(m) && texts(t)) { const was = texts(b) ? b : []; return [...m, ...t.filter(x => !m.includes(x) && !was.includes(x))].filter(x => t.includes(x) || !was.includes(x)); } // mis iconos, apps de una página
+    clash = true; return m;
+  };
+  const fields = (b, m, t, deep) => { const o = {}; for (const n of Object.keys({ ...m, ...t })) o[n] = one((b || {})[n], m[n], t[n], deep); return o; };
+  // Una página quitada por uno en la que el otro ha cambiado algo vuelve entera, con la tecla que la abre si es una carpeta.
+  const rescue = (S, O, id) => {
+    if (keep.has(id)) return; keep.add(id);
+    for (const [n, k] of S.keys) if (k.place.page === id) keep.add(n);
+      else if (k.action && k.action.type === "folder" && k.action.page === id) { keep.add(n); if (!O.order.includes(k.place.page)) rescue(S, O, k.place.page); }
+  };
+  for (const [S, O] of [[M, T], [T, M]]) {
+    for (const [id, p] of S.pages) if (!O.pages.has(id) && !same(p, B.pages.get(id))) rescue(S, O, id);
+    for (const [id, k] of S.keys) if (!O.pages.has(k.place.page) && !same(k, B.keys.get(id))) rescue(S, O, k.place.page);
+  }
+  const join = (b, m, t) => {
+    const out = new Map();
+    for (const id of new Set([...t.keys(), ...m.keys()])) { const x = m.get(id), y = t.get(id);
+      if (x && y) out.set(id, fields(b.get(id), x, y)); else if (keep.has(id) || !same(x || y, b.get(id))) out.set(id, x || y); }
+    return out;
+  };
+  let pages = join(B.pages, M.pages, T.pages);
+  if ([...pages.values()].every(p => p.folder)) { for (const id of M.order) rescue(M, T, id); pages = join(B.pages, M.pages, T.pages); } // cada uno ha quitado la del otro: no puede no quedar ninguna
+  const all = join(B.keys, M.keys, T.keys), top = fields(B.top, M.top, T.top, true);
+  const old = S => S.order.filter(id => [B, M, T].every(q => q.pages.has(id)));
+  const order = [...new Set((same(old(M), old(B)) ? [T, M] : [M, T]).flatMap(S => S.order))].filter(id => pages.has(id));
+  // Y ahora, a la configuración de verdad.
+  const num = new Map(order.map((id, i) => [id, i + 1])), live = new Map(cfg.pages.flatMap(p => [p, ...p.keys]).map(o => [o.id, o])), at = (cfg.pages[page] || {}).id;
+  put(cfg, { ...top, saved: cfg.saved, pages: cfg.pages });
+  cfg.pages = order.map(id => { const p = live.get(id) || {}; put(p, { ...pages.get(id), keys: p.keys }); p.keys = []; return p; });
+  for (const [id, { place, look, action, ...rest }] of all) {
+    const k = live.get(id) || {}, { page: on, r, c, w, h: hh, ...orig } = place, fits = c + w <= cfg.cols && r + hh <= cfg.rows;
+    if (!fits && orig.orig_r === undefined) Object.assign(orig, { orig_r: r, orig_c: c, orig_w: w, orig_h: hh });
+    put(k, { ...rest, id, ...look, action: relink(action, v => num.get(v) || (typeof v === "number" ? v : undefined)), ...orig,
+      pos: fits ? r * cfg.cols + c : cfg.cols * cfg.rows, w: fits ? w : 1, h: fits ? hh : 1 }); // fuera: adopt() le busca sitio
+    cfg.pages[num.get(on) - 1].keys.push(k);
+  }
+  page = num.has(at) ? num.get(at) - 1 : firstMain();
+  adopt(cfg);
+  return clash;
+}
+// Trae lo que tiene el móvil y lo junta con lo de aquí. Devuelve si queda algo de aquí por guardar; null: no ha podido ser.
+async function pull(ok = () => true) {
+  const was = synced, c = await api("GET", "/api/config").catch(() => null);
+  if (!c || c.error || synced !== was || !ok() || $(".key.lifted")) return null; // con una tecla en el aire, en la próxima vuelta
+  const open = () => $("#sheet").classList.contains("open");
+  const mine = cfg, at = page; adopt(c); const theirs = cfg, now = { saved: version(c), text: JSON.stringify(cfg) }; cfg = mine; page = at;
+  const T = pieces(theirs); let base = JSON.parse(synced.text), clash = false;
+  if (lost && same(pieces(JSON.parse(lost)), T)) base = theirs; // lo que se mandó sí llegó
+  synced = now; lost = "";
+  if (!same(pieces(base), T)) {
+    const blank = editing && isBlank(editing); if (blank) closeSheet(true); // recién creada: aún no hay nada que guardar
+    remember(); lastTag = null;
+    const order = cfg.pages.map(p => p.id), view = order[page], key = editing && JSON.stringify(editing);
+    clash = merge(base, theirs);
+    // Lo abierto sigue abierto, salvo que el otro haya cambiado justo eso (o los números de las páginas).
+    const moved = view !== cfg.pages[page].id || order.some((id, i) => !cfg.pages[i] || cfg.pages[i].id !== id);
+    if (blank || (open() && (moved || (editing && (!keys().includes(editing) || JSON.stringify(editing) !== key))))) { closeSheet(true); toast("Ha cambiado en otro sitio: ya está al día"); }
+    else { render(); if (open() && sheetMode === "settings") redrawSheet(); }
+  }
+  cfg.saved = synced.saved;
+  if (clash) { toast("Lo mismo se ha cambiado a la vez en dos sitios: se queda como está aquí"); importantUntil = Date.now() + 4000; }
+  return !same(pieces(cfg), T);
 }
 async function load() {
   const c = await api("GET", "/api/config");
   if (!c || c.error) throw new Error("el móvil no da la configuración");
-  adopt(c); loaded = true; dirty = false; document.body.classList.remove("waiting");
+  adopt(c); synced = { saved: version(c), text: JSON.stringify(cfg) }; loaded = true; dirty = false; document.body.classList.remove("waiting");
   // El móvil abre el editor en la página (o carpeta) que se estaba viendo.
   const qs = new URLSearchParams(location.search), pg = +qs.get("pagina"), fo = qs.has("carpeta") ? +qs.get("carpeta") : -1;
   page = cfg.pages[fo] ? fo : cfg.pages[pg] && !isFolderPage(pg) ? pg : firstMain();
@@ -537,18 +653,31 @@ async function load() {
   // El móvil abre el editor directamente en los ajustes cuando pide elegir el wifi.
   if (PHONE && /ajustes=1/.test(location.search)) openSettings();
 }
-function save() { dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 250); }
+function save() { naming(cfg, true); dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 250); }
 // Los envíos van de uno en uno (dos a la vez podrían llegar cambiados de orden) y siempre con lo último. Si se suelta
-// el cable mientras editas, no se pierde nada: se guarda al volver (status).
+// el cable mientras editas, no se pierde nada: se guarda al volver (status). Devuelve si ha podido.
 async function flush() {
-  saveTimer = null;
-  if (saving || !dirty || !loaded) return;
-  saving = true; dirty = false; cfg.saved = Date.now();
-  const r = await api("PUT", "/api/config", cfg, 15000).catch(() => ({ error: "el móvil no está conectado. Se guardará al volver a enchufarlo" }));
+  clearTimeout(saveTimer); saveTimer = null;
+  if (saving || !dirty || !loaded) return false;
+  let r; saving = true;
+  do { dirty = false; r = await send(); } while (r.ok && dirty && !saveTimer);
   saving = false;
-  if (!r.ok) { dirty = true; toast("No se ha podido guardar: " + r.error); }
-  else if (dirty) { if (!saveTimer) flush(); }
-  else if (Date.now() > importantUntil) toast("Guardado ✓");
+  if (!r.ok) { dirty = true; if (r.error) toast("No se ha podido guardar: " + r.error); }
+  else if (!dirty && Date.now() > importantUntil) toast("Guardado ✓");
+  return !!r.ok;
+}
+async function send() {
+  for (let n = 0; n < 5; n++) {
+    const text = JSON.stringify(cfg), r = await api("PUT", "/api/config", text, 15000, { "X-SDM-Base": synced.saved }).catch(() => null);
+    if (!r) { lost = text; break; }
+    if (r.ok) { synced = { saved: r.saved || synced.saved, text }; cfg.saved = synced.saved; lost = ""; }
+    if (!r.changed) return r;
+    // Ha cambiado en otro sitio: se juntan los cambios y se vuelve a mandar.
+    const left = await pull();
+    if (left === null) { if ($(".key.lifted")) return {}; break; }
+    if (!left) return { ok: true };
+  }
+  return { error: "el móvil no está conectado. Se guardará al volver a enchufarlo" };
 }
 // Lo abierto (ajustes o tecla) se vuelve a dibujar cuando llega algo nuevo. Mientras se escribe, no: el cursor saltaría.
 // Queda pendiente («stale») y se hace al terminar de escribir (status).
@@ -564,16 +693,9 @@ async function status() {
     const s = await api("GET", "/api/status", undefined, 5000); system = s.system;
     if (!loaded) await load();
     if (dirty && !saving && !saveTimer) flush();
-    // ¿Ha cambiado en otro sitio (el móvil, otro navegador)? «Distinta», no «posterior»: cada aparato tiene su reloj.
-    // Se pone al día aunque haya algo abierto (y se cierra): si no, al seguir editando aquí se perdería lo del otro sitio.
+    // ¿Ha cambiado en otro sitio (el móvil, otro navegador)? Se pone al día.
     const calm = () => !dirty && !saving && !$(".key.lifted"), open = () => $("#sheet").classList.contains("open");
-    if (s.saved && s.saved !== cfg.saved && calm()) {
-      const was = cfg.saved, c = await api("GET", "/api/config").catch(() => null);
-      if (c && !c.error && c.saved !== cfg.saved && cfg.saved === was && calm()) {
-        remember(); lastTag = null; adopt(c); if (!cfg.pages[page]) page = firstMain();
-        if (open()) { closeSheet(true); toast("Ha cambiado en otro sitio: ya está al día"); } else render();
-      }
-    }
+    if (s.saved !== undefined && s.saved !== synced.saved && calm() && await pull(calm)) save();
     if ("detected" in s) detected = s.detected;
     if (s.update) { const was = JSON.stringify(updInfo); updInfo = s.update; if (was !== JSON.stringify(updInfo) && sheetMode === "settings") stale = true; }
     if (s.app_version) appCode = +s.app_version;
@@ -610,7 +732,7 @@ function change(fn, tag) {
 }
 // Deshacer: como mucho 200 pasos y ~25 MB (las imágenes pesan: así el editor nunca se queda sin memoria).
 function remember(keepFuture) {
-  const snap = JSON.stringify(cfg); past.push(snap); pastChars += snap.length; if (!keepFuture) future = [];
+  naming(cfg, true); const snap = JSON.stringify(cfg); past.push(snap); pastChars += snap.length; if (!keepFuture) future = [];
   while (past.length > 1 && (past.length > 200 || pastChars > 25e6)) pastChars -= past.shift().length;
 }
 function undo() { if (!past.length) return; future.push(JSON.stringify(cfg)); const prev = past.pop(); pastChars -= prev.length; cfg = JSON.parse(prev); lastTag = null; afterRestore(); toast("Deshecho"); }
@@ -664,8 +786,7 @@ function removePage(idx) {
   const back = gone.has(page) ? rootOf(page) : page;
   cfg.pages = cfg.pages.filter((p, i) => !gone.has(i));
   for (const p of cfg.pages) for (const k of p.keys) eachAction(k, (a, drop) => {
-    const f = a.type === "page" && typeof a.to === "number" ? "to" : a.type === "folder" ? "page" : null;
-    if (!f) return;
+    const f = pageField(a); if (!f) return;
     const n = moved(a[f] - 1); if (n < 0) drop(); else a[f] = n + 1;
   });
   page = moved(back); if (page < 0) page = firstMain();
@@ -825,9 +946,10 @@ function openSheetUI(title, left, onLeft) {
   sheetOpenedAt = Date.now();
   $("#backdrop").classList.add("open"); $("#sheet").classList.add("open");
 }
+const isBlank = k => !k.label && !k.icon && !k.image && (!k.action || k.action.type === "none");
 function closeSheet(silent) {
   const f = document.activeElement; if (f && $("#sheet").contains(f)) f.blur(); // si no, lo que se teclee después seguiría cambiando la tecla
-  if (sheetMode === "key" && editing && !editing.label && !editing.icon && !editing.image && (!editing.action || editing.action.type === "none")) {
+  if (sheetMode === "key" && editing && isBlank(editing)) {
     const k = editing; cfg.pages[page].keys = keys().filter(x => x !== k); if (!silent) save();
   }
   editing = null; sheetMode = null; editingStep = null;
@@ -840,7 +962,7 @@ $("#backdrop").onclick = () => { if (Date.now() - sheetOpenedAt > 450) closeShee
 $("#sheetDone").onclick = () => closeSheet();
 
 function newKey(pos) {
-  const k = { pos, label: "", icon: "", color: COLORS[(pos * 5) % COLORS.length] };
+  const k = { id: newId(), pos, label: "", icon: "", color: COLORS[(pos * 5) % COLORS.length] };
   remember(); lastTag = null;
   keys().push(k); openKey(k, true);
 }
@@ -1670,7 +1792,7 @@ function drawSettings(keepScroll) {
       h("button", { class: "btn", onclick: tecla("<") }, "Tecla a la derecha de la mayúscula izquierda"),
       h("button", { class: "btn", onclick: tecla("-") }, "Tecla a la izquierda de la mayúscula derecha")));
   }
-  const o = cfg.obs || (cfg.obs = { host: "localhost", port: 4455, password: "" });
+  const o = cfg.obs;
   body.append(h("div", { class: "section" }, h("label", {}, "OBS"), h("div", { class: "card" },
     h("div", { class: "row" }, h("span", {}, "Equipo"), h("input", { id: "s-host", type: "text", value: o.host || "localhost", oninput: e => change(() => { o.host = e.target.value; }, "oh") })),
     h("div", { class: "row" }, h("span", {}, "Puerto"), h("input", { id: "s-port", type: "number", value: o.port || 4455, oninput: e => change(() => { o.port = +e.target.value || 4455; }, "op") })),
@@ -1741,17 +1863,23 @@ function drawSettings(keepScroll) {
   if (keepScroll) { body.scrollTop = scroll; if (fid) { const f = document.getElementById(fid); f && f.focus(); } }
 }
 $("#settingsBtn").onclick = openSettings;
-// Antes de salir se guarda lo último: al cerrarse la página ya no daría tiempo.
+// Antes de salir se guarda lo último: al cerrarse la página ya no daría tiempo. Si no se puede, se dice y no se sale;
+// tocando otra vez, sí (nadie se queda encerrado en el editor).
+let leaving = 0;
 async function leave() {
-  const t = Date.now(); if (saveTimer) { clearTimeout(saveTimer); flush(); }
-  while ((dirty || saving) && Date.now() - t < 1500) await new Promise(ok => setTimeout(ok, 20));
-  SDM.close();
+  if (leaving) { if (Date.now() - leaving > 1000) SDM.close(); return; }
+  leaving = Date.now(); let ok = true;
+  const slow = setTimeout(() => toast("Guardando… (toca otra vez para salir sin guardar)"), 1000);
+  while (ok && (dirty || saving)) if (saving) await new Promise(done => setTimeout(done, 20)); else ok = await flush();
+  clearTimeout(slow);
+  if (ok) { leaving = 0; SDM.close(); return; }
+  toast("⚠️ No se ha podido guardar. Toca otra vez para salir sin guardar"); setTimeout(() => leaving = 0, 6000);
 }
 if (window.SDM) $("#doneBtn").onclick = leave;
 else {
   $("#doneBtn").remove(); // en el ordenador no hay a dónde volver
   // Si se cierra la pestaña con algo sin guardar (el cable está suelto), el navegador pregunta antes.
-  addEventListener("beforeunload", e => { if (!dirty && !saving) return; if (saveTimer) { clearTimeout(saveTimer); flush(); } e.preventDefault(); e.returnValue = ""; });
+  addEventListener("beforeunload", e => { if (!dirty && !saving) return; flush(); e.preventDefault(); e.returnValue = ""; });
 }
 // Botón «Atrás» del móvil: cierra la hoja, luego la carpeta; si no hay nada abierto, sale del editor.
 window.sdmBack = () => {
@@ -1778,8 +1906,10 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), Math.max(1800, msg.length * 60));
 }
 
-async function poll() { await status().catch(() => {}); setTimeout(poll, 2000); }
-load().catch(() => { cfg = defaults(); document.body.classList.add("waiting"); render(); toast("⚠️ El móvil no responde. Enchúfalo: el editor sigue solo."); }).then(poll);
+let pollTimer = null;
+async function poll() { clearTimeout(pollTimer); pollTimer = null; await status().catch(() => {}); pollTimer = setTimeout(poll, 2000); }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && pollTimer) poll(); }); // al volver a la pestaña, ya
+load().catch(() => { cfg = normalize(); document.body.classList.add("waiting"); render(); toast("⚠️ El móvil no responde. Enchúfalo: el editor sigue solo."); }).then(poll);
 </script>
 </body>
 </html>

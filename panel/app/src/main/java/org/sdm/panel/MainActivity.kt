@@ -285,6 +285,7 @@ class MainActivity : Activity() {
 
     private fun editorApi() = object : EditorServer.Api {
         override fun config() = deck?.raw ?: "{}"
+        override fun saved() = cfg().optLong("saved")
         override fun saveConfig(json: JSONObject): String? {
             val d = Deck.parse(json.toString())
             applyDeck(d)
@@ -301,15 +302,15 @@ class MainActivity : Activity() {
                 .put("update", JSONObject().put("latest", SelfUpdate.latest).put("state", SelfUpdate.state))
                 .put("app_version", appVersion()).put("app_name", packageManager.getPackageInfo(packageName, 0).versionName ?: "")
                 .put("build", appVersion().toString())
-                .put("saved", cfg().optLong("saved"))
+                .put("saved", saved())
         }
         override fun test(a: JSONObject): String? {
             val q = java.util.concurrent.ArrayBlockingQueue<String>(1)
             local.run(a, cfg(), "down", "test") { q.offer(it ?: "") }
             val err = q.poll(5, java.util.concurrent.TimeUnit.SECONDS)?.ifEmpty { null }
-            if (err == null && (a.optBoolean("hold") || a.optBoolean("ptt"))) {
-                Thread.sleep(400)
-                local.run(a, cfg(), "up", "test")
+            if (a.optBoolean("hold") || a.optBoolean("ptt")) {
+                if (err == null) Thread.sleep(400)
+                local.run(a, cfg(), "up", "test") // también si ha fallado: puede haber llegado a medias
             }
             return err
         }

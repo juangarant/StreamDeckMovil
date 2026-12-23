@@ -50,6 +50,7 @@ El móvil cambia al momento. Guarda siempre también la versión anterior, por s
 | `keys` | Sus teclas |
 | `folder` | `true`: es una carpeta (se abre encima desde una tecla `folder` y no tiene pestaña) |
 | `perfil` | Aplicaciones que la muestran sola al usarlas (necesita SDM Escritorio) |
+| `id` | Lo pone el editor, y no cambia: así puede juntar lo que se edita a la vez en el móvil y en el ordenador. A mano no hace falta |
 
 | En una tecla | Qué es |
 |---|---|
@@ -59,6 +60,7 @@ El móvil cambia al momento. Guarda siempre también la versión anterior, por s
 | `icon` / `image` / `svg` | Emoji / imagen (`data:image/…`) / nombre del icono de [Lucide](https://lucide.dev) con el que se hizo la imagen |
 | `color`, `text_color` | Fondo y texto, `#RRGGBB` |
 | `action` | Qué hace |
+| `id` | Como el de las páginas: lo pone el editor |
 
 ## Acciones
 

@@ -743,7 +743,7 @@ class DeckView(ctx: Context) : View(ctx) {
         val cancelled = waiting.keys + logic.keys
         waiting.clear(); logic.clear(); holdRing.clear()
         if (pressed.isEmpty()) return
-        val ks = pressed.filterKeys { it !in cancelled }.values.toList()
+        val ks = pressed.filterKeys { it !in cancelled }.values.distinctBy { it.first to it.second.pos }
         pressed.clear()
         invalidate()
         for ((p, k) in ks) onUp?.invoke(p, k)
@@ -817,7 +817,9 @@ class DeckView(ctx: Context) : View(ctx) {
                 }
                 val id = e.getPointerId(e.actionIndex)
                 val pk = pressed.remove(id)
-                pk?.let { val kid = "${it.first}:${it.second.pos}"; downAt.remove(kid); upAt[kid] = SystemClock.uptimeMillis() }
+                // Con dos dedos en la misma tecla, sigue pulsada hasta que se levanta el último.
+                val others = pressed.filterValues { it.first == pk?.first && it.second.pos == pk.second.pos }.keys
+                if (others.isEmpty()) pk?.let { val kid = "${it.first}:${it.second.pos}"; downAt.remove(kid); upAt[kid] = SystemClock.uptimeMillis() }
                 val l = logic.remove(id)
                 if (l != null) {
                     holdRing.remove(id)
@@ -852,7 +854,7 @@ class DeckView(ctx: Context) : View(ctx) {
                 } else {
                     // Toque más corto que la espera: se envía ya la pulsación y luego la suelta.
                     waiting.remove(id)?.let { removeCallbacks(it); it.run() }
-                    if (pk != null) { invalidate(); onUp?.invoke(pk.first, pk.second) }
+                    if (pk != null && others.all { it in waiting }) { invalidate(); onUp?.invoke(pk.first, pk.second) }
                 }
                 if (e.actionMasked == MotionEvent.ACTION_UP) gesture = false
             }

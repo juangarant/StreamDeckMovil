@@ -158,6 +158,7 @@ object Obs {
         fun request(cfg: JSONObject, type: String, data: JSONObject?, quick: Boolean): JSONObject {
             if (quick && SystemClock.elapsedRealtime() < downUntil) throw IllegalStateException(problem.ifEmpty { "OBS no disponible" })
             synchronized(lock) {
+                var reached = false
                 for (attempt in 1..2) {
                     val fresh = conn == null // recién abierta: si falla, reintentar sería esperar dos veces
                     var sent = false
@@ -183,6 +184,7 @@ object Obs {
                         throw e
                     } catch (e: Exception) {
                         close()
+                        reached = reached || sent
                         // OBS la tiene, pero no ha contestado a tiempo (abriendo una escena pesada…). Mandarla otra vez, o
                         // probar con su atajo, desharía lo que ha hecho: cortaría el directo que acaba de empezar.
                         if (sent && e is java.net.SocketTimeoutException && ONCE.containsMatchIn(type))
@@ -190,7 +192,8 @@ object Obs {
                         if (fresh || attempt == 2) {
                             problem = e.message ?: e.toString()
                             downUntil = SystemClock.elapsedRealtime() + 2000
-                            throw IllegalStateException(if (problem.startsWith("OBS")) problem else "OBS no responde por el cable ($problem)")
+                            val m = if (problem.startsWith("OBS")) problem else "OBS no responde por el cable ($problem)"
+                            throw if (reached) Unanswered(m) else IllegalStateException(m)
                         }
                     }
                 }
@@ -204,6 +207,8 @@ object Obs {
 
     /** OBS ha recibido la petición: no hay que repetirla de otra manera (con su atajo). */
     class ObsError(msg: String) : Exception(msg)
+    /** Se le ha mandado, pero no ha contestado: puede que lo haya hecho y puede que no. */
+    class Unanswered(msg: String) : IllegalStateException(msg)
 
     /** Peticiones que, repetidas, no dan lo mismo. */
     private val ONCE = Regex("^(Toggle|Trigger|Save|Split|Create)")

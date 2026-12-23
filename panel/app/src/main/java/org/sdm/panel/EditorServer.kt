@@ -17,6 +17,8 @@ import kotlin.concurrent.thread
 class EditorServer(private val ctx: Context, private val api: Api) {
     interface Api {
         fun config(): String
+        /** Número de la configuración que hay (su «saved»): cambia cada vez que se guarda. */
+        fun saved(): Long
         /** Guarda y aplica la configuración nueva; devuelve un error o null. */
         fun saveConfig(json: JSONObject): String?
         fun status(): JSONObject
@@ -156,11 +158,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
             method == "GET" && path == "/api/status" -> reply(sock, 200, api.status().toString().toByteArray())
             method == "GET" && path == "/api/obs" -> reply(sock, 200, api.obs().toString().toByteArray())
             method == "PUT" && path == "/api/config" -> {
-                val err = try {
-                    val o = JSONObject(String(body, Charsets.UTF_8))
-                    if (o.optJSONArray("pages") == null) "formato" else api.saveConfig(o)
-                } catch (e: Exception) { e.message ?: "formato" }
-                reply(sock, if (err == null) 200 else 400, (if (err == null) JSONObject().put("ok", true) else JSONObject().put("error", err)).toString().toByteArray())
+                val (code, r) = try { save(headers["x-sdm-base"], JSONObject(String(body, Charsets.UTF_8))) } catch (e: Exception) { 400 to JSONObject().put("error", e.message ?: "formato") }
+                reply(sock, code, r.toString().toByteArray())
             }
             method == "POST" && path == "/api/test" -> {
                 val err = try { api.test(JSONObject(String(body, Charsets.UTF_8))) } catch (e: Exception) { e.message }
@@ -197,6 +196,22 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         }
     }
 
+    private val saving = Any()
+
+    /**
+     * Guarda la configuración que manda un editor. Puede haber dos abiertos (el del móvil y el del ordenador), y el segundo
+     * en guardar pisaría lo del primero: por eso cada uno dice de qué número partía («X-SDM-Base») y, si ya hay otro más
+     * nuevo, no se guarda (409) y el editor junta antes los dos cambios. El número lo pone el móvil: los relojes no importan.
+     */
+    private fun save(base: String?, o: JSONObject): Pair<Int, JSONObject> = synchronized(saving) {
+        val now = api.saved()
+        if (o.optJSONArray("pages") == null) return 400 to JSONObject().put("error", "formato")
+        if (base != null && base != now.toString()) return 409 to JSONObject().put("error", "ha cambiado en otro sitio").put("changed", true)
+        val time = System.currentTimeMillis(); val n = if (now in time until (1L shl 52)) now + 1 else time // siempre otro
+        val err = api.saveConfig(o.put("saved", n))
+        if (err == null) 200 to JSONObject().put("ok", true).put("saved", n) else 400 to JSONObject().put("error", err)
+    }
+
     /** Otro sonido distinto con el mismo nombre («audio.mp3») no sustituye al que ya usa otra tecla: pasa a ser «audio (2).mp3». */
     private fun freeName(dir: java.io.File, name: String, body: ByteArray): java.io.File {
         val dot = name.lastIndexOf('.').let { if (it > 0) it else name.length }
@@ -208,7 +223,7 @@ class EditorServer(private val ctx: Context, private val api: Api) {
 
     private fun reply(sock: Socket, code: Int, body: ByteArray, type: String = "application/json; charset=utf-8",
                       policy: String = "default-src 'none'; frame-ancestors 'none'") {
-        val text = when (code) { 200 -> "OK"; 400 -> "Bad Request"; 403 -> "Forbidden"; 413 -> "Payload Too Large"; else -> "Not Found" }
+        val text = when (code) { 200 -> "OK"; 400 -> "Bad Request"; 403 -> "Forbidden"; 409 -> "Conflict"; 413 -> "Payload Too Large"; else -> "Not Found" }
         val head = "HTTP/1.1 $code $text\r\nContent-Type: $type\r\nCache-Control: no-store\r\n" +
             "Content-Security-Policy: $policy\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n" +
             "Referrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\n" +

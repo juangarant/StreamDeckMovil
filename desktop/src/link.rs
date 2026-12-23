@@ -7,7 +7,7 @@
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -129,7 +129,7 @@ impl Drop for Session {
             crate::active::set_watch(false, std::iter::empty());
             set_connected(false);
             if let Ok(mut b) = BRIDGES.lock() {
-                for s in b.drain(..) {
+                for (_, s) in b.drain(..) {
                     let _ = s.shutdown(Shutdown::Both);
                 }
             }
@@ -190,7 +190,29 @@ fn result(r: Result<(), String>) -> Value {
 }
 
 /// Puentes abiertos con OBS: se cierran todos al desenchufar el móvil.
-static BRIDGES: Mutex<Vec<TcpStream>> = Mutex::new(Vec::new());
+static BRIDGES: Mutex<Vec<(u64, TcpStream)>> = Mutex::new(Vec::new());
+
+/// Un puente apuntado en [`BRIDGES`]. Se borra de ahí en cuanto termina, sea como sea: mientras quede una copia suya,
+/// el sistema no libera la conexión.
+struct Listed(u64);
+
+impl Listed {
+    fn new(s: &TcpStream) -> Option<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let copy = s.try_clone().ok()?;
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        BRIDGES.lock().ok()?.push((id, copy));
+        Some(Self(id))
+    }
+}
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        if let Ok(mut b) = BRIDGES.lock() {
+            b.retain(|(id, _)| *id != self.0);
+        }
+    }
+}
 
 /// Une al móvil con el OBS de este ordenador. Solo a programas de este mismo ordenador (127.0.0.1).
 fn bridge(port: u64, key: &str) -> Result<(), String> {
@@ -199,10 +221,7 @@ fn bridge(port: u64, key: &str) -> Result<(), String> {
     let mut phone = crate::net::dial(7881, Duration::from_secs(2)).map_err(|e| e.to_string())?;
     let hello = format!("{}\n", json!({ "t": "tunnel", "key": key }));
     phone.write_all(hello.as_bytes()).map_err(|e| e.to_string())?;
-    if let (Ok(mut b), Ok(p)) = (BRIDGES.lock(), phone.try_clone()) {
-        b.retain(|s| s.peer_addr().is_ok());
-        b.push(p);
-    }
+    let _listed = Listed::new(&phone);
     if !is_connected() {
         let _ = phone.shutdown(Shutdown::Both); // justo ahora: los puentes ya se han cerrado sin contar con este
         return Err("el móvil se ha desconectado".into());
@@ -290,5 +309,33 @@ fn handle(v: Value) {
             });
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// Un puente terminado no deja nada abierto, y al desenchufar el móvil se cierran los que siguen en marcha.
+    #[test]
+    fn puentes() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let open = || {
+            let c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+            let other = l.accept().unwrap().0;
+            other.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            (Listed::new(&c).unwrap(), c, other)
+        };
+        let count = || BRIDGES.lock().unwrap().len();
+        let (a, _c1, _o1) = open();
+        let (b, _c2, mut o2) = open();
+        assert_eq!(count(), 2);
+        drop(a);
+        assert_eq!(count(), 1);
+        drop(Session { connected: true });
+        assert_eq!((count(), o2.read(&mut [0; 1]).unwrap()), (0, 0)); // el otro lado ve que se ha cerrado
+        drop(b);
+        assert_eq!(count(), 0);
     }
 }

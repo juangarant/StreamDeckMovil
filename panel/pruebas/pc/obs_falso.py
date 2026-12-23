@@ -1,7 +1,7 @@
 # OBS WebSocket v5 simulado (puerto 4455) y un mando para las pruebas (4456):  obs_falso.py <dirección>
 import asyncio,base64,hashlib,json,struct,sys
 ADDR=sys.argv[1]
-S={"mute":False,"rec":False,"scene":"Otra"}; N=0; K=0; slow=False; off=False; subs=set(); PW="secreta"; SALT="sal"; CH="reto"; conns=set(); srv=None
+S={"mute":False,"rec":False,"scene":"Otra"}; N=0; K=0; slow=False; hung=False; off=False; subs=set(); PW="secreta"; SALT="sal"; CH="reto"; conns=set(); srv=None
 def b64(x): return base64.b64encode(hashlib.sha256(x.encode()).digest()).decode()
 AUTH=b64(b64(PW+SALT)+CH)
 async def send(w,o):
@@ -22,6 +22,7 @@ async def client(r,w):
     global N,K,slow
     if off: w.close(); return # entró justo al cerrarse
     conns.add(w); me=None; K+=1
+    while hung: await asyncio.sleep(.05)
     try:
         h=await r.readuntil(b"\r\n\r\n"); k=[l.split(b": ")[1] for l in h.split(b"\r\n") if l.lower().startswith(b"sec-websocket-key")][0]
         a=base64.b64encode(hashlib.sha1(k+b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest()); w.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "+a+b"\r\n\r\n")
@@ -46,6 +47,7 @@ async def client(r,w):
             elif q in("GetVersion","GetStreamStatus"): out={"outputActive":False}
             else: ok=False
             if slow and q.startswith("Toggle"): slow=False; await asyncio.sleep(3.6)
+            if hung: continue
             await send(w,{"op":7,"d":{"requestType":q,"requestId":x["requestId"],"requestStatus":{"result":ok,"code":100 if ok else 600,"comment":"no"},"responseData":out}})
             if q=="ToggleInputMute": await event("InputMuteStateChanged",8,{"inputName":"Mic","inputMuted":S["mute"]})
     except Exception: pass
@@ -54,7 +56,7 @@ async def client(r,w):
         try: w.close()
         except Exception: pass
 async def ctl(r,w):
-    global srv,slow,off
+    global srv,slow,hung,off
     while True:
         l=(await r.readline()).decode().strip()
         if not l: return
@@ -64,6 +66,7 @@ async def ctl(r,w):
         elif l=="grabando": w.write(f"{S['rec']}\n".encode())
         elif l=="silenciado": w.write(f"{S['mute']}\n".encode())
         elif l=="lento": slow=True; w.write(b"ok\n") # lo siguiente que cambie algo se hace, pero tarda en contestar
+        elif l=="callado": hung=not hung; w.write(b"ok\n") # hace lo que le piden, pero no contesta a nadie
         elif l=="cortar":
             off=True; srv.close()
             for c in list(conns): c.close()

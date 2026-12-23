@@ -94,8 +94,8 @@ fun editor(port: Int) {
     var cfg = """{"version":1,"saved":1,"cols":5,"rows":3,"iconos_lucide":1,"pages":[{"name":"Inicio","keys":[]},{"name":"Dos","keys":[]}]}"""
     var n = 0
     EditorServer(Ctx(d), object : EditorServer.Api {
-        override fun config() = cfg; override fun saveConfig(json: JSONObject): String? { cfg = json.toString(); try { distinto(json)?.let { println("  ✗ PANEL DISTINTO: $it") } } catch (e: Exception) { println("(rara: $e)") }; return null }
-        override fun status() = JSONObject("""{"connected":true,"phone":true,"hid":true,"net":true,"obs":true,"system":"Darwin","detected":"mac","app_version":170,"update":{"latest":170,"state":""},"agent":{"connected":true,"os":"mac","version":"0.1.0","build":14}}""").put("saved", JSONObject(cfg).optLong("saved"))
+        override fun config() = cfg; override fun saved() = JSONObject(cfg).optLong("saved"); override fun saveConfig(json: JSONObject): String? { cfg = json.toString(); try { distinto(json)?.let { println("  ✗ PANEL DISTINTO: $it") } } catch (e: Exception) { println("(rara: $e)") }; return null }
+        override fun status() = JSONObject("""{"connected":true,"phone":true,"hid":true,"net":true,"obs":true,"system":"Darwin","detected":"mac","app_version":170,"update":{"latest":170,"state":""},"agent":{"connected":true,"os":"mac","version":"0.1.0","build":14}}""").put("saved", saved())
         override fun test(a: JSONObject): String? { println("PRUEBA $a"); return null }
         override fun obs() = JSONObject("""{"scenes":["A"],"inputs":["Mic"],"filters":{}}"""); override fun setCounter(id: String, value: Int) {}
         override fun update(json: JSONObject) {}; override fun wifi() = JSONObject("""{"networks":[],"saved":["x"]}""")
@@ -128,13 +128,21 @@ fun teclas() {
     HidOut.os = "mac"
     HidOut.hotkey("cmd++"); check(got() == "08+30 00+", "atajo con la tecla «+» (acercar)")
     HidOut.hotkey("ctrl+shift++"); HidOut.hotkey("+"); check(got() == "03+30 00+ 00+30 00+", "y con más teclas, o ella sola")
-    HidOut.hold("f13", true); HidOut.hotkey("cmd+c"); HidOut.hold("ctrl+f14", true); HidOut.hold("f13", false); HidOut.text("a"); HidOut.hold("ctrl+f14", false)
+    HidOut.hold("f13", "a"); HidOut.hotkey("cmd+c"); HidOut.hold("ctrl+f14", "b"); HidOut.letGo("a"); HidOut.text("a"); HidOut.letGo("b"); HidOut.letGo("b")
     check(got() == "00+68 08+68,06 00+68 01+68,69 01+69 00+04 00+ 01+69 00+", "«mantener» sigue pulsada aunque se pulse o se escriba otra cosa")
     for ((o, w) in listOf("linux" to "00+34 00+ 00+34 00+ 02+34 00+ 02+34 00+", "windows" to "00+34 00+ 00+2c 00+ 02+34 00+ 00+2c 00+")) { HidOut.os = o; HidOut.text("´¨"); check(got() == w, "acentos sueltos en $o") }
     // Acciones
     val dir = File.createTempFile("sdm-local", "").apply { delete(); mkdirs() }; val local = Local(Ctx(dir)); val cfg = JSONObject("""{"ordenador":"mac"}""")
     fun run(a: String, key: String = "0:1", phase: String = "down"): String? { val q = java.util.concurrent.ArrayBlockingQueue<String>(1); local.run(JSONObject(a), cfg, phase, key) { q.offer(it ?: "") }; return q.poll(5, java.util.concurrent.TimeUnit.SECONDS) }
     check("atajo" in run("""{"type":"hotkey","keys":""}""").orEmpty(), "una tecla sin atajo lo dice"); got()
+    // Dos teclas que mantienen el mismo atajo: al soltar una, sigue la otra
+    val hk = """{"type":"hotkey","keys":"ctrl+f13","mac":"cmd+f13","hold":true}"""; run(hk, "0:1"); run(hk, "0:2"); got(); run(hk, "0:1", "up"); val g1 = got(); run(hk, "0:2", "up"); val g2 = got()
+    check(g1 == "08+68" && g2 == "00+", "dos teclas mantienen el mismo atajo: soltar una no suelta la otra", "$g1 / $g2")
+    // El móvil se da cuenta de qué ordenador es, o se cambia la tecla en el editor, mientras está pulsada
+    run(hk); cfg.put("ordenador", "windows"); run(hk, phase = "up"); cfg.put("ordenador", "mac"); val g3 = got(); run(hk); run("""{"type":"hotkey","keys":""}""", phase = "up"); val g4 = got()
+    check(g3 == "08+68 00+" && g4 == "08+68 00+", "si cambia el ordenador, o la tecla, mientras se mantiene, también se suelta", "$g3 / $g4")
+    // Se suelta el cable con la tecla pulsada: al volver, lo mantenido no reaparece con lo siguiente
+    run(hk); got(); HidOut.releaseAll(); Thread.sleep(60); got(); val e5 = run(hk, phase = "up"); run("""{"type":"hotkey","keys":"a"}"""); val g5 = got(); check(e5 == "" && g5 == "00+04 00+", "y si se suelta el cable, no se queda nada", "$e5 / $g5")
     run("""{"type":"multi","delay_ms":1,"actions":[{"type":"hotkey","keys":"f13","hold":true},{"type":"wait","ms":1},{"type":"hotkey","keys":"a"}]}"""); check(got() == "00+68 00+ 00+04 00+", "«Varias»: ningún paso se queda pulsado")
     fun deck(vararg k: String) = Deck.parse("""{"cols":5,"rows":3,"pages":[{"name":"A","keys":[${k.joinToString()}]}]}""")
     fun shows(d: Deck, key: String) = local.states(d)[key]?.icon
@@ -191,14 +199,22 @@ fun obs() {
     s.getOutputStream().write("abrir\n".toByteArray()); wait(9000) { Obs.connected && Obs.bar != null }; check(Obs.connected && Obs.bar != null, "al volver a abrir OBS, conecta solo")
     // Pulsar para hablar: con OBS cerrado va con su atajo, y se suelta con él aunque OBS se abra mientras tanto
     val out = java.io.PipedOutputStream(); val inp = java.io.PipedInputStream(out, 1 shl 20); setProp(HidOut, "fast", out); setProp(HidOut, "ready", true); HidOut.os = "windows"
-    val local = Local(Ctx(File.createTempFile("sdm-obs", "").apply { delete(); mkdirs() })); fun talk(phase: String): String? { val q = java.util.concurrent.ArrayBlockingQueue<String>(1); local.run(JSONObject("""{"type":"obs","request":"ToggleInputMute","ptt":true,"hotkey":"f13","data":{"inputName":"Mic"}}"""), JSONObject(cfg.toString()).put("ordenador", "windows"), phase, "0:0") { q.offer(it ?: "") }; return q.poll(12, java.util.concurrent.TimeUnit.SECONDS) }
+    val local = Local(Ctx(File.createTempFile("sdm-obs", "").apply { delete(); mkdirs() })); fun talk(phase: String, key: String = "0:0"): String? { val q = java.util.concurrent.ArrayBlockingQueue<String>(1); local.run(JSONObject("""{"type":"obs","request":"ToggleInputMute","ptt":true,"hotkey":"f13","data":{"inputName":"Mic"}}"""), JSONObject(cfg.toString()).put("ordenador", "windows"), phase, key) { q.offer(it ?: "") }; return q.poll(12, java.util.concurrent.TimeUnit.SECONDS) }
     fun keys(): String { Thread.sleep(40); val b = ByteArray(inp.available()); inp.read(b); return String(b).trim() }
     fun cut(on: Boolean) { s.getOutputStream().write(if (on) "cortar\n".toByteArray() else "abrir\n".toByteArray()); if (on) Thread.sleep(300) }
     wait(9000) { up() }; cut(true); wait(5000) { !Obs.connected }; talk("down"); val k1 = keys(); val t3 = System.nanoTime(); cut(false); wait(9000) { up() }; val back = (System.nanoTime() - t3) / 1_000_000; talk("up"); val k2 = keys()
     println("  · al volver a abrir OBS, las teclas van por el cable en $back ms")
     check(k1 == "kbd 0000680000000000" && k2 == "kbd 0000000000000000", "hablar con el atajo: si OBS se abre a mitad, no se queda pulsado", "$k1 / $k2")
     talk("down"); val m0 = ask("silenciado"); talk("up"); check(m0 == "False" && ask("silenciado") == "True" && keys() == "", "hablar por el cable: abre y cierra el micrófono", m0)
-    talk("down"); cut(true); kotlin.concurrent.thread { Thread.sleep(1200); cut(false) }; val r1 = talk("up"); check(r1 == "" && ask("silenciado") == "True", "si OBS no contesta justo al soltar, se insiste y el micrófono se cierra", r1); wait(9000) { up() }
+    talk("down"); talk("down", "0:1"); talk("up"); val m4 = ask("silenciado"); talk("up", "0:1"); check(m4 == "False" && ask("silenciado") == "True", "dos teclas del mismo micrófono: se cierra al soltar la última", m4)
+    talk("down"); cut(true); val r1 = talk("up"); val m5 = ask("silenciado"); Thread.sleep(2500); cut(false); wait(9000) { ask("silenciado") == "True" }
+    check("se cerrará" in r1.orEmpty() && m5 == "False" && ask("silenciado") == "True", "si OBS no está al soltar, lo dice y el micrófono se cierra en cuanto vuelve", "$r1 / $m5"); wait(9000) { up() }
+    // El cable se suelta hablando con el atajo: lo mantenido se olvida, y la siguiente vez el micrófono se cierra igual
+    cut(true); wait(5000) { !Obs.connected }; talk("down"); val k3 = keys(); HidOut.releaseAll(); cut(false); wait(9000) { up() }; keys(); talk("down"); val m6 = ask("silenciado"); talk("up"); val m7 = ask("silenciado")
+    check(k3 == "kbd 0000680000000000" && m6 == "False" && m7 == "True", "si se suelta el cable mientras se habla, la siguiente vez el micrófono también se cierra", "$k3 / $m6 / $m7"); talk("up"); keys()
+    // OBS se queda colgado justo al empezar a hablar: abre el micrófono, pero no lo confirma. Al soltar hay que cerrarlo igual
+    ask("callado"); val r2 = talk("down"); val m8 = ask("silenciado"); val k4 = keys(); val r3 = talk("up"); val k5 = keys(); ask("callado"); wait(12000) { ask("silenciado") == "True" }
+    check(m8 == "False" && k4.endsWith("kbd 0000680000000000") && k5.endsWith("kbd 0000000000000000") && ask("silenciado") == "True", "si OBS abre el micrófono sin confirmarlo, al soltar también se cierra", "$r2 / $m8 / $k4 / $r3 / $k5"); wait(9000) { up() }
     // Contraseña mal, o sin poner: se dice y no se acribilla a OBS con intentos
     fun with(pw: String): String? { val c = JSONObject(cfg.toString()).apply { getJSONObject("obs").put("password", pw) }; Obs.deckCfg = c; var r: String? = null
         for (i in 1..10) { Obs.kick(); Thread.sleep(300); r = try { Obs.request(c, "GetVersion", null, false); null } catch (e: Exception) { e.message }; if ((r == null) == (pw == "secreta")) break }; return r }
@@ -212,7 +228,7 @@ fun junto() {
     val snd = File("junto/sonidos").apply { mkdirs() }; File(snd, "a.wav").writeBytes(ByteArray(5000)); 
     val cfg = JSONObject("""{"obs":{"host":"localhost","port":4455,"password":"secreta"},"barra":true,"pages":[{"keys":[{"pos":0,"action":{"type":"obs","request":"ToggleInputMute","data":{"inputName":"Mic"}}},{"pos":2,"action":{"type":"sound","file":"sonidos/a.wav"}}]}]}""")
     val local = Local(Ctx(File("junto"))); AgentLink.sounds = { local.soundFiles(cfg) }
-    EditorServer(Ctx(File("junto")), object : EditorServer.Api { override fun config() = cfg.toString(); override fun saveConfig(json: JSONObject): String? = null; override fun status() = JSONObject(); override fun test(a: JSONObject): String? = null; override fun obs() = JSONObject(); override fun setCounter(id: String, value: Int) {}; override fun update(json: JSONObject) {}; override fun pc(what: String) = AgentLink.request(JSONObject().put("t", what), 5000) ?: JSONObject(); override fun wifi() = JSONObject() }).start()
+    EditorServer(Ctx(File("junto")), object : EditorServer.Api { override fun config() = cfg.toString(); override fun saved() = 0L; override fun saveConfig(json: JSONObject): String? = null; override fun status() = JSONObject(); override fun test(a: JSONObject): String? = null; override fun obs() = JSONObject(); override fun setCounter(id: String, value: Int) {}; override fun update(json: JSONObject) {}; override fun pc(what: String) = AgentLink.request(JSONObject().put("t", what), 5000) ?: JSONObject(); override fun wifi() = JSONObject() }).start()
     AgentLink.start(); val t0 = System.nanoTime(); while (!AgentLink.connected && System.nanoTime() - t0 < 15e9) Thread.sleep(20)
     check(AgentLink.connected, "la app conecta con el móvil", "${AgentLink.os} ${(System.nanoTime() - t0) / 1_000_000} ms"); check(HostDetect.host == "linux", "y dice qué ordenador es", HostDetect.host)
     Obs.deckCfg = cfg; Obs.startPolling(); Thread.sleep(5000)
