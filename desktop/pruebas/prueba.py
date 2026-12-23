@@ -203,6 +203,17 @@ if SYS != "linux":
     t = time.perf_counter(); ph.ask(t="open", app=names[pick[0]]); at, m = ph.wait_active(t)
     check(at is not None, "avisa al volver a una app ya abierta", (m or {}).get("name"))
     if at: measure("de pulsar a app ya abierta delante (ms)", f"{(at - t) * 1000:.0f}", 3000)
+    since = lambda t: [m.get("name") for at, m in ph.active if at >= t]
+    if SYS == "mac":  # a veces macOS avisa del cambio cuando él mismo todavía dice que está delante la anterior
+        lost = []
+        for i in range(1, 25):
+            n = pick[i % 2]; t = time.perf_counter(); ph.ask(t="open", app=names[n]); at, m = ph.wait_active(t, lambda m: m["name"] == n, 6)
+            if at is None: lost.append((i, n, since(t)))
+        check(not lost, "24 cambios seguidos de una app a otra: avisa de todos", lost)
+    if SYS == "windows":  # las de la Tienda salen dentro de un marco, que al principio está vacío
+        t = time.perf_counter(); os.startfile("ms-settings:"); at, m = ph.wait_active(t, lambda m: m["app"] == "systemsettings", 25)
+        check(at is not None, "avisa de las apps de la Tienda, que aparecen después que su marco (ms)", f"{(at - t) * 1000:.0f}" if at else since(t))
+        sh("taskkill", "/F", "/IM", "SystemSettings.exe"); time.sleep(1)
     rec = ph.ask(t="recent")[0].get("apps", []); check(len(rec) >= 2, "recuerda las últimas aplicaciones", [a["name"] for a in rec][:6])
 
     print("— Teclas y páginas creadas en Ubuntu")
@@ -215,7 +226,7 @@ if SYS != "linux":
     ph.send(t="watch", on=True, apps=["org.mozilla.firefox", "org.gnome.calculator"]); time.sleep(0.3)
     for n, i, a in (("Navegador web Firefox", FF, "org.mozilla.firefox"), ("", CALC, "org.gnome.calculator")):
         t = time.perf_counter(); r, ms = ph.ask(t="open", app=i, **({"name": n} if n else {})); at, m = ph.wait_active(t, lambda m: m["app"] == a, 40)
-        check(r.get("ok") is True and at is not None, f"la tecla «{n or 'Calculadora (sin nombre, de un móvil sin actualizar)'}» de Ubuntu la abre aquí, y su página salta sola", m or r)
+        check(r.get("ok") is True and at is not None, f"la tecla «{n or 'Calculadora (sin nombre, de un móvil sin actualizar)'}» de Ubuntu la abre aquí, y su página salta sola", m or (r, since(t)))
         if at: measure("de pulsar a tenerla delante (ms)", f"{(at - t) * 1000:.0f}")
         time.sleep(1)
     r, _ = ph.ask(t="open", app=D + "org.gnome.Characters.desktop", name="Caracteres"); check("«Caracteres» no está instalada" in r.get("error", ""), "si no está, lo dice", r)

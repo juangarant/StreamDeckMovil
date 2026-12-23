@@ -63,12 +63,11 @@ fn seen(id: String, name: String) {
     }
 }
 
-/// Mira qué app está delante ahora (Windows y Mac: al avisar el sistema; en Mac, solo desde el hilo principal).
+/// Mira qué app está delante ahora (Windows: al avisar el sistema; Mac: al empezar, y solo desde el hilo principal).
+/// Devuelve si se sabe cuál es.
 #[cfg(any(windows, target_os = "macos"))]
-pub fn check() {
-    if let Some((id, name)) = current() {
-        seen(id, name);
-    }
+pub fn check() -> bool {
+    current().map(|(id, name)| seen(id, name)).is_some()
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -165,9 +164,22 @@ fn inner_pid(frame: windows::Win32::Foundation::HWND, frame_pid: u32) -> Option<
 
 // ---------------------------------------------------------------- Mac
 
+/// macOS avisa de que esta app ha pasado delante. Vale lo que dice el aviso: si en ese momento se le pregunta cuál hay
+/// delante, a veces contesta aún la anterior (medido: una de cada muchas, al cambiar deprisa), y ya no vuelve a avisar.
+#[cfg(target_os = "macos")]
+pub fn activated(app: &objc2_app_kit::NSRunningApplication) {
+    if let Some((id, name)) = named(app) {
+        seen(id, name);
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn current() -> Option<(String, String)> {
-    let app = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?;
+    named(&*objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?)
+}
+
+#[cfg(target_os = "macos")]
+fn named(app: &objc2_app_kit::NSRunningApplication) -> Option<(String, String)> {
     let name = app.localizedName()?.to_string();
     // «osascript» son los avisos de la propia SDM (install.rs): no es una app del usuario.
     (!name.is_empty() && name != "osascript").then(|| (name.to_lowercase(), name))

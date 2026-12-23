@@ -284,6 +284,10 @@ mod imp {
             show(hwnd);
             return LRESULT(0);
         }
+        if msg == WM_TIMER && wp.0 == LOOK {
+            look(hwnd, LEFT.load(Ordering::Relaxed).saturating_sub(1));
+            return LRESULT(0);
+        }
         let tc = TASKBAR_CREATED.load(Ordering::Relaxed);
         if tc != 0 && msg == tc {
             show(hwnd); // el Explorador se ha reiniciado: el icono hay que ponerlo de nuevo
@@ -292,8 +296,27 @@ mod imp {
         DefWindowProcW(hwnd, msg, wp, lp)
     }
 
+    const LOOK: usize = 2;
+    /// Veces que quedan por mirar qué app hay delante.
+    static LEFT: AtomicU32 = AtomicU32::new(0);
+
+    /// Mira qué app hay delante. Las de la Tienda (Calculadora, Configuración…) salen dentro de un marco: Windows avisa
+    /// cuando aparece el marco, aún vacío, y no vuelve a avisar cuando la app está dentro (alrededor de un segundo
+    /// después). Mientras no se sepa cuál es, se mira otra vez cada cuarto de segundo.
+    fn look(hwnd: HWND, tries: u32) {
+        let left = if crate::active::check() { 0 } else { tries };
+        LEFT.store(left, Ordering::Relaxed);
+        unsafe {
+            if left > 0 {
+                SetTimer(Some(hwnd), LOOK, 250, None);
+            } else {
+                let _ = KillTimer(Some(hwnd), LOOK);
+            }
+        }
+    }
+
     unsafe extern "system" fn foreground(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
-        crate::active::check();
+        look(HWND(HWND_TRAY.load(Ordering::Relaxed) as _), 60);
     }
 
     pub fn wake() {
@@ -322,7 +345,7 @@ mod imp {
             if hook.is_invalid() {
                 crate::log::line("App activa: Windows no avisa de los cambios de ventana");
             }
-            crate::active::check();
+            look(hwnd, 60);
             wake(); // por si el móvil se ha conectado mientras se creaba el icono
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -341,10 +364,10 @@ mod imp {
     use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
     use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSWorkspace,
-        NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
+        NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSMenu, NSMenuItem, NSRunningApplication, NSStatusBar, NSStatusItem,
+        NSVariableStatusItemLength, NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
     };
-    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+    use objc2_foundation::{NSActivityOptions, NSNotification, NSProcessInfo, NSString};
     use std::cell::{Cell, RefCell};
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -395,8 +418,11 @@ mod imp {
                 crate::link::woke_up();
             }
             #[unsafe(method(appActiva:))]
-            fn app_activa(&self, _aviso: Option<&AnyObject>) {
-                crate::active::check();
+            fn app_activa(&self, aviso: &NSNotification) {
+                let app = aviso.userInfo().and_then(|i| i.objectForKey(unsafe { NSWorkspaceApplicationKey }));
+                if let Some(app) = app.and_then(|a| a.downcast::<NSRunningApplication>().ok()) {
+                    crate::active::activated(&app);
+                }
             }
         }
 
