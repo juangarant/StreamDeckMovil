@@ -21,12 +21,13 @@ const configuracion = () => ({ cols: azar(4) ? 2 + azar(9) : raro(2), rows: azar
 // ---- Lo que siempre tiene que cumplirse (se ejecuta en la página). Devuelve lo que no.
 const revisa = () => {
   const m = [], C = cfg.cols, R = cfg.rows, abren = {}, una = JSON.stringify(cfg), ahora = cfg;
-  if (!(C >= 1 && C <= 12 && R >= 1 && R <= 8)) return [`cuadrícula de ${C}x${R}`]; if (!cfg.pages[page]) m.push('la página que se ve no existe'); if (!cfg.pages.some(p => !p.folder)) m.push('no queda ninguna página');
+  if (!(C >= 1 && C <= 12 && R >= 1 && R <= 8)) return [`cuadrícula de ${C}x${R}`]; if (!cfg.pages[page]) return ['la página que se ve no existe']; if (!cfg.pages.some(p => !p.folder)) m.push('no queda ninguna página');
   cfg.pages.forEach((p, i) => { const sitios = new Set(); for (const k of p.keys) { const w = k.w || 1, h = k.h || 1;
     if (!(k.pos >= 0) || k.pos % C + w > C || Math.floor(k.pos / C) + h > R) { m.push(`tecla fuera (${i}/${k.pos})`); continue; } for (const n of cellsOf(k.pos, w, h)) { if (sitios.has(n)) m.push(`teclas encima (${i}/${n})`); sitios.add(n); }
     if (k.action && k.action.type === 'folder') { const j = k.action.page - 1; if (!isFolderPage(j)) m.push(`tecla de carpeta que no abre una carpeta (${i}/${k.pos})`); abren[j] = (abren[j] || 0) + 1; } } });
   cfg.pages.forEach((p, i) => { if (p.folder && abren[i] !== 1) m.push(`carpeta «${p.name}» con ${abren[i] || 0} teclas que la abren`); });
-  const ve = document.querySelectorAll('#grid .key').length, hay = keys().length, tapado = APP && isOpen(); if (ve !== hay && !tapado) m.push(`en pantalla hay ${ve} teclas de ${hay}`);
+  const ve = document.querySelectorAll('#grid .key').length, hay = keys().length, lado = $('#side #s-name'), q = cfg.pages[page]; if (ve !== hay && !(isOpen() && !wide.matches)) m.push(`en pantalla hay ${ve} teclas de ${hay}`);
+  if (wide.matches && !isOpen() && (!lado || lado.value !== (q.name || '') || !!$('#side #delPage') !== (!!q.folder || cfg.pages.filter(p => !p.folder).length > 1))) m.push('al lado no está la página que se ve');
   adopt(JSON.parse(una)); if (JSON.stringify(cfg) !== una) m.push('volver a leerla la cambia'); cfg = ahora; if (window.ajeno) m.push('se ejecuta código de un texto'); return m; };
 
 (async () => {

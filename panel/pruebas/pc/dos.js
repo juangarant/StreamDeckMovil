@@ -152,6 +152,8 @@ const cable = s => { const f = window.fetch, azar = m => { s = (s * 1103515245 +
     await p.locator('#s-name').fill('Casa'); await cambia(q, c => { c.brightness = .5; }); await q.evaluate(() => flush()); await p.evaluate(() => poll()); await p.locator('#s-name').press('End'); await p.keyboard.type(' 2'); await p.evaluate(() => { obsMore = true; openSettings('obs'); });
     await p.locator('#s-port').click(); await cambia(q, c => { c.obs = { host: 'x', port: 1, password: 'secreta' }; }); await q.evaluate(() => flush()); await p.evaluate(() => poll()); await p.locator('#s-port').press('End'); for (let i = 0; i < 4; i++) await p.keyboard.press('Backspace'); await p.keyboard.type('4456');
     const j = await calma(); ck(j && j.pages[0].name === 'Casa 2' && j.brightness === .5 && j.obs.password === 'secreta' && j.obs.port === 4456, 'y en los ajustes abiertos no se pierde nada de ninguno', j && JSON.stringify([j.pages[0].name, j.brightness, j.obs]));
+    await poner([{ name: 'Uno', keys: [tecla(0)] }, { name: 'Dos', keys: [tecla(1)] }]); await p.evaluate(() => goPage(1)); await p.locator('#s-name').click(); await cambia(q, () => removePage(1)); await q.evaluate(() => flush()); await p.evaluate(() => poll());
+    const n = await p.evaluate(() => [$('#s-name').value, !!$('#delPage'), $('#pages .sel').textContent]); await p.keyboard.type('zz'); const m = nombres(await calma()); ck(n.join() === 'Uno,false,Uno' && m === 'Uno:T0@0', 'si el otro quita la página que se está viendo, al lado sale la que queda', n + ' ' + m);
   });
   await caso('respuesta perdida', async () => {  // el móvil guarda, pero el cable se suelta antes de que conteste
     await poner([{ name: 'Inicio', keys: [tecla(0)] }]); await p.evaluate(`(${cable})(1); mal = 100;`);

@@ -825,7 +825,7 @@ function change(fn, tag) {
     remember();
   }
   lastTag = tag; lastTime = now;
-  fn(); render(); save();
+  fn(); naming(cfg, true); render(); save();
 }
 // Deshacer: como mucho 200 pasos y ~25 MB (las imágenes pesan: así el editor nunca se queda sin memoria).
 function remember(keepFuture) {
@@ -880,7 +880,8 @@ function openFolderEditor(k) {
 function closeFolderEditor() {
   const grid = $("#grid");
   const a = grid.animate([{ transform: "scale(1)", opacity: 1 }, { transform: "scale(.12)", opacity: 0 }], { duration: 220, easing: "cubic-bezier(.4,0,.6,1)" });
-  a.onfinish = () => { shut(true); page = parentOf(page); render(); };
+  const id = cfg.pages[page].id;
+  a.onfinish = () => { if ((cfg.pages[page] || {}).id !== id) return; shut(true); page = parentOf(page); render(); }; // si se ha tocado dos veces, ya está fuera
 }
 // Quita una página y las carpetas que tenga dentro, y corrige todo lo que apunta a las demás (incluida la que se está viendo).
 function removePage(idx) {
@@ -1685,17 +1686,23 @@ function drawPage(keep) {
 }
 // Lo mismo, siempre a la vista en el ordenador cuando no se está cambiando una tecla.
 function drawSide() {
-  const el = $("#side"), f = document.activeElement;
-  if (!wide.matches || (el.firstChild && f && el.contains(f) && f.matches("input"))) return; // escribiendo ahí: el campo sería otro y se perdería el cursor
-  el.replaceChildren(...(loaded ? [h("h2", {}, isFolderPage(page) ? "Carpeta" : "Página"), ...pageParts()] : []));
+  if (!wide.matches) return;
+  const el = $("#side"); if (!loaded) { el.replaceChildren(); return; }
+  const p = cfg.pages[page], parts = [h("h2", {}, p.folder ? "Carpeta" : "Página"), ...pageParts()], name = $("#s-name", el);
+  // Mientras se escribe su nombre, ese campo se queda: en otro se perdería el cursor. Lo demás, siempre al día.
+  if (name && name === document.activeElement && el.dataset.of === p.id) {
+    if (name.value !== (p.name || "")) name.value = p.name || ""; // ha cambiado por otro lado: al deshacer, o en el móvil
+    while (el.children.length > 2) el.lastChild.remove(); el.append(...parts.slice(2));
+  } else el.replaceChildren(...parts);
+  el.dataset.of = p.id;
 }
 function pageParts() {
   const p = cfg.pages[page], main = cfg.pages.map((q, i) => i).filter(i => !isFolderPage(i)), at = main.indexOf(page);
-  const extras = cfg.pages.filter(q => q.overflow_of !== undefined && q.overflow_of === (p.name || "")); // sus páginas extra (lo que no cabía) van con su nombre
-  const key = p.folder ? cfg.pages.flatMap(q => q.keys).find(k => folderOf(k) === p) : null;
+  const extras = cfg.pages.filter(q => q.overflow_of !== undefined && q.overflow_of === (p.name || "")).map(q => q.id); // sus páginas extra (lo que no cabía) van con su nombre
   return [field("Nombre", h("input", { id: "s-name", class: "field", type: "text", value: p.name || "", maxlength: 24, autocomplete: "off", oninput: e => change(() => {
-      if (key && (key.label || "Carpeta") === p.name) key.label = e.target.value;
-      for (const q of [p, ...extras]) q[q === p ? "name" : "overflow_of"] = e.target.value; }, "pname") })),
+      const p = cfg.pages[page], key = p.folder && cfg.pages.flatMap(q => q.keys).find(k => folderOf(k) === p), name = e.target.value;
+      if (key && (key.label || "Carpeta") === p.name) key.label = name;
+      p.name = name; for (const q of cfg.pages) if (extras.includes(q.id)) q.overflow_of = name; }, "pname") })),
     ...(p.folder ? [] : profileParts(p)),
     ...(at >= 0 && main.length > 1 ? [h("h3", {}, "Orden de las pestañas"), h("div", { class: "btns", style: "margin-top:0" },
       button("Antes", () => movePage(-1), { ic: "arrow-left", off: at === 0 }), button("Después", () => movePage(1), { ic: "arrow-right", off: at === main.length - 1 }))] : []),
@@ -1995,6 +2002,12 @@ window.sdmBack = () => {
   return false;
 };
 $("#undo").onclick = undo; $("#redo").onclick = redo;
+// Dos clics seguidos en «Eliminar» o en «Quitar» cuentan como uno: al irse algo, lo siguiente ocupa su sitio y se iría también.
+let goneAt = -1e9;
+document.addEventListener("click", e => {
+  const b = e.target.closest(".danger"); if (!b || b.dataset.sure) return;
+  if (e.timeStamp - goneAt < 400) { e.stopPropagation(); e.preventDefault(); } else goneAt = e.timeStamp;
+}, true);
 
 // ------------------------------------------------------------------ Teclado y avisos
 document.addEventListener("keydown", e => {
@@ -2017,7 +2030,10 @@ function toast(msg, act) {
 let pollTimer = null;
 async function poll() { clearTimeout(pollTimer); pollTimer = null; await status().catch(() => {}); pollTimer = setTimeout(poll, 2000); }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && pollTimer) poll(); }); // al volver a la pestaña, ya
-load().catch(() => { cfg = normalize(); document.body.classList.add("waiting"); render(); }).then(poll);
+load().catch(e => {
+  if (loaded) { setTimeout(() => { throw e; }); return; } // ya se había leído: lo del móvil se queda como está
+  cfg = normalize(); document.body.classList.add("waiting"); render();
+}).then(poll);
 </script>
 </body>
 </html>
