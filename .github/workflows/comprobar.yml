@@ -1,0 +1,19 @@
+name: Comprobar
+on:
+  push:
+    paths: [".github/comprobar/**"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: gh run download 51306047678 -n sdm-escritorio-windows.exe -D exe; Get-ChildItem exe
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: python -X utf8 .github/comprobar/ventanas.py exe\sdm-escritorio-windows.exe
