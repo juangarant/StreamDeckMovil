@@ -107,6 +107,7 @@ jobs:
           sudo xattr -dr com.apple.quarantine /Applications/Firefox.app # como si ya se hubiese abierto alguna vez
           SDM_RAPIDA=1 python3 desktop/pruebas/prueba.py /Applications/SDM.app/Contents/MacOS/sdm-escritorio
           bash desktop/pruebas/cable.sh /Applications/SDM.app/Contents/MacOS/sdm-escritorio
+          python3 desktop/pruebas/desenchufar.py /Applications/SDM.app/Contents/MacOS/sdm-escritorio
       - name: "Mac: que arranque sin ir frenada"
         if: runner.os == 'macOS'
         run: |
@@ -126,17 +127,6 @@ jobs:
           launchctl print gui/$(id -u)/org.sdm.escritorio | grep -q "spawn type = interactive"
           launchctl bootout gui/$(id -u)/org.sdm.escritorio; sleep 2; if pgrep -lx "sdm-escritorio|SDM"; then echo "no se ha cerrado"; exit 1; fi
           python3 desktop/pruebas/prueba.py prueba/SDM.app/Contents/MacOS/sdm-escritorio
-      - name: "Mac: el editor en Safari"
-        if: runner.os == 'macOS'
-        run: python3 desktop/pruebas/safari.py
-      - name: "Mac: captura de Safari"
-        if: runner.os == 'macOS' && !cancelled()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: prueba-safari
-          path: safari.png
-          if-no-files-found: ignore
-          retention-days: 5
       - name: Probar en Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -145,6 +135,8 @@ jobs:
           python desktop/pruebas/prueba.py ${{ matrix.out }}
           if ($LASTEXITCODE) { exit 1 }
           powershell -NoProfile -ExecutionPolicy Bypass -File desktop/pruebas/cable.ps1 ${{ matrix.out }}
+          if ($LASTEXITCODE) { exit 1 }
+          python desktop/pruebas/desenchufar.py ${{ matrix.out }}
           if ($LASTEXITCODE) { exit 1 }
           python desktop/pruebas/actualizar.py prueba/sdm-escritorio.exe ${{ matrix.out }} $env:SDM_BUILD
           if ($LASTEXITCODE) { exit 1 }
@@ -160,6 +152,7 @@ jobs:
           chmod +x ${{ matrix.out }}
           python3 desktop/pruebas/prueba.py ${{ matrix.out }}
           bash desktop/pruebas/cable.sh ./${{ matrix.out }}
+          python3 desktop/pruebas/desenchufar.py ${{ matrix.out }}
           python3 desktop/pruebas/actualizar.py prueba/sdm-escritorio ${{ matrix.out }} $SDM_BUILD
 
   # El último Ubuntu, con su escritorio de verdad: la extensión de GNOME, y que lo abierto desde el móvil salga delante.

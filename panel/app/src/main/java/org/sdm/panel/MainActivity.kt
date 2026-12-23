@@ -128,14 +128,61 @@ class MainActivity : Activity() {
     private val usbCheck = Runnable { HidOut.check(this) }
     private val usbReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: android.content.Context, i: android.content.Intent) {
-            main.removeCallbacks(usbCheck)
-            for (ms in longArrayOf(2_500, 6_000, 10_000)) main.postDelayed(usbCheck, ms)
+            when (i.action) {
+                android.content.Intent.ACTION_POWER_CONNECTED -> plugged = true
+                android.content.Intent.ACTION_POWER_DISCONNECTED -> plugged = false
+                else -> {
+                    usbOn = i.getBooleanExtra("connected", false)
+                    main.removeCallbacks(usbCheck)
+                    for (ms in longArrayOf(2_500, 6_000, 10_000)) main.postDelayed(usbCheck, ms)
+                }
+            }
+            checkCable()
         }
     }
 
     private fun watchUsb() {
-        val f = android.content.IntentFilter("android.hardware.usb.action.USB_STATE")
+        readPower()
+        HidOut.onHost = { main.post { checkCable() } }
+        val f = android.content.IntentFilter(USB_STATE)
+        f.addAction(android.content.Intent.ACTION_POWER_CONNECTED); f.addAction(android.content.Intent.ACTION_POWER_DISCONNECTED)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbReceiver, f, RECEIVER_NOT_EXPORTED) else registerReceiver(usbReceiver, f)
+        checkCable()
+    }
+
+    private val USB_STATE = "android.hardware.usb.action.USB_STATE"
+    /** Lo que dice Android: le llega corriente, y el USB está conectado a algo. */
+    private var plugged = true
+    private var usbOn = false
+
+    /** Lo último que ha dicho Android, por si se hubiera perdido algún aviso. */
+    private fun readPower() {
+        fun last(a: String) = registerReceiver(null, android.content.IntentFilter(a))
+        plugged = last(android.content.Intent.ACTION_BATTERY_CHANGED)?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 1) != 0
+        usbOn = last(USB_STATE)?.getBooleanExtra("connected", false) == true
+    }
+
+    /**
+     * ¿Hay un ordenador al otro lado del cable? Lo dice el propio USB del móvil ([HidOut.host]), al momento. Si no lo sabe,
+     * Android: sin corriente y sin conexión USB a la vez, porque por separado engañan (con un límite de carga puede no haber
+     * «corriente», y al reenganchar el teclado no hay «conexión» durante un segundo). Lo que estuviera hablando con el
+     * ordenador se corta aquí: por su cuenta tardaba más de 30 s en enterarse.
+     */
+    private fun checkCable() {
+        val on = HidOut.host != false && (plugged || usbOn)
+        if (view.power != plugged) { view.power = plugged; view.invalidate() }
+        if (on != view.cable) {
+            view.cable = on
+            Diag.log(if (on) "Enchufado al ordenador" else "Desenchufado del ordenador")
+            thread(isDaemon = true) { if (on) Obs.poke() else { AgentLink.drop(); Obs.drop() } }
+        }
+        showDot()
+    }
+
+    /** Punto verde: el teclado USB está activo y hay un ordenador al otro lado del cable. */
+    private fun showDot() {
+        val on = HidOut.ready && view.cable
+        if (view.connected != on) { view.connected = on; view.invalidate() }
     }
 
     /**
@@ -162,11 +209,8 @@ class MainActivity : Activity() {
     private val ticker = object : Runnable {
         override fun run() {
             refreshStates()
-            // Punto verde: el teclado USB está activo y hay un cable enchufado.
-            view.cable = AgentLink.connected || Obs.connected || registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 1) != 0
-            val on = HidOut.ready && view.cable
-            if (view.connected != on) { view.connected = on; view.invalidate() }
-            if (++ticks % (if (HidOut.ready && ticks > 60) 15 else 5) == 0) HidOut.check(this@MainActivity)
+            showDot()
+            if (++ticks % (if (HidOut.ready && ticks > 60) 15 else 5) == 0) { HidOut.check(this@MainActivity); readPower(); checkCable() }
             checkSleep()
             if (view.sleeping) view.tickClock()
             if (ticks % (6 * 3600) == 0) SelfUpdate.check(this@MainActivity)

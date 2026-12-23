@@ -30,7 +30,7 @@ object Obs {
     val problem get() = main.problem.ifEmpty { bg.problem }
 
     /**
-     * Dónde buscar OBS. Con la red del cable activa, primero el ordenador al otro lado del cable
+     * Dónde buscar OBS. Con la red del cable activa, primero el ordenador al otro lado del cable, si lo hay
      * (OBS escucha en todas sus redes, así que vale aunque en «Equipo» ponga la IP del wifi);
      * después, la dirección escrita en Ajustes, si es otra.
      */
@@ -40,7 +40,7 @@ object Obs {
         var host = o.optString("host", "").trim()
         if (host.isEmpty() || host == "localhost" || host == "127.0.0.1") host = PC
         val list = ArrayList<Pair<String, Int>>()
-        if (HidOut.netUp) list.add(PC to port)
+        if (HidOut.netUp && HidOut.host != false) list.add(PC to port)
         if (host != PC || !HidOut.netUp) list.add(host to port)
         return list
     }
@@ -52,9 +52,24 @@ object Obs {
     private val main = Client()
     private val bg = Client()
 
+    /** Conexiones abiertas ahora mismo. */
+    private val conns: MutableSet<Conn> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * Se ha soltado el cable: las conexiones no se enteran solas (la de las teclas, hasta la siguiente pulsación) y lo que se
+     * sabía de OBS ya no vale. Se cierran sin esperar a lo que esté a medias, que así falla ya.
+     */
+    fun drop() {
+        for (c in conns) c.close()
+        for (c in listOf(main, bg, th)) c.connected = false
+        forget()
+        poke()
+    }
+
     /** La red del cable acaba de (re)activarse: se reconecta con OBS ya, sin esperar a los reintentos. */
     fun kick() {
         soundReady = false
+        drop()
         thread(isDaemon = true) { bg.reset(); poke(); main.reset(); th.reset() }
     }
 
@@ -231,13 +246,14 @@ object Obs {
         var s = Socket()
         var host = ""; var port = 0
         var err: Exception? = null
-        val port0 = targets(cfg).first().second
+        val all = targets(cfg)
+        val port0 = all.firstOrNull()?.second ?: throw IllegalStateException("el móvil no está conectado al ordenador")
         // Si la última vez solo se llegó a través de SDM Escritorio, se empieza por ahí.
         if (viaAgent) {
             val t = AgentLink.tunnel(port0)
             if (t != null) { s = t; host = "127.0.0.1"; port = port0 } else viaAgent = false
         }
-        if (host.isEmpty()) for ((h, p) in targets(cfg)) {
+        if (host.isEmpty()) for ((h, p) in all) {
             try { s = Socket(); s.connect(InetSocketAddress(h, p), if (h == PC) 700 else 1500); host = h; port = p; err = null; break }
             catch (e: Exception) { err = e; try { s.close() } catch (_: Exception) {} }
         }
@@ -247,7 +263,7 @@ object Obs {
             viaAgent = true
         }
         err?.let { throw IllegalStateException(if (it.message?.contains("ECONNREFUSED") == true)
-            "el ordenador no acepta la conexión en el puerto ${targets(cfg).first().second}: ¿está activado el servidor WebSocket en OBS?" else it.message ?: it.toString()) }
+            "el ordenador no acepta la conexión en el puerto $port0: ¿está activado el servidor WebSocket en OBS?" else it.message ?: it.toString()) }
         s.soTimeout = 3000
         s.tcpNoDelay = true
         val c = Conn(s)
@@ -293,7 +309,9 @@ object Obs {
         val inp: InputStream = java.io.BufferedInputStream(sock.getInputStream(), 32 * 1024)
         val out: OutputStream = sock.getOutputStream()
 
-        fun close() { try { sock.close() } catch (_: Exception) {} }
+        init { conns.add(this) }
+
+        fun close() { conns.remove(this); try { sock.close() } catch (_: Exception) {} }
 
         fun readLine(): String {
             val b = ByteArrayOutputStream()

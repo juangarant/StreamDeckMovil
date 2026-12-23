@@ -16,7 +16,8 @@ import kotlin.concurrent.thread
  * (/dev/hidgN), sin lanzar un comando por tecla. Lo arranca HidOut:
  *   CLASSPATH=<apk> app_process /system/bin org.sdm.panel.RootHid /dev/hidg0 /dev/hidg1
  * Órdenes por la entrada (una por línea):  «kbd <hex>», «media <hex>», «s <ms>» (pausa).
- * Respuestas: «READY» al empezar, «__OK__» por informe escrito, «__ERR__ <disp> <motivo>» si falla.
+ * Respuestas: «READY» al empezar, «__OK__» por informe escrito, «__ERR__ <disp> <motivo>» si falla y, cada vez que cambia,
+ * «__USB__ 1» (hay un ordenador al otro lado del cable) o «__USB__ 0» (no lo hay).
  * Si el ordenador deja de recoger pulsaciones (suspendido…), se avisa y se descarta lo pendiente, para que
  * una tecla atascada nunca bloquee las siguientes. Como la última que recogió puede ser un «pulsar» sin su
  * «soltar», se le manda en cuanto vuelve a recoger: si no, al despertar tendría una tecla pulsada para siempre.
@@ -44,10 +45,18 @@ object RootHid {
         devs["media"] = Dev("media", args.getOrElse(1) { "/dev/hidg1" })
         for (d in devs.values) if (!File(d.path).exists()) { say("__FAIL__ no existe ${d.path}"); return }
         for (d in devs.values) thread(isDaemon = true, name = "hid-${d.name}") { writer(d) }
-        // Vigilante: un informe que lleva más de 2 s sin salir = el ordenador no lo recoge.
+        say("READY")
+        // Vigilante: si se enchufa o se desenchufa del ordenador; y un informe que lleva más de 2 s sin salir = el
+        // ordenador no lo recoge.
         thread(isDaemon = true, name = "hid-vigia") {
+            var host: Boolean? = null
+            var off = 0
             while (true) {
                 Thread.sleep(250)
+                val on = attached()
+                off = if (on) 0 else off + 1
+                // Que no lo hay, a la segunda: mientras el ordenador lo detecta, el USB pasa un instante por otros estados.
+                if (on != host && (on || off >= 2)) { host = on; say("__USB__ ${if (on) 1 else 0}") }
                 for (d in devs.values) {
                     val b = d.busySince
                     if (b == 0L || now() - b <= 2000) continue
@@ -61,7 +70,6 @@ object RootHid {
                 }
             }
         }
-        say("READY")
         val r = BufferedReader(InputStreamReader(System.`in`))
         var last: Dev? = null
         while (true) {

@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -138,6 +139,24 @@ impl Drop for Session {
     }
 }
 
+/// Mientras dura la conexión, mira cada segundo si el móvil sigue enchufado (sin tráfico: no gasta nada). Al quitar el cable,
+/// a la conexión no se lo dice nadie: el icono seguía en color hasta 25 s. Acaba al soltar lo que devuelve.
+fn watch_cable(s: &TcpStream) -> Option<Sender<()>> {
+    let ip = s.local_addr().ok()?.ip();
+    let s = s.try_clone().ok()?;
+    let (alive, ended) = channel::<()>();
+    let watch = move || {
+        while ended.recv_timeout(Duration::from_secs(1)) == Err(RecvTimeoutError::Timeout) {
+            if crate::net::unplugged(ip) {
+                crate::log::line("Se ha desenchufado el móvil");
+                return cut(&s);
+            }
+        }
+    };
+    std::thread::Builder::new().stack_size(128 * 1024).spawn(watch).ok()?;
+    Some(alive)
+}
+
 fn session(s: TcpStream) {
     let _ = s.set_nodelay(true);
     // Un móvil recién desenchufado no puede dejar colgado a quien escribe.
@@ -149,6 +168,7 @@ fn session(s: TcpStream) {
         Err(_) => return,
     };
     let mut state = Session { connected: false };
+    let _watch = watch_cable(&s);
     if let Ok(mut g) = OUT.lock() {
         *g = Some(s);
     }

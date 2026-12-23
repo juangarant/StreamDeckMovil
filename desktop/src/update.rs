@@ -89,6 +89,8 @@ pub fn start() {
             // Al enchufar el móvil también se mira (como mucho cada 10 minutos).
             let connected = crate::link::is_connected();
             let plugged = connected && !was_connected && since >= 600;
+            // Dos vueltas seguidas sin móvil (o recién abierta): un cable que se mueve un instante no cuenta.
+            let away = !connected && !was_connected;
             was_connected = connected;
             if next == 0 || manual || plugged {
                 since = 0;
@@ -104,7 +106,7 @@ pub fn start() {
             }
             // Hay versión nueva: se instala sola en cuanto el móvil no está conectado (nunca a mitad
             // de un directo). Mientras, el icono lo señala y el menú ofrece «Actualizar ahora».
-            if available() > 0 && hold == 0 && !crate::link::is_connected() {
+            if available() > 0 && hold == 0 && away && !crate::link::is_connected() {
                 if let Err(e) = apply() {
                     crate::log::line(&format!("Actualización: {e}"));
                     hold = 600;

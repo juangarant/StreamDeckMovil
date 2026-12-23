@@ -35,7 +35,7 @@ object AgentLink {
 
     private val lock = Any()
     private var writer: BufferedWriter? = null
-    private var current: Socket? = null
+    @Volatile private var current: Socket? = null
     private val waiting = ConcurrentHashMap<String, ArrayBlockingQueue<JSONObject>>()
     @Volatile private var started = false
     @Volatile private var watch: List<String> = emptyList()
@@ -61,7 +61,7 @@ object AgentLink {
                 }
             }
         }
-        // Latido: si el ordenador no lo recibe en 35 s, da la conexión por muerta y vuelve a llamar.
+        // Latido: si el ordenador no lo recibe en 25 s, da la conexión por muerta y vuelve a llamar.
         thread(name = "sdm-agente-ping", isDaemon = true) {
             while (true) {
                 Thread.sleep(10_000)
@@ -132,6 +132,7 @@ object AgentLink {
             }
             HostDetect.confirm(os)
             Diag.log("SDM Escritorio conectado ($os, v$version, compilación $build)")
+            Obs.poke() // la red del cable ya va: se busca OBS sin esperar a la siguiente vuelta
             send(watchMessage())
             thread(isDaemon = true) { sendSounds() }
             val inp = java.io.BufferedInputStream(s.getInputStream(), 32 * 1024)
@@ -153,6 +154,9 @@ object AgentLink {
             }
         }
     }
+
+    /** Se ha soltado el cable: la conexión no se entera sola (tardaba más de 30 s en darse por perdida), así que se cierra ya. */
+    fun drop() { try { current?.close() } catch (_: Exception) {} }
 
     fun send(m: JSONObject) {
         synchronized(lock) {

@@ -25,13 +25,28 @@ fn is_cable(ip: Ipv4Addr) -> bool {
     ip.octets()[..3] == PHONE.octets()[..3]
 }
 
-/// Dirección de este ordenador en el cable, o None si el móvil no está enchufado. Primero una pregunta que
-/// no cuesta nada (por qué red saldría un paquete; no se envía) y, solo si encaja, la tarjeta de red.
-pub fn cable_ip() -> Option<Ipv4Addr> {
+/// Desde qué dirección de este ordenador saldría algo hacia el móvil, si es la red del cable. Es una pregunta que no
+/// cuesta nada: no se envía nada.
+fn route() -> Option<Ipv4Addr> {
     let u = UdpSocket::bind(("0.0.0.0", 0)).ok()?;
     u.connect((PHONE, 9)).ok()?;
-    let IpAddr::V4(ip) = u.local_addr().ok()?.ip() else { return None };
-    (is_cable(ip) && cards().iter().any(|(mac, i)| *mac == CABLE_MAC && *i == ip)).then_some(ip)
+    match u.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if is_cable(ip) => Some(ip),
+        _ => None,
+    }
+}
+
+/// Dirección de este ordenador en el cable, o None si el móvil no está enchufado. Primero la pregunta que no
+/// cuesta nada y, solo si encaja, la tarjeta de red.
+pub fn cable_ip() -> Option<Ipv4Addr> {
+    let ip = route()?;
+    cards().iter().any(|(mac, i)| *mac == CABLE_MAC && *i == ip).then_some(ip)
+}
+
+/// ¿Se ha desenchufado el móvil con el que se hablaba desde `ip`? Al quitar el cable, su tarjeta de red desaparece de
+/// este ordenador al momento. Si el camino ha cambiado pero la tarjeta sigue ahí (una VPN recién puesta), no es eso.
+pub fn unplugged(ip: IpAddr) -> bool {
+    test_phone().is_none() && route().map(IpAddr::V4) != Some(ip) && !cards().iter().any(|(mac, _)| *mac == CABLE_MAC)
 }
 
 pub fn on_cable() -> bool {

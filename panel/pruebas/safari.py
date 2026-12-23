@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """El editor del móvil en el Safari de verdad (macOS): se sirve igual que el móvil, con sus mismas protecciones."""
-import base64, hashlib, json, os, re, subprocess, threading, time, urllib.request
+import base64, hashlib, json, os, re, subprocess, sys, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[2]; sys.path.insert(0, str(ROOT / "desktop/pruebas")); sys.dont_write_bytecode = True
+import barra
 page = (ROOT / "shared/editor.html").read_bytes(); t = page.decode()
 code = t[t.index("<script>") + 8:t.rindex("</script>")]
 kt = (ROOT / "panel/app/src/main/java/org/sdm/panel/EditorServer.kt").read_text(encoding="utf-8"); kt = kt[kt.index("\"default-src 'none'; script-src"):]
@@ -41,9 +42,12 @@ def wd(m, path, body=None):
 def check(ok, w, x=""):
     global bad
     print(("  ✓ " if ok else "  ✗ ") + w + (f"  [{x}]" if x != "" else ""), flush=True); bad += not ok
-def foto(name):  # se guarda y, en pequeño, va también al registro
-    Path("safari.png").write_bytes(base64.b64decode(wd("GET", sid + "/screenshot")))
-    subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "60", "-Z", "1300", "safari.png", "--out", "safari.jpg"], capture_output=True); print(f"CAPTURA {name}.jpg {base64.b64encode(Path('safari.jpg').read_bytes()).decode()}", flush=True)
+def foto(name):  # la pantalla de verdad (la foto que hace el propio Safari para las pruebas sale solo con el fondo); en pequeño, va al registro
+    Path("driver.png").write_bytes(base64.b64decode(wd("GET", sid + "/screenshot"))); subprocess.run(["screencapture", "-x", "pantalla.png"], capture_output=True)
+    for f in ("driver", "pantalla"):
+        subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "60", "-Z", "1300", f + ".png", "--out", f + ".jpg"], capture_output=True); print(f"CAPTURA {name}-{f}.jpg {base64.b64encode(Path(f + '.jpg').read_bytes()).decode()}", flush=True)
+    subprocess.run(["sips", "-Z", "640", "pantalla.png", "--out", "mini.png"], capture_output=True); ancho, rgb = barra.filas(Path("mini.png").read_bytes(), 640)
+    print("  · colores en la pantalla:", [sum(max(abs(r[x + i] - c[i]) for i in range(3)) < 50 for r in rgb for x in range(0, ancho * 3, 3)) for c in ((255, 74, 64), (61, 214, 140), (47, 111, 235), (138, 90, 60), (242, 179, 61))], flush=True)
 s = wd("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "safari"}}}); sid = "/session/" + s["sessionId"]; print("  Safari", s["capabilities"].get("browserVersion"))
 js = lambda code, *a: wd("POST", sid + "/execute/sync", {"script": code, "args": list(a)})
 try:

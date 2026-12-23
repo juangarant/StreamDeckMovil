@@ -62,8 +62,10 @@ class DeckView(ctx: Context) : View(ctx) {
         set(v) { field = v; invalidate() }
     private val history = ArrayList<Int>()
     var connected = false
-    /** ¿Hay un cable enchufado? Sin él, la barra dice qué hacer. */
+    /** ¿Hay un ordenador al otro lado del cable? Si no, la barra dice qué hacer. */
     var cable = true
+    /** ¿Le llega corriente? Sin ordenador, es que está en un cargador. */
+    var power = true
     /** Versión instalada, en pequeño junto al punto de estado. */
     var version = ""
         set(v) { field = v; invalidate() }
@@ -390,7 +392,7 @@ class DeckView(ctx: Context) : View(ctx) {
         val now = SystemClock.elapsedRealtime()
         val l = ArrayList<BarItem>(6)
         fun item(t: String, color: Int = GRAY, dot: Boolean = false) { l.add(BarItem(t, color, false, dot)) }
-        if (b == null) { if (cable) item("OBS sin conectar", 0xFF66708A.toInt(), true) else item("Sin cable: enchúfalo al ordenador", AMBER, true) }
+        if (b == null) { if (cable) item("OBS sin conectar", 0xFF66708A.toInt(), true) else item(if (power) "Cargando, sin ordenador" else "Sin cable: enchúfalo al ordenador", AMBER, true) }
         else {
             // Primero lo que está en marcha, en su píldora de color; después, los datos en gris (en amarillo o rojo, si algo va mal).
             b.live?.let { l.add(BarItem("En directo  " + it.label(now), 0xFFE5322D.toInt(), true)) }

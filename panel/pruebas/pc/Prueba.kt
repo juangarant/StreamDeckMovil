@@ -162,14 +162,19 @@ fun reposo() {
     val d = File.createTempFile("sdm-usb", "").apply { delete(); mkdirs() }; val state = File(d, "state").apply { writeText("configured\n") }; val k = File(d, "k").apply { writeText("") }.path; val m = File(d, "m").apply { writeText("") }.path
     val u = sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as sun.misc.Unsafe
     val f = RootHid::class.java.getDeclaredField("udc"); Class.forName(RootHid::class.java.name); u.putObject(u.staticFieldBase(f), u.staticFieldOffset(f), d) // el USB del móvil, de mentira
+    val said = StringBuffer(); val real = System.out; System.setOut(java.io.PrintStream(object : java.io.OutputStream() { override fun write(b: Int) { said.append(b.toChar()); real.write(b) } }, true)); fun usb() = said.lines().filter { it.startsWith("__USB__") }.joinToString("") { it.takeLast(1) }
     val o = java.io.PipedOutputStream(); System.setIn(java.io.PipedInputStream(o, 1 shl 16)); kotlin.concurrent.thread(isDaemon = true) { RootHid.main(arrayOf(k, m)) }; Thread.sleep(300)
+    Thread.sleep(300); check(usb() == "1" && said.startsWith("READY"), "dice que hay un ordenador al otro lado del cable", usb())
+    state.writeText("default\n"); Thread.sleep(120); state.writeText("configured\n"); Thread.sleep(700); check(usb() == "1", "si el USB se reinicia un instante, no da el cable por suelto", usb())
     fun send(s: String) { o.write(s.toByteArray()); o.flush() }
     send("media e900\ns 30\nmedia 0000\n"); Thread.sleep(200); check(android.system.Os.collect(m) == "e900 0000", "ordenador despierto: pulsar y soltar", android.system.Os.collect(m))
     android.system.Os.asleep = true; state.writeText("suspended\n"); send("media e900\ns 30\nmedia 0000\n"); Thread.sleep(2200); check(android.system.Os.collect(m) == "e900 0000", "en reposo no recoge nada")
     android.system.Os.asleep = false; state.writeText("configured\n"); Thread.sleep(700); check(android.system.Os.collect(m) == "e900 0000 e900 0000", "al despertar, la tecla no se queda pulsada", android.system.Os.collect(m))
     send("media ea00\ns 30\nmedia 0000\n"); Thread.sleep(200); check(android.system.Os.collect(m).endsWith("0000 ea00 0000"), "y las siguientes van bien", android.system.Os.collect(m))
-    state.writeText("not attached\n"); send("kbd 0000680000000000\n"); Thread.sleep(300); check(android.system.Os.collect(k) == "", "desenchufado: no se toca el USB")
-    state.writeText("configured\n"); send("kbd 0000680000000000\n"); Thread.sleep(200)
+    check(usb() == "1", "en reposo sigue enchufado", usb())
+    state.writeText("not attached\n"); val t0 = System.nanoTime(); send("kbd 0000680000000000\n"); Thread.sleep(300); check(android.system.Os.collect(k) == "", "desenchufado: no se toca el USB")
+    while (usb() == "1" && System.nanoTime() - t0 < 3e9) Thread.sleep(10); val off = (System.nanoTime() - t0) / 1_000_000; check(usb() == "10" && off < 900, "y lo dice enseguida (ms)", "$off · ${usb()}")
+    state.writeText("configured\n"); Thread.sleep(400); check(usb() == "101", "al volver a enchufarlo, también", usb()); send("kbd 0000680000000000\n"); Thread.sleep(200)
     Runtime.getRuntime().addShutdownHook(Thread { check(android.system.Os.collect(k) == "0000680000000000 0000000000000000", "al cerrarse la app se suelta lo que estaba pulsado", android.system.Os.collect(k)); System.out.flush(); Runtime.getRuntime().halt(if (bad > 0) 1 else 0) })
     o.close(); Thread.sleep(3000)
 }
@@ -252,5 +257,13 @@ fun junto() {
     local.run(JSONObject("""{"type":"multi","actions":[{"type":"wait","ms":3000}]}"""), cfg, "down", "0:9"); local.run(JSONObject("""{"type":"app","app":"/no/existe"}"""), cfg, "down", "0:8")
     local.run(JSONObject("""{"type":"media","key":"volume_up"}"""), cfg, "down", "0:1") { done.countDown() }; done.await(5, java.util.concurrent.TimeUnit.SECONDS); check((System.nanoTime() - t1) / 1_000_000 < 60, "el volumen no espera a lo demás (ms)", (System.nanoTime() - t1) / 1_000_000)
     local.run(JSONObject("""{"type":"text","text":"MiClaveSecreta"}"""), cfg, "down", "0:3"); Thread.sleep(400); val log = File("junto/sdm.log").readText(); check("MiClave" !in log && "14 caracteres" in log, "el registro no guarda lo que se escribe")
-    println("ESPERO"); Thread.sleep(4000); println(log.lines().takeLast(14).joinToString("\n") { "    $it" }); if (bad > 0) System.exit(1)
+    // Se quita el cable: ni la conexión con la app ni las de OBS se enteran solas. La red de verdad se corta, y vuelve 3 s después
+    fun red(on: Boolean) { for (c in listOf("INPUT", "OUTPUT")) ProcessBuilder("iptables", if (on) "-D" else "-I", c, "-j", "DROP").inheritIO().start().waitFor() }
+    fun ms(max: Long, f: () -> Boolean): Long { val t = System.nanoTime(); while (!f() && System.nanoTime() - t < max * 1_000_000) Thread.sleep(5); return (System.nanoTime() - t) / 1_000_000 }
+    fun host(on: Boolean) = HidOut::class.java.getDeclaredMethod("hostIs", java.lang.Boolean::class.java).apply { isAccessible = true }.invoke(HidOut, on)
+    var told = 0; HidOut.onHost = { told++; if (HidOut.host == true) Obs.poke() else { AgentLink.drop(); Obs.drop() } }; host(true); red(false); Thread.sleep(1500); val still = AgentLink.connected && Obs.connected; host(false)
+    val gone = ms(5000) { !AgentLink.connected && !Obs.connected && Obs.bar == null && Obs.states.isEmpty() }; check(still && gone < 300, "al quitar el cable, el móvil lo sabe todo al momento (ms)", "$gone, aviso $told")
+    val t4 = System.nanoTime(); val no = try { Obs.request(cfg, "GetVersion", null, false); "contesta" } catch (e: Exception) { e.message }; check("no está conectado al ordenador" in no.orEmpty() && System.nanoTime() - t4 < 1e8, "una tecla de OBS sin cable falla ya, y dice por qué", no)
+    Thread.sleep(1500); check(!Obs.connected && Obs.bar == null, "y no vuelve a darlo por conectado"); red(true); host(true); val back = ms(40_000) { AgentLink.connected && Obs.connected && Obs.bar != null }; check(back < 40_000, "al volver a enchufarlo, conecta solo (ms)", back)
+    println(File("junto/sdm.log").readText().lines().takeLast(16).joinToString("\n") { "    $it" }); if (bad > 0) System.exit(1)
 }

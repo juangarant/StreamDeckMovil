@@ -175,6 +175,21 @@ object HidOut {
         }
     }
 
+    /**
+     * ¿Hay un ordenador al otro lado del cable? Lo dice el propio USB del móvil (lo mira RootHid, con root), que se entera
+     * al momento. null = todavía no se sabe.
+     */
+    @Volatile var host: Boolean? = null
+        private set
+    /** Se llama en cuanto se enchufa o se desenchufa del ordenador (desde otro hilo). */
+    var onHost: (() -> Unit)? = null
+
+    private fun hostIs(on: Boolean?) {
+        if (host == on) return
+        host = on
+        onHost?.invoke()
+    }
+
     /** Motivo que dan RootHid y el método normal cuando no hay un ordenador al otro lado del cable. */
     const val NO_HOST = "sin ordenador conectado"
 
@@ -203,12 +218,14 @@ object HidOut {
                         when {
                             l == "READY" -> { synchronized(lock) { fast = p.outputStream; fastProc = p }; ok.countDown(); Diag.log("Teclado USB: escritor rápido activo") }
                             l == "__OK__" -> errors = 0
+                            l.startsWith("__USB__ ") -> if (fastProc === p) hostIs(l.endsWith("1"))
                             l.startsWith("__ERR__") -> { Diag.log("rápido: $l"); writeFailed(l) }
                             l.isNotBlank() -> Diag.log("rápido: $l")
                         }
                     }
                 } catch (_: Exception) {}
-                synchronized(lock) { if (fastProc === p) { fast = null; fastProc = null } }
+                val mine = synchronized(lock) { (fastProc === p).also { if (it) { fast = null; fastProc = null } } }
+                if (mine) hostIs(null)
             }
             if (!ok.await(5, java.util.concurrent.TimeUnit.SECONDS)) { p.destroy(); Diag.log("Teclado USB: escritor rápido no arrancó; método normal") }
         } catch (e: Exception) { Diag.log("Teclado USB: escritor rápido: ${e.message}") }
@@ -216,6 +233,7 @@ object HidOut {
 
     private fun stopFast() {
         synchronized(lock) { try { fastProc?.destroy() } catch (_: Exception) {}; fast = null; fastProc = null }
+        hostIs(null)
     }
 
     /** Suelta todas las teclas (tras detectar el USB el ordenador, por si se quedó alguna «pulsada»). */
