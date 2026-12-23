@@ -30,7 +30,9 @@ const revisa = () => {
 
 (async () => {
   const b = await nav.abre(), c = await b.newContext({ viewport: { width: 1200, height: 950 } }), p = await c.newPage(), errs = [];
-  p.on('pageerror', e => errs.push((e.stack || e.message).split('\n').slice(0, 4).join(' '))); p.on('dialog', d => azar(4) ? d.accept() : d.dismiss()); c.on('page', q => { if (q !== p) q.close().catch(() => {}); });
+  p.on('pageerror', e => errs.push((e.stack || e.message).split('\n').slice(0, 4).join(' '))); p.on('dialog', d => d.type() === 'beforeunload' || azar(4) ? d.accept() : d.dismiss()); c.on('page', q => { if (q !== p) q.close().catch(() => {}); });
+  // Los clics de aquí los hace un dedo inventado, y Firefox no lo reconoce.
+  await c.addInitScript(() => { const f = Element.prototype.setPointerCapture; Element.prototype.setPointerCapture = function (id) { try { f.call(this, id); } catch {} }; });
   const abre = async modo => { await p.goto(U + modo); await p.waitForFunction(() => loaded); };
 
   await p.route('**/api/config', r => r.request().method() === 'PUT' ? r.fulfill({ json: { ok: true } }) : r.continue()); await abre('?movil=1'); let n = 0, fallo = '', t0 = Date.now();

@@ -51,7 +51,7 @@ jobs:
       - run: cargo build --release --locked
         working-directory: desktop
       # El editor se abre en el navegador de cada uno: también con el motor de Safari (Mac) y con Firefox (Ubuntu).
-      - run: npm install --no-save --ignore-scripts playwright@1.63.0 && sudo env "PATH=$PATH" HOME=/root npx playwright install --with-deps webkit firefox
+      - run: npm install --no-save --ignore-scripts playwright@1.63.0 && sudo env "PATH=$PATH" HOME=/root npx playwright install --with-deps webkit
         working-directory: panel/pruebas/pc
       - run: sudo -E env -u XDG_RUNTIME_DIR "PATH=$PATH" HOME=/root CHROME=1 NAVEGADORES="webkit firefox" bash panel/pruebas/pc/pruebas.sh desktop/target/release/sdm-escritorio
 
