@@ -48,7 +48,7 @@ public class Toques {
     static void press(int id, int pos) { float[] p = at(pos, false); down(id, p[0], p[1]); }
     static void tap(int pos) { press(0, pos); View.tick(60); up(0); }
     static boolean clean() throws Exception {
-        for (String n : new String[] { "pressed", "downAt", "logic", "waiting", "confirmAt", "holdRing" }) { java.lang.reflect.Field f = DeckView.class.getDeclaredField(n); f.setAccessible(true); if (!((Map<?, ?>) f.get(v)).isEmpty()) { log.add("queda en " + n); return false; } }
+        for (String n : new String[] { "pressed", "downAt", "logic", "waiting", "confirmAt", "holdRing", "slides" }) { java.lang.reflect.Field f = DeckView.class.getDeclaredField(n); f.setAccessible(true); if (!((Map<?, ?>) f.get(v)).isEmpty()) { log.add("queda en " + n); return false; } }
         return true;
     }
     static boolean is(String... w) { return log.equals(Arrays.asList(w)); }
@@ -79,6 +79,18 @@ public class Toques {
         fresh(); tap(2); v.closeFolder(true); v.openFolder(0, null); View.tick(1000); check(v.getFolder() != null, "cerrar una carpeta y abrirla enseguida: queda abierta"); v.back(); View.tick(300); check(v.getFolder() == null && v.getPage() == 1, "«Volver» la cierra");
         fresh(); down(0, 600, 200); down(1, 640, 200); move(0, 400, 200); move(1, 440, 200); up(1); up(0); View.tick(300); check(v.getPage() == 2 && is() && clean(), "deslizar con dos dedos cambia de página");
         fresh(); v.setSleeping(true); tap(6); boolean s = is("despierta"); tap(6); check(s && log.size() == 3, "salvapantallas: el primer toque solo despierta");
+        // Mezclador: la tecla 2 (alta) y la 8 (ancha)
+        String mix = "{\"cols\":5,\"rows\":3,\"pages\":[{\"name\":\"M\",\"keys\":[{\"pos\":2,\"h\":3,\"action\":{\"type\":\"obs\",\"request\":\"VolumeSlider\",\"data\":{\"inputName\":\"Mic\"}}},{\"pos\":8,\"w\":2,\"action\":{\"type\":\"obs\",\"request\":\"VolumeSlider\",\"data\":{\"inputName\":\"Voz\"}}}," + key(5, "{\"type\":\"media\"}") + "]},{\"name\":\"N\",\"keys\":[]}]}";
+        float[] vol = { -1 }; Runnable mesa = () -> { fresh(); v.setDeck(deck(mix)); v.showPage(0); View.tick(500); v.setStates(new HashMap<>(Map.of("0:2", new KeyState(false, null, null, false, 0.5f), "0:8", new KeyState(false, null, null, false, 0.5f)))); v.setOnSlide((p, k, q) -> { log.add("vol " + k.getPos()); vol[0] = q; return Unit.INSTANCE; }); vol[0] = -1; draw(); };
+        float[] c2 = at(2, false), c7 = at(7, false), c8 = at(8, false);
+        mesa.run(); down(0, c7[0], c7[1]); move(0, c7[0], c7[1] - 50); draw(); boolean sube = vol[0] > 0.55f && vol[0] < 0.7f; move(0, c7[0], c7[1] - 2000); boolean tope = vol[0] == 1f; move(0, c7[0], c7[1] + 2000); boolean cero = vol[0] == 0f; up(0); draw(); check(sube && tope && cero && !log.contains("pulsa 0:2") && clean(), "mezclador: arrastrar sube y baja, sin pasarse ni silenciar");
+        mesa.run(); down(0, c8[0], c8[1]); move(0, c8[0] + 80, c8[1]); up(0); check(vol[0] > 0.6f && !log.contains("pulsa 0:8") && clean(), "mezclador ancho: de lado");
+        mesa.run(); down(0, c7[0], c7[1]); move(0, c7[0] + 2, c7[1] - 3); View.tick(80); up(0); check(is("pulsa 0:2", "suelta 0:2") && clean(), "un toque en el mezclador silencia");
+        mesa.run(); down(0, c7[0], c7[1]); move(0, c7[0] + 60, c7[1]); up(0); check(is() && clean(), "un dedo que se va de lado no hace nada");
+        mesa.run(); down(0, c7[0], c7[1]); move(0, c7[0], c7[1] - 30); down(1, c8[0], c8[1]); move(1, c8[0] + 40, c8[1]); up(1); up(0); check(log.contains("vol 2") && log.contains("vol 8") && v.getPage() == 0 && clean(), "dos mezcladores a la vez, uno con cada dedo");
+        mesa.run(); down(0, c7[0], c7[1]); down(1, c8[0], c8[1]); move(0, c7[0] - 200, c7[1]); move(1, c8[0] - 200, c8[1]); up(1); up(0); check(v.getPage() == 1 && is() && clean(), "con dos dedos a la vez se cambia de página, no el volumen");
+        mesa.run(); down(0, c7[0], c7[1]); move(0, c7[0], c7[1] - 30); v.setAlert("Se pierden fotogramas"); draw(); send(3, 0); fingers.clear(); check(clean(), "si Android quita los toques arrastrando, no queda nada");
+        mesa.run(); v.setStates(new HashMap<>()); down(0, c7[0], c7[1]); View.tick(60); up(0); check(is("pulsa 0:2", "suelta 0:2") && clean(), "sin OBS, es una tecla normal (y dice por qué no va)");
         fresh(); press(0, 0); View.tick(100); send(3, 0); fingers.clear(); check(is("pulsa 1:0", "suelta 1:0") && clean(), "si Android quita los toques, se suelta todo");
         // Al azar: dedos, tiempo, páginas y configuración cambiando a la vez. Al levantar los dedos no puede quedar nada pulsado.
         // Con el gesto de dos dedos y sin él (así se pueden pulsar varias teclas a la vez, o la misma con dos dedos).

@@ -86,6 +86,8 @@ main { flex: 1; min-height: 0; position: relative; }
 .key .lb { position: absolute; left: calc(var(--u) * 6px); right: calc(var(--u) * 6px); bottom: calc(var(--u) * 8px - .2em); font-weight: 650; line-height: 1.15; text-align: center; white-space: pre; overflow: hidden; }
 .key .num, .key .lb { text-overflow: ellipsis; }
 .key .lb.mid { bottom: auto; top: 50%; transform: translateY(-50%); }
+.key .vol { position: absolute; inset: 0 0 auto; height: 32%; border-radius: calc(var(--u) * 14px) calc(var(--u) * 14px) 0 0; background: rgba(0,0,0,.5); border-bottom: calc(var(--u) * 3px) solid #fff; pointer-events: none; }
+.key .vol.across { inset: 0 0 0 auto; width: 32%; height: auto; border-radius: 0 calc(var(--u) * 14px) calc(var(--u) * 14px) 0; border: 0; border-left: calc(var(--u) * 3px) solid #fff; }
 .key.lit .lb { text-shadow: 0 calc(var(--u) * 1px) 0 rgba(0,0,0,.3); }
 .key .minis { position: absolute; left: 50%; transform: translate(-50%, -50%); aspect-ratio: 1; border-radius: 22%; background: rgba(255,255,255,.28); display: grid; grid: repeat(3, 1fr) / repeat(3, 1fr); gap: 5%; padding: 7%; }
 .minis i { border-radius: 26%; background: var(--c); }
@@ -419,6 +421,8 @@ const ACTS = [
   { g: "OBS", id: "obs:ToggleStream", n: "Empezar o parar el directo", d: "Empieza a emitir o, si ya estás en directo, lo termina.", s: "Directo", ic: "radio", c: "#E5484D", w: "emitir stream retransmisión" },
   { g: "OBS", id: "obs:ToggleRecord", n: "Empezar o parar la grabación", d: "Empieza a grabar o, si ya estás grabando, guarda el vídeo.", s: "Grabar", ic: "circle-dot", c: "#D6409F", w: "rec vídeo" },
   { g: "OBS", id: "obs:ToggleInputMute", n: "Silenciar un audio", d: "Silencia o activa el micro, la música… lo que elijas.", s: "Micro", ic: "mic", c: "#0091FF", field: "inputName", list: "inputs", w: "micrófono mute voz" },
+  { g: "OBS", id: "obs:VolumeSlider", n: "Mezclador de volumen", d: "Arrastra el dedo por la tecla para subir o bajar un audio. Un toque lo silencia.", s: "Volumen", ic: "sliders-horizontal", c: "#12A594", field: "inputName", list: "inputs", main: true, w: "fader deslizar rueda dial" },
+  { g: "OBS", id: "obs:Panic", n: "Botón de emergencia", d: "Cierra los micros, para los sonidos y pone la escena que elijas. Otro toque lo deja como estaba.", s: "Emergencia", ic: "shield", c: "#E5484D", main: true, w: "pánico privacidad pausa silencio" },
   { g: "OBS", id: "obs:ToggleSourceVisibility", n: "Mostrar u ocultar una fuente", d: "Una cámara, una imagen, un texto… en la escena que se esté viendo.", s: "Fuente", ic: "eye", c: "#6E56CF", field: "sourceName", list: "inputs", w: "cámara overlay" },
   { g: "OBS", id: "obs:SaveReplayBuffer", n: "Guardar la repetición", d: "Guarda lo que acaba de pasar (el búfer de repetición de OBS).", s: "Repetición", ic: "rewind", c: "#12A594", w: "clip replay momento" },
   { g: "OBS", id: "obs:SaveScreenshot", n: "Hacer una captura", d: "Guarda una imagen de lo que se ve en OBS.", s: "Captura", ic: "camera", c: "#12A594", w: "foto pantalla" },
@@ -564,12 +568,12 @@ function tidy(o, { text = [], num = [], obj = [] }) {
 }
 function tidyAction(a, second) {
   if (!isObj(a) || (second && a.type === "folder")) return false; // una carpeta solo puede ser lo principal de la tecla
-  tidy(a, { text: ["type", "keys", "mac", "text", "key", "request", "hotkey", "id", "app", "name", "url", "path", "file", "channel", "op", "mode"],
-    num: ["page", "step", "seconds", "ms", "delay_ms", "volume"], obj: ["data", "en", "doble", "mantener"] });
+  tidy(a, { text: ["type", "keys", "mac", "text", "key", "request", "hotkey", "id", "app", "name", "url", "path", "file", "channel", "op", "mode", "obs_text", "obs_antes"],
+    num: ["page", "step", "seconds", "ms", "delay_ms", "volume"], obj: ["data", "en", "doble", "mantener", "fin"] });
   if (a.to !== "back") tidy(a, { num: ["to"] });
   if (a.data) tidy(a.data, { text: ["inputName", "sceneName", "sourceName", "filterName"] });
   for (const s of Object.keys(a.en || {})) if (isObj(a.en[s])) tidy(a.en[s], { text: ["app", "name"] }); else delete a.en[s];
-  for (const n of ["doble", "mantener"]) if (a[n] && !tidyAction(a[n], true)) delete a[n];
+  for (const n of ["doble", "mantener", "fin"]) if (a[n] && !tidyAction(a[n], true)) delete a[n];
   if ("actions" in a) a.actions = Array.isArray(a.actions) ? a.actions.filter(x => tidyAction(x, true)) : [];
   return true;
 }
@@ -868,7 +872,7 @@ function rootOf(i) { for (let n = 0; isFolderPage(i) && n < 20; n++) i = parentO
 function eachAction(k, fn) {
   const walk = (a, drop) => {
     if (!a) return;
-    walk(a.doble, () => delete a.doble); walk(a.mantener, () => delete a.mantener);
+    walk(a.doble, () => delete a.doble); walk(a.mantener, () => delete a.mantener); walk(a.fin, () => delete a.fin);
     for (const st of [...(a.actions || [])]) walk(st, () => a.actions.splice(a.actions.indexOf(st), 1));
     fn(a, drop);
   };
@@ -944,6 +948,7 @@ function face(k, w, hh, u) {
   else if (k.icon) e.append(h("div", { class: "ic", style: `${top}font-size:${ar}px` }, k.icon));
   else if (fp) e.append(h("div", { class: "minis", style: `${top}width:${Math.min(w * .62, free * .78)}px` }, fp.keys.slice().sort((a, b) => a.pos - b.pos).slice(0, 9)
     .map(x => { const i = h("i", {}); i.style.setProperty("--c", x.color || BLANK); return i; })));
+  if (k.action && k.action.type === "obs" && k.action.request === "VolumeSlider") e.append(h("div", { class: "vol" + (w > hh * 1.3 ? " across" : "") }));
   if (label.length) e.append(h("div", { class: "lb" + (e.firstChild ? "" : " mid"), "data-min": label.some(s => tight(s, size)) ? 8 * u : null, style: `font-size:${size}px` }, label.join("\n")));
   return e;
 }
@@ -1350,6 +1355,8 @@ function give(k, it) {
     keepLogic(k.action, old);
     if (AUTO.has(k.label || "") || k.label === ownName(old)) k.label = it.s;
     if ((k.color || BLANK) === (was ? was.c : BLANK)) { k.color = it.c; k.text_color = textColorFor(it.c); }
+    // Un mezclador se maneja mejor alto: si debajo hay sitio, ocupa dos huecos.
+    if (it.id === "obs:VolumeSlider" && (k.w || 1) === 1 && (k.h || 1) === 1 && Math.floor(k.pos / cols()) + 2 <= rows() && !hitKeys(k.pos, 1, 2, k).length) k.h = 2;
     if (it.id === "folder") { cfg.pages.push({ name: k.label || "Carpeta", folder: true, keys: [] }); k.action.page = cfg.pages.length; }
     if (k.image ? was && k.svg === was.ic : !k.icon || EMOJI2ICON[k.icon]) { delete k.svg; delete k.image; k.icon = ""; if (!it.own) setIcon(k, it.ic, tag); }
     else retint(k, tag);
@@ -1432,7 +1439,7 @@ const newId = () => Math.random().toString(36).slice(2, 12);
 // ¿Puede tener la acción doble toque y mantener pulsado? Las que ya se mantienen (hablar, confirmar…), no. Igual que en el móvil (Local.logic).
 function hasLogic(a) {
   return !!a && !["folder", "none", "multi"].includes(a.type) && !a.ptt && !a.hold && !a.confirm &&
-    !(a.type === "obs" && ["ToggleStream", "StopStream", "ToggleRecord", "StopRecord"].includes(a.request)); // ya se confirman manteniendo
+    !(a.type === "obs" && ["ToggleStream", "StopStream", "ToggleRecord", "StopRecord", "VolumeSlider"].includes(a.request)); // ya se confirman manteniendo
 }
 function keepLogic(a, old) {
   if (!old || !hasLogic(a)) return;
@@ -1527,7 +1534,7 @@ const soundName = f => f.split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
 // ---------- OBS
 async function loadObs() {
   const r = await api("GET", "/api/obs").catch(() => ({ error: "OBS no responde" }));
-  obsCache = r.error ? { ok: false, error: r.error } : { ok: true, scenes: r.scenes, inputs: r.inputs, filters: r.filters || {} };
+  obsCache = r.error ? { ok: false, error: r.error } : { ok: true, scenes: r.scenes, inputs: r.inputs, texts: r.texts || [], filters: r.filters || {} };
   return obsCache;
 }
 // Una escena, un audio o una fuente, de los que hay en tu OBS (se vuelve a leer cada vez, por si has creado alguno).
@@ -1561,8 +1568,38 @@ function filterDetail(k, a) {
   fill(obsCache); loadObs().then(r => { if (box.isConnected) fill(r); });
   return box;
 }
+// Una escena de tu OBS, o ninguna.
+function scenePick(title, cur, set, none) {
+  const box = h("div", {}), fill = res => {
+    const names = res && res.ok ? res.scenes : [], all = [...(cur && !names.includes(cur) ? [cur] : []), ...names];
+    box.replaceChildren(chips([{ n: none, v: "" }, ...all.map(n => ({ n, v: n }))], x => x.v === cur, x => { if (x.v !== cur) upd(() => set(x.v)); }),
+      ...(res && res.ok ? [] : [note(obsOn && !res ? "Leyendo tu OBS…" : "Con OBS conectado, aquí salen tus escenas.")]));
+  };
+  fill(obsOn ? obsCache : { ok: false }); if (obsOn) loadObs().then(r => { if (box.isConnected) fill(r); });
+  return h("div", {}, h("h3", {}, title), box);
+}
+// Un contador o un temporizador, también en un texto de tu OBS: se elige uno de los que hay o se crea.
+function obsText(k, a) {
+  const box = h("div", {}), cur = a.obs_text || "", pick = v => upd(() => { if (v) k.action.obs_text = v; else { delete k.action.obs_text; delete k.action.obs_antes; } });
+  const fill = res => {
+    const names = res && res.ok ? res.texts : [], gone = cur && res && res.ok && !names.includes(cur), all = [...(cur && !names.includes(cur) ? [cur] : []), ...names];
+    box.replaceChildren(chips([{ n: "No", v: "" }, ...all.map(n => ({ n, v: n }))], x => x.v === cur, x => { if (x.v !== cur) pick(x.v); }),
+      gone ? warn(`En tu OBS no hay ningún texto que se llame «${cur}». Elige otro o créalo.`) : "",
+      res && res.ok ? h("div", { class: "btns" }, button("Crear un texto nuevo en OBS", async () => {
+        const base = k.label || "Texto"; let name = base, n = 2; while ([...res.inputs, ...res.scenes].includes(name)) name = `${base} ${n++}`;
+        const r = await api("POST", "/api/test", { type: "obs", request: "CreateText", data: { inputName: name, text: name } }).catch(() => ({ error: "El móvil no responde" }));
+        if (!r.ok) return toast(r.error); obsCache = null; if (k.action === a) pick(name); toast(`Creado «${name}» en la escena que se ve. Colócalo donde quieras en OBS`);
+      }, { ic: "type" })) : note(obsOn && !res ? "Leyendo tu OBS…" : "Con OBS conectado, aquí eliges en qué texto sale."));
+  };
+  fill(obsOn ? obsCache : { ok: false }); if (obsOn) loadObs().then(r => { if (box.isConnected) fill(r); });
+  return h("div", {}, h("h3", {}, "Enseñarlo en OBS"), box, cur ? field("Qué pone delante", h("input", { id: "f-antes", class: "field", type: "text", placeholder: a.type === "counter" ? "Muertes: " : "Empezamos en ", value: a.obs_antes || "", autocomplete: "off",
+    oninput: e => typed(() => { k.action.obs_antes = e.target.value; }, "antes") })) : null);
+}
 let hkOpen = false; // el apartado del atajo de reserva, ¿desplegado?
 function obsDetail(k, a) {
+  if (a.request === "VolumeSlider") return h("div", {}, obsPick(k, a, actOf(a)), note("Cuanto más alta (o más ancha) sea la tecla, más fino se ajusta. Su tamaño se cambia en «Aspecto»."));
+  if (a.request === "Panic") return h("div", {}, scenePick("Escena que pone", (a.data || {}).sceneName || "", v => { k.action.data = v ? { sceneName: v } : {}; }, "Ninguna: solo silencio"),
+    note("Silencia todos los micrófonos de OBS. Al tocarla otra vez, abre solo los que estaban abiertos y vuelve a la escena de antes."));
   ensureObsHotkey(a);
   const it = actOf(a), r = a.request, sure = ["ToggleStream", "StopStream", "ToggleRecord", "StopRecord"].includes(r), flag = (n, on) => upd(() => { if (on) k.action[n] = true; else delete k.action[n]; });
   return h("div", {}, r === "ToggleSourceFilter" ? filterDetail(k, a) : it && it.field ? obsPick(k, a, it) : null,
@@ -1674,11 +1711,13 @@ function actionDetail(k) {
     x => upd(() => { const was = (cfg.pages[k.action.to - 1] || {}).name; k.action.to = x.i + 1; if (!editingStep) nameIt(k, x.n, was); })));
   if (a.type === "counter") return h("div", {},
     h("div", { class: "row" }, h("span", { class: "grow" }, "Cuánto suma en cada toque"), stepper(a.step || 1, () => upd(() => { k.action.step = (a.step || 1) - 1 || -1; }), () => upd(() => { k.action.step = (a.step || 1) + 1 || 1; }))),
-    h("div", { class: "row" }, h("span", { class: "grow" }, "Volver a empezar"), h("button", { class: "mini", onclick: async () => { const r = await api("POST", "/api/counter", { id: a.id, value: 0 }).catch(() => ({})); toast(r.ok ? "Contador a cero" : "El móvil no responde"); } }, "Poner a cero")));
-  if (a.type === "timer" && a.mode !== "stopwatch") {
+    h("div", { class: "row" }, h("span", { class: "grow" }, "Volver a empezar"), h("button", { class: "mini", onclick: async () => { const r = await api("POST", "/api/counter", { id: a.id, value: 0 }).catch(() => ({})); toast(r.ok ? "Contador a cero" : "El móvil no responde"); } }, "Poner a cero")), obsText(k, a));
+  if (a.type === "timer" && a.mode === "stopwatch") return obsText(k, a);
+  if (a.type === "timer") {
     const mins = Math.max(1, Math.round((a.seconds || 300) / 60)), set = n => upd(() => { k.action.seconds = n * 60; });
     return h("div", {}, h("h3", {}, "Minutos"), chips([1, 3, 5, 10, 15, 30, 60].map(n => ({ n: String(n), v: n })), x => x.v === mins, x => set(x.v)),
-      h("div", { class: "row", style: "margin-top:8px" }, h("span", { class: "grow" }, "Otro tiempo"), stepper(mins, mins > 1 && (() => set(mins - 1)), () => set(mins + 1), mins + " min")), note("Al llegar a cero, la tecla se ilumina."));
+      h("div", { class: "row", style: "margin-top:8px" }, h("span", { class: "grow" }, "Otro tiempo"), stepper(mins, mins > 1 && (() => set(mins - 1)), () => set(mins + 1), mins + " min")), note("Al llegar a cero, la tecla se ilumina."),
+      scenePick("Y al llegar a cero, cambiar a la escena", ((a.fin || {}).data || {}).sceneName || "", v => { if (v) k.action.fin = { type: "obs", request: "SetCurrentProgramScene", data: { sceneName: v } }; else delete k.action.fin; }, "Ninguna"), obsText(k, a));
   }
   if (a.type === "chat") return field("Canal de Twitch", text("f-chat", { placeholder: "tu_canal" }, v => { k.action.channel = v.trim(); (cfg.twitch = cfg.twitch || {}).channel = k.action.channel; }, a.channel), "Usa el wifi del móvil mientras está abierto. No hace falta iniciar sesión.");
   if (a.type === "folder") { const n = (folderOf(k) || { keys: [] }).keys.length; return h("div", {},
@@ -1713,6 +1752,27 @@ async function testAction(a) {
 }
 
 // ------------------------------------------------------------------ La página
+// Páginas ya hechas, con los atajos que traen los programas. Cada tecla: nombre, icono, atajo y, si en el Mac no es el mismo con ⌘, el suyo.
+// Lo más usado, primero: en una cuadrícula pequeña entra lo que cabe.
+const READY = [
+  { n: "Photoshop", ic: "image", c: "#0091FF", keys: [["Deshacer", "rotate-ccw", "ctrl+z"], ["Rehacer", "refresh-cw", "ctrl+shift+z"], ["Guardar", "save", "ctrl+s"], ["Pincel", "brush", "b"], ["Borrador", "x", "e"], ["Mover", "hand", "v"],
+    ["Transformar", "split", "ctrl+t"], ["Duplicar capa", "copy", "ctrl+j"], ["Capa nueva", "plus", "ctrl+shift+n"], ["Combinar capas", "layers", "ctrl+e"], ["Agrupar", "folder", "ctrl+g"], ["Deseleccionar", "square", "ctrl+d"],
+    ["Invertir selección", "shuffle", "ctrl+shift+i"], ["Curvas", "sliders-horizontal", "ctrl+m"], ["Niveles", "audio-lines", "ctrl+l"], ["Tono", "palette", "ctrl+u"], ["Ajustar a pantalla", "scan-eye", "ctrl+0"], ["Exportar como", "upload", "ctrl+alt+shift+w"]] },
+  { n: "Premiere", ic: "film", c: "#6E56CF", keys: [["Reproducir", "play", "space"], ["Cortar aquí", "scissors", "ctrl+k"], ["Selección", "mouse", "v"], ["Cuchilla", "scissors", "c"], ["Deshacer", "rotate-ccw", "ctrl+z"], ["Guardar", "save", "ctrl+s"],
+    ["Recortar antes", "chevron-left", "q"], ["Recortar después", "chevron-right", "w"], ["Borrar y cerrar", "trash-2", "shift+delete"], ["Entrada", "arrow-right", "i"], ["Salida", "arrow-left", "o"], ["Marcador", "bookmark", "m"],
+    ["Transición", "shuffle", "ctrl+d"], ["Imán", "lock", "s"], ["Atrás", "rewind", "j"], ["Adelante", "skip-forward", "l"], ["Procesar", "zap", "enter"], ["Exportar", "upload", "ctrl+m"]] },
+  { n: "After Effects", ic: "sparkles", c: "#8E4EC6", keys: [["Previsualizar", "play", "space"], ["Deshacer", "rotate-ccw", "ctrl+z"], ["Guardar", "save", "ctrl+s"], ["Posición", "map-pin", "p"], ["Escala", "layout-grid", "s"], ["Rotación", "refresh-cw", "r"],
+    ["Opacidad", "eye", "t"], ["Fotogramas clave", "star", "u"], ["Suavizar", "audio-waveform", "f9"], ["Duplicar", "copy", "ctrl+d"], ["Dividir capa", "scissors", "ctrl+shift+d"], ["Precomponer", "layers", "ctrl+shift+c"],
+    ["Composición", "plus", "ctrl+n"], ["Sólido", "square", "ctrl+y"], ["Inicio de zona", "arrow-right", "b"], ["Fin de zona", "arrow-left", "n"], ["Máscara", "aperture", "m"], ["Cola de procesado", "upload", "ctrl+m", "ctrl+cmd+m"]] },
+];
+async function readyPage(t) {
+  const id = cfg.pages[page].id, ks = t.keys.slice(0, cols() * rows()).map(([label, , keys, mac], pos) => ({ pos, label, color: t.c, text_color: textColorFor(t.c), action: { type: "hotkey", keys, mac: mac || onMac(keys) } }));
+  const pngs = await Promise.all(ks.map((k, i) => iconPng(t.keys[i][1], k.text_color)));
+  ks.forEach((k, i) => { if (pngs[i]) { k.image = pngs[i]; k.svg = t.keys[i][1]; } });
+  const p = cfg.pages.find(q => q.id === id); if (!p || p.keys.length) return; // mientras se dibujaban, la página ha cambiado
+  change(() => { p.keys = ks; if (/^Página \d+$/.test(p.name || "")) p.name = t.n; });
+  closeSheet(true); toast(`${ks.length} teclas para ${t.n}`, ["Deshacer", undo]);
+}
 function addPage() {
   let n = cfg.pages.filter(p => !p.folder).length + 1; while (cfg.pages.some(p => p.name === `Página ${n}`)) n++;
   closeSheet(true);
@@ -1752,6 +1812,7 @@ function pageParts() {
       const p = cfg.pages[page], key = p.folder && cfg.pages.flatMap(q => q.keys).find(k => folderOf(k) === p), name = e.target.value;
       if (key && (key.label || "Carpeta") === p.name) key.label = name;
       p.name = name; }, "pname") })),
+    ...(p.keys.length ? [] : [h("h3", {}, "Empezar con atajos ya puestos"), chips(READY, () => false, readyPage), note("Son los que traen estos programas. Si los has cambiado, edita la tecla.")]),
     ...(p.folder ? [] : profileParts(p)),
     !alone ? h("div", { class: "btns", style: "margin-top:24px" }, button(p.folder ? "Eliminar la carpeta" : "Eliminar la página", () => {
       const n = p.keys.length; change(() => removePage(page)); closeSheet(true); toast(`Se ha eliminado «${p.name}»${n ? ` con ${n} tecla${n === 1 ? "" : "s"}` : ""}`, ["Deshacer", undo]);
@@ -1878,6 +1939,7 @@ const SECTIONS = {
         h("div", { class: "row" }, h("span", { class: "grow" }, "Salvapantallas", h("small", {}, "Se oscurece y enseña la hora si no tocas nada. Nunca en directo ni grabando.")),
           h("select", { class: "field", "aria-label": "Salvapantallas", onchange: e => change(() => { cfg.salvapantallas = +e.target.value; }) }, [[0, "Nunca"], [2, "2 min"], [5, "5 min"], [10, "10 min"], [30, "30 min"]].map(([v, n]) => h("option", { value: v, selected: ss === v }, n)))),
         toggle("Datos de OBS arriba", "Directo, grabación, fps, fotogramas perdidos, bitrate y CPU.", cfg.barra !== false, on => change(() => { if (on) delete cfg.barra; else cfg.barra = false; })),
+        toggle("Avisos en directo", "La pantalla parpadea si se pierden fotogramas, si la conexión no da o si llevas 10 segundos con el micro silenciado.", cfg.avisos !== false, on => change(() => { if (on) delete cfg.avisos; else cfg.avisos = false; })),
         cfg.pages.filter(q => !q.folder).length > 1 ? toggle("Cambiar de página con dos dedos", "Sin esto, las teclas responden un poco antes. Las pestañas de abajo siguen ahí.", cfg.gesto_paginas !== false, on => change(() => { if (on) delete cfg.gesto_paginas; else cfg.gesto_paginas = false; })) : null)];
   } },
   obs: { n: "OBS", ic: "radio", draw() {

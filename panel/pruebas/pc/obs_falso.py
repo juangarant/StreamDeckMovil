@@ -1,7 +1,7 @@
 # OBS WebSocket v5 simulado (puerto 4455) y un mando para las pruebas (4456):  obs_falso.py <dirección>
 import asyncio,base64,hashlib,json,struct,sys
 ADDR=sys.argv[1]
-S={"mute":False,"rec":False,"scene":"Otra"}; N=0; K=0; slow=False; hung=False; off=False; subs=set(); PW="secreta"; SALT="sal"; CH="reto"; conns=set(); srv=None
+S={"mute":False,"rec":False,"scene":"Otra","mute2":True,"vol":0.125,"textos":{"Rotulo":""},"live":False,"total":0,"perdidos":0,"kind":""}; N=0; K=0; slow=False; hung=False; off=False; subs=set(); PW="secreta"; SALT="sal"; CH="reto"; conns=set(); srv=None
 def b64(x): return base64.b64encode(hashlib.sha256(x.encode()).digest()).decode()
 AUTH=b64(b64(PW+SALT)+CH)
 async def send(w,o):
@@ -37,14 +37,28 @@ async def client(r,w):
                 if x.get("eventSubscriptions",0): me=(w,x["eventSubscriptions"]); subs.add(me)
                 await send(w,{"op":2,"d":{"negotiatedRpcVersion":1}}); continue
             N+=1; q=x["requestType"]; a=x.get("requestData") or {}; ok=True; out={}
-            if q=="ToggleInputMute": S["mute"]=not S["mute"]; out={"inputMuted":S["mute"]}
+            two=a.get("inputName")=="Mic 2" # otro micrófono, que empieza silenciado
+            if two and q=="GetInputMute": out={"inputMuted":S["mute2"]}
+            elif two and q=="SetInputMute": S["mute2"]=a["inputMuted"]
+            elif q=="ToggleInputMute": S["mute"]=not S["mute"]; out={"inputMuted":S["mute"]}
             elif q=="SetInputMute": S["mute"]=a["inputMuted"]
             elif q=="GetInputMute": out={"inputMuted":S["mute"]}
             elif q=="GetRecordStatus": out={"outputActive":S["rec"],"outputDuration":0}
             elif q=="ToggleRecord": S["rec"]=not S["rec"]
             elif q=="GetCurrentProgramScene": out={"currentProgramSceneName":S["scene"]}
             elif q=="GetStats": out={"activeFps":60.0,"cpuUsage":3.0,"renderSkippedFrames":0,"outputSkippedFrames":0,"renderTotalFrames":10,"outputTotalFrames":0}
-            elif q in("GetVersion","GetStreamStatus"): out={"outputActive":False}
+            elif q=="GetVersion": pass
+            elif q=="GetStreamStatus":
+                if S["live"]: S["total"]+=60; S["perdidos"]+=6 if S["live"]=="mal" else 0
+                out={"outputActive":bool(S["live"]),"outputDuration":1000,"outputSkippedFrames":S["perdidos"],"outputTotalFrames":S["total"],"outputBytes":S["total"]*12000}
+            elif q=="GetInputVolume": out={"inputVolumeMul":S["vol"],"inputVolumeDb":0}
+            elif q=="SetInputVolume": S["vol"]=a["inputVolumeMul"]
+            elif q=="SetCurrentProgramScene": S["scene"]=a["sceneName"]
+            elif q=="GetSpecialInputs": out={"desktop1":"Audio","desktop2":None,"mic1":"Mic","mic2":None,"mic3":None,"mic4":None}
+            elif q=="GetInputList": out={"inputs":[{"inputName":"Mic","inputKind":"coreaudio_input_capture"},{"inputName":"Mic 2","inputKind":"coreaudio_input_capture"},{"inputName":"Audio","inputKind":"coreaudio_output_capture"}]+[{"inputName":n,"inputKind":"text_ft2_source_v2"} for n in S["textos"]]}
+            elif q=="GetInputKindList": out={"inputKinds":["image_source","text_ft2_source_v2"]}
+            elif q=="CreateInput": S["textos"][a["inputName"]]=a["inputSettings"]["text"]; S["kind"]=a["inputKind"]+"@"+a["sceneName"]
+            elif q=="SetInputSettings" and a["inputName"] in S["textos"]: S["textos"][a["inputName"]]=a["inputSettings"]["text"]
             else: ok=False
             if slow and q.startswith("Toggle"): slow=False; await asyncio.sleep(3.6)
             if hung: continue
@@ -65,6 +79,8 @@ async def ctl(r,w):
         elif l=="conexiones": w.write(f"{K}\n".encode())
         elif l=="grabando": w.write(f"{S['rec']}\n".encode())
         elif l=="silenciado": w.write(f"{S['mute']}\n".encode())
+        elif l.startswith("dime "): w.write((json.dumps(S[l[5:]],ensure_ascii=False)+"\n").encode())
+        elif l.startswith("directo "): S["live"]={"no":False}.get(l[8:],l[8:]); w.write(b"ok\n")
         elif l=="lento": slow=True; w.write(b"ok\n") # lo siguiente que cambie algo se hace, pero tarda en contestar
         elif l=="callado": hung=not hung; w.write(b"ok\n") # hace lo que le piden, pero no contesta a nadie
         elif l=="cortar":

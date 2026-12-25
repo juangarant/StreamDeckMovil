@@ -109,6 +109,59 @@ class DeckView(ctx: Context) : View(ctx) {
     private val holdRing = HashMap<Int, Pair<String, Long>>()    // dedo -> (tecla, inicio) para el anillo
     private var pendingTap: Pair<String, Runnable>? = null       // toque esperando por si llega el segundo
 
+    /** Mezclador: el dedo sobre una tecla de volumen. Arrastrar lo cambia; un toque sin mover el dedo, silencia. */
+    private class Slide(val p: Int, val k: Key, val id: String, val across: Boolean, val size: Float, var at: Float, val from: Float) {
+        val x0 = FloatArray(2); var moved = false; var lost = false; var pos = from
+    }
+    private val slides = HashMap<Int, Slide>()
+    /** Lo que se acaba de poner con el dedo manda un momento sobre lo que dice OBS: si no, la marca daría un salto atrás. */
+    private val volNow = HashMap<String, Pair<Float, Long>>()
+    var onSlide: ((Int, Key, Float) -> Unit)? = null
+
+    private fun slideStart(e: MotionEvent, i: Int, p: Int, k: Key): Boolean {
+        val id = "$p:${k.pos}"
+        val vol = volOf(id, states[id], SystemClock.uptimeMillis())
+        if (vol < 0f) return false // OBS no está: es una tecla normal, y al tocarla dirá por qué no va
+        if (deck.pages[p].isFolder) useFolderArea() else useScreenArea()
+        rectOf(k.pos, k.w, k.h, r)
+        val across = r.width() > r.height() * 1.3f
+        slides[e.getPointerId(i)] = Slide(p, k, id, across, if (across) r.width() else r.height(), if (across) e.getX(i) else e.getY(i), vol).apply { x0[0] = e.getX(i); x0[1] = e.getY(i) }
+        return true
+    }
+
+    private fun slideMove(e: MotionEvent) {
+        for (i in 0 until e.pointerCount) {
+            val s = slides[e.getPointerId(i)] ?: continue
+            val v = if (s.across) e.getX(i) else e.getY(i)
+            if (!s.moved) {
+                val d = v - s.at
+                if (abs(if (s.across) e.getY(i) - s.x0[1] else e.getX(i) - s.x0[0]) > 24 * dp) s.lost = true // se ha ido de lado: ni toque ni volumen
+                if (abs(d) < 8 * dp) continue
+                s.moved = true; s.at = v - (if (d > 0) 1 else -1) * (abs(d) - 8 * dp) // sin salto al empezar
+            }
+            val go = (if (s.across) v - s.at else s.at - v) / s.size
+            val pos = (s.from + go).coerceIn(0f, maxOf(1f, s.from)) // lo que en OBS pasa de 0 dB no se corta de golpe
+            if (pos == s.pos) continue
+            if ((pos == 0f || pos == 1f)) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            s.pos = pos; volNow[s.id] = pos to Long.MAX_VALUE
+            onSlide?.invoke(s.p, s.k, pos)
+            invalidate()
+        }
+    }
+
+    private fun slideEnd(s: Slide) {
+        if (!s.moved) return
+        volNow[s.id] = s.pos to SystemClock.uptimeMillis() + 900
+        postInvalidateDelayed(950)
+    }
+
+    private fun volOf(id: String, st: KeyState?, now: Long): Float {
+        val o = volNow[id] ?: return st?.vol ?: -1f
+        if (now < o.second) return o.first
+        volNow.remove(id)
+        return st?.vol ?: -1f
+    }
+
     var onDown: ((Int, Key) -> Unit)? = null
     var onUp: ((Int, Key) -> Unit)? = null
     /** Página cambiada con el gesto de dos dedos. */
@@ -171,7 +224,8 @@ class DeckView(ctx: Context) : View(ctx) {
         private val obs = k.action?.takeIf { it.optString("type") == "obs" }
         /** La escena a la que cambia (para su miniatura) o el audio que silencia (para su medidor). */
         val scene = obs?.takeIf { it.optString("request") == "SetCurrentProgramScene" }?.optJSONObject("data")?.optString("sceneName")
-        val input = obs?.takeIf { it.optString("request") == "ToggleInputMute" }?.optJSONObject("data")?.optString("inputName")
+        val input = obs?.takeIf { it.optString("request") in setOf("ToggleInputMute", "VolumeSlider") }?.optJSONObject("data")?.optString("inputName")
+        val slider = obs != null && obs.optString("request") == "VolumeSlider"
         /** Su color, a oscuras (la base), con más luz (encendida) y con mucha (pulsada). */
         val dim = blend(k.color, Color.BLACK, 0.62f)
         val warm = blend(k.color, Color.WHITE, 0.10f)
@@ -359,6 +413,7 @@ class DeckView(ctx: Context) : View(ctx) {
     override fun onDraw(canvas: Canvas) {
         animating = false; animSlow = false
         drawAll(canvas)
+        drawAlert(canvas)
         if (sleeping) drawSleep(canvas)
         if (sleeping) return
         if (animating) postInvalidateOnAnimation() else if (animSlow) postInvalidateDelayed(33)
@@ -372,6 +427,33 @@ class DeckView(ctx: Context) : View(ctx) {
         text.typeface = letter[step]; text.textSize = size; text.color = color; text.textAlign = align
         canvas.drawText(s, x, y, text)
         text.textAlign = Paint.Align.CENTER
+    }
+
+    /** Algo va mal en el directo: un cartel arriba y el borde de la pantalla que late unos segundos. Después, solo queda en la barra. */
+    var alert: String? = null
+        set(v) {
+            if (v == field) return
+            field = v
+            alertAt = SystemClock.uptimeMillis()
+            if (v != null) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            invalidate()
+        }
+    private var alertAt = 0L
+
+    private fun drawAlert(canvas: Canvas) {
+        val s = alert ?: return
+        val t = SystemClock.uptimeMillis() - alertAt
+        if (t > ALERT_MS) return
+        animSlow = true
+        val glow = (0.5f - 0.5f * Math.cos(t / 1000.0 * 2 * Math.PI).toFloat()) // un latido por segundo
+        ring.color = (RED and 0xFFFFFF) or ((60 + 195 * glow).toInt() shl 24); ring.strokeWidth = 10 * dp
+        dst.set(5 * dp, 5 * dp, width - 5 * dp, height - 5 * dp)
+        canvas.drawRoundRect(dst, cornerInset + radius, cornerInset + radius, ring)
+        text.typeface = bold[0]; text.textSize = 17 * dp
+        val w = text.measureText(s) / 2 + 20 * dp
+        dst.set(width / 2f - w, 14 * dp, width / 2f + w, 54 * dp)
+        fill.color = RED; canvas.drawRoundRect(dst, 20 * dp, 20 * dp, fill)
+        write(canvas, s, width / 2f, 40 * dp, bold, 17 * dp, Color.WHITE)
     }
 
     /** Salvapantallas: casi negro, con la hora en grande. */
@@ -397,6 +479,7 @@ class DeckView(ctx: Context) : View(ctx) {
         fun item(t: String, color: Int = GRAY, dot: Boolean = false) { l.add(BarItem(t, color, false, dot)) }
         if (b == null) { if (cable) item("OBS sin conectar", 0xFF66708A.toInt(), true) else item(if (power) "Cargando, sin ordenador" else "Sin cable: enchúfalo al ordenador", AMBER, true) }
         else {
+            alert?.let { l.add(BarItem(it, 0xFFB45309.toInt(), true)) }
             // Primero lo que está en marcha, en su píldora de color; después, los datos en gris (en amarillo o rojo, si algo va mal).
             b.live?.let { l.add(BarItem("En directo  " + it.label(now), 0xFFE5322D.toInt(), true)) }
             b.rec?.let { l.add(BarItem((if (it.paused) "Grabación en pausa  " else "Grabando  ") + it.label(now), if (it.paused) 0xFF5B6478.toInt() else 0xFFB3261E.toInt(), true)) }
@@ -424,12 +507,15 @@ class DeckView(ctx: Context) : View(ctx) {
         val y = h / 2 + 4.3f * dp
         val size = 12.5f * dp
         var x = gap + 2 * dp + cornerInset
+        text.typeface = bold[0]; text.textSize = 13 * dp
+        val end = width - gap - 2 * dp - cornerInset - text.measureText(barClock) - 10 * dp
         for (i in barItems.indices) {
             val it = barItems[i]
             val letter = if (it.chip) bold else plain
             text.typeface = letter[0]; text.textSize = size
             val tw = text.measureText(it.text)
             val lead = if (it.chip || it.dot) 13 * dp else 0f // el punto de delante
+            if (x + lead + tw + (if (it.chip) 17 * dp else 0f) > end) break // no cabe: antes la hora que el último dato
             if (it.chip) {
                 pill.set(x, 3.5f * dp, x + lead + tw + 17 * dp, h - 3.5f * dp)
                 fill.color = it.color
@@ -569,9 +655,15 @@ class DeckView(ctx: Context) : View(ctx) {
             dst.set(r); dst.inset(1.5f * dp, 1.5f * dp)
             canvas.drawRoundRect(dst, radius - 1.5f * dp, radius - 1.5f * dp, ring)
         }
+        val vol = if (look.slider) volOf(look.id, st, now) else -1f
+        if (vol >= 0f) drawVolume(canvas, vol, m, st?.off == true)
         val name = nameOf(k, look, st)
-        if (thumb != null) drawName(canvas, name, Color.WHITE, true, r.bottom - 9 * dp) else drawContent(canvas, k, look, st, name)
-        if (look.input != null) drawLevel(canvas, look.input, on, name)
+        if (thumb != null) drawName(canvas, name, Color.WHITE, true, r.bottom - 9 * dp) else {
+            // Mientras se arrastra, en lugar del icono, cuánto.
+            val live = if (vol >= 0f && slides.values.any { it.moved && it.id == look.id }) KeyState(false, null, "${Math.round(vol * 100)} %") else st
+            drawContent(canvas, k, look, live, name)
+        }
+        if (look.input != null) drawLevel(canvas, look.input, st?.off == true, name)
         drawConfirm(canvas, look.id, now, m)
         if (hintKey == look.id && now - hintAt < 1300) {
             animating = true
@@ -581,6 +673,21 @@ class DeckView(ctx: Context) : View(ctx) {
             write(canvas, "Mantén", r.centerX(), r.centerY() - size * 0.2f, bold, size, Color.WHITE)
             write(canvas, "pulsada", r.centerX(), r.centerY() + size, bold, size, Color.WHITE)
         }
+    }
+
+    /** Mezclador: la tecla se llena hasta donde está el volumen, con una raya en el borde. */
+    private fun drawVolume(canvas: Canvas, vol: Float, m: Mold, muted: Boolean) {
+        val v = vol.coerceIn(0f, 1f)
+        canvas.save()
+        canvas.clipPath(m.outline)
+        val across = r.width() > r.height() * 1.3f
+        val at = if (across) r.left + r.width() * v else r.bottom - r.height() * v
+        if (across) dst.set(at, r.top, r.right, r.bottom) else dst.set(r.left, r.top, r.right, at)
+        fill.color = 0x80000000.toInt(); canvas.drawRect(dst, fill)
+        val t = 1.5f * dp
+        if (across) { val x = at.coerceIn(r.left + t, r.right - t); dst.set(x - t, r.top, x + t, r.bottom) } else { val y = at.coerceIn(r.top + t, r.bottom - t); dst.set(r.left, y - t, r.right, y + t) }
+        fill.color = if (muted) 0x80FFFFFF.toInt() else Color.WHITE; canvas.drawRect(dst, fill)
+        canvas.restore()
     }
 
     /** Progreso (0..1) de la animación de pulsar de una tecla. */
@@ -798,6 +905,7 @@ class DeckView(ctx: Context) : View(ctx) {
         const val RED = 0xFFFF4A40.toInt()
         /** Lo que sube la tapa de una tecla por encima de su base (dp). */
         const val LIP = 2.5f
+        const val ALERT_MS = 6000L
     }
 
     // ---------------------------------------------------------------- toques
@@ -838,8 +946,9 @@ class DeckView(ctx: Context) : View(ctx) {
         val now = SystemClock.uptimeMillis()
         for ((pp, kk) in pressed.values) { val kid = "$pp:${kk.pos}"; downAt.remove(kid); upAt[kid] = now }
         for (r in waiting.values) removeCallbacks(r)
-        val cancelled = waiting.keys + logic.keys
-        waiting.clear(); logic.clear(); holdRing.clear()
+        val cancelled = waiting.keys + logic.keys + slides.keys
+        for (s in slides.values) slideEnd(s)
+        slides.clear(); waiting.clear(); logic.clear(); holdRing.clear()
         if (pressed.isEmpty()) return
         val ks = pressed.filterKeys { it !in cancelled }.values.distinctBy { it.first to it.second.pos }
         pressed.clear()
@@ -880,7 +989,7 @@ class DeckView(ctx: Context) : View(ctx) {
             MotionEvent.ACTION_POINTER_DOWN -> {
                 // Con un segundo dedo ya no es un toque en «Editar».
                 if (editTouch) { editTouch = false; removeCallbacks(editLong) }
-                if (e.pointerCount == 2 && tapWait() > 0) {
+                if (e.pointerCount == 2 && tapWait() > 0 && slides.values.none { it.moved }) {
                     // Segundo dedo: empieza el gesto de cambiar de página; este dedo no pulsa teclas.
                     gesture = true
                     gestureDone = false
@@ -892,6 +1001,7 @@ class DeckView(ctx: Context) : View(ctx) {
                 }
             }
             MotionEvent.ACTION_MOVE -> {
+                if (slides.isNotEmpty()) slideMove(e)
                 if (gesture && !gestureDone && e.pointerCount >= 2) {
                     val dx = avgX(e) - gx
                     val dy = avgY(e) - gy
@@ -920,6 +1030,14 @@ class DeckView(ctx: Context) : View(ctx) {
                 // Con dos dedos en la misma tecla, sigue pulsada hasta que se levanta el último.
                 val others = pressed.filterValues { it.first == pk?.first && it.second.pos == pk.second.pos }.keys
                 if (others.isEmpty()) pk?.let { val kid = "${it.first}:${it.second.pos}"; downAt.remove(kid); upAt[kid] = SystemClock.uptimeMillis() }
+                val s = slides.remove(id)
+                if (s != null) {
+                    slideEnd(s)
+                    if (!s.moved && !s.lost) { onDown?.invoke(s.p, s.k); onUp?.invoke(s.p, s.k) }
+                    invalidate()
+                    if (e.actionMasked == MotionEvent.ACTION_UP) gesture = false
+                    return true
+                }
                 val l = logic.remove(id)
                 if (l != null) {
                     holdRing.remove(id)
@@ -973,6 +1091,7 @@ class DeckView(ctx: Context) : View(ctx) {
         val kid = "$p:${k.pos}"
         downAt[kid] = SystemClock.uptimeMillis(); upAt.remove(kid)
         invalidate()
+        if (looks[k]?.slider == true && slideStart(e, i, p, k)) return
         if (needsConfirm?.invoke(p, k) == true) {
             // Acción delicada: se envía solo si se mantiene pulsada (el anillo se va llenando).
             confirmAt[id] = kid to SystemClock.uptimeMillis()

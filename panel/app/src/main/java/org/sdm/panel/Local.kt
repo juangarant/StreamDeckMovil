@@ -26,7 +26,7 @@ class Local(private val ctx: Context) {
         fun logic(a: JSONObject?): Int {
             if (a == null || a.optString("type") in setOf("", "none", "folder", "multi")) return 0
             if (a.optBoolean("hold") || a.optBoolean("ptt") || a.optBoolean("confirm")) return 0
-            if (a.optString("type") == "obs" && a.optString("request") in DELICATE) return 0
+            if (a.optString("type") == "obs" && (a.optString("request") in DELICATE || a.optString("request") == "VolumeSlider")) return 0
             return (if (a.optJSONObject("doble") != null) 1 else 0) or
                 (if (a.optJSONObject("mantener") != null || a.optString("type") == "timer") 2 else 0)
         }
@@ -77,6 +77,79 @@ class Local(private val ctx: Context) {
         val now = SystemClock.elapsedRealtime()
         tms.compute(id) { _, t -> if (t == null) Tm(now, 0) else if (t.since == null) Tm(now, t.acc) else Tm(null, elapsed(t, now)) }
     }
+    /** Lo que le queda a una cuenta atrás (ms). */
+    private fun left(a: JSONObject, t: Tm?, now: Long) = (a.optLong("seconds", 300) * 1000 - (if (t == null) 0L else elapsed(t, now))).coerceAtLeast(0)
+    /** El tiempo que enseña un cronómetro o una cuenta atrás. */
+    private fun shown(a: JSONObject, t: Tm?, now: Long) = if (a.optString("mode") == "stopwatch") fmt(if (t == null) 0L else elapsed(t, now)) else fmt(left(a, t, now) + 999)
+
+    // ---------------------------------------------------------------- en la pantalla de OBS
+    /** Textos de OBS que enseñan un contador o un temporizador: lo último que se ha escrito en cada uno. */
+    private val said = HashMap<String, String>()
+    private val rung = HashSet<String>() // cuentas atrás que ya han llegado a cero
+    private val screen = Object()
+    @Volatile private var screenCfg: JSONObject? = null
+    private var screenKeys: List<Pair<String, JSONObject>> = emptyList()
+    private var screenOn = false
+
+    /** Mantiene al día esos textos y hace lo que toque cuando una cuenta atrás llega a cero. Se llama una vez. */
+    fun startScreen() {
+        if (screenOn) return
+        screenOn = true
+        kotlin.concurrent.thread(name = "sdm-textos", isDaemon = true) {
+            while (true) {
+                val busy = try { tellScreen() } catch (e: Throwable) { Diag.log("Textos de OBS: ${e.message}"); false }
+                synchronized(screen) { try { screen.wait(if (busy) 200 else 1500) } catch (_: InterruptedException) {} }
+            }
+        }
+    }
+    private fun pokeScreen() = synchronized(screen) { screen.notifyAll() }
+
+    /** Devuelve si hay algo que vigilar de cerca. */
+    private fun tellScreen(): Boolean {
+        val cfg = Obs.deckCfg ?: return false
+        if (cfg !== screenCfg) {
+            val l = ArrayList<Pair<String, JSONObject>>()
+            val pages = cfg.optJSONArray("pages")
+            for (p in 0 until (pages?.length() ?: 0)) { val keys = pages!!.optJSONObject(p)?.optJSONArray("keys") ?: continue
+                for (i in 0 until keys.length()) { val k = keys.optJSONObject(i) ?: continue; val a = k.optJSONObject("action") ?: continue
+                    if (a.optString("type") in setOf("counter", "timer") && (a.optString("obs_text").isNotEmpty() || a.optJSONObject("fin") != null)) l.add("$p:${k.optInt("pos")}" to a) } }
+            screenKeys = l; screenCfg = cfg
+        }
+        if (screenKeys.isEmpty()) return false
+        val now = SystemClock.elapsedRealtime()
+        val want = LinkedHashMap<String, String>()
+        for ((key, a) in screenKeys) {
+            val id = idOf(a, key); val t = tms[id]
+            if (a.optString("type") == "timer" && a.optString("mode") != "stopwatch") {
+                if (left(a, t, now) > 0) rung.remove(id)
+                else if (t?.since != null && rung.add(id)) a.optJSONObject("fin")?.let { run(it, cfg, "down", key) }
+            }
+            val text = a.optString("obs_text").ifEmpty { null } ?: continue
+            want[text] = a.optString("obs_antes") + if (a.optString("type") == "counter") counter(id).toString() else shown(a, t, now)
+        }
+        if (!Obs.connected || !HidOut.netUp) { said.clear(); return true } // al volver, se escriben otra vez
+        said.keys.retainAll(want.keys)
+        for ((input, s) in want) if (said[input] != s) {
+            try { Obs.setText(cfg, input, s) } catch (e: Obs.ObsError) { if (input !in said) Diag.log("Texto de OBS «$input»: ${e.message}") } catch (_: Exception) { continue }
+            said[input] = s // si OBS no lo tiene, se vuelve a intentar cuando cambie
+        }
+        return true
+    }
+
+    // ---------------------------------------------------------------- mezclador
+    private val wanted = ConcurrentHashMap<String, Float>()
+
+    /** Volumen de un audio de OBS mientras se arrastra: solo se manda lo último, aunque el dedo vaya más rápido que OBS. */
+    fun volume(cfg: JSONObject, input: String, pos: Float) {
+        if (wanted.put(input, pos) != null) return // ya hay un envío esperando: se llevará este valor
+        obs.execute {
+            val p = wanted.remove(input)?.toDouble() ?: return@execute
+            // El oído no es lineal: con el cubo, como el mando «cúbico» de OBS, la mitad del recorrido suena a la mitad.
+            try { Obs.request(cfg, "SetInputVolume", JSONObject().put("inputName", input).put("inputVolumeMul", p * p * p), quick = true); Obs.poke() }
+            catch (e: Throwable) { Diag.log("Volumen de «$input»: ${e.message}") }
+        }
+    }
+
     private fun fmt(ms: Long): String {
         val s = ms / 1000
         return if (s >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60) else String.format(Locale.ROOT, "%02d:%02d", s / 60, s % 60)
@@ -84,7 +157,7 @@ class Local(private val ctx: Context) {
 
     fun counter(id: String) = counters[id] ?: 0
 
-    fun setCounter(id: String, value: Int) { counters[id] = value; saveCounters() }
+    fun setCounter(id: String, value: Int) { counters[id] = value; saveCounters(); pokeScreen() }
 
     /** Se escribe aparte y se cambia de golpe: si el móvil se apaga a mitad, quedan los números de antes. */
     private fun saveCounters() = synchronized(countersFile) {
@@ -161,9 +234,9 @@ class Local(private val ctx: Context) {
                 needKeyboard()
                 if (mic != null) HidOut.hold(combo, keyId) else HidOut.hotkey(combo)
             }
-            "counter" -> { counters.merge(idOf(a, keyId), a.optInt("step", 1)) { x, y -> x + y }; saveCounters() }
-            "timer" -> timerToggle(idOf(a, keyId))
-            "timer_reset" -> tms.remove(idOf(a, keyId))
+            "counter" -> { counters.merge(idOf(a, keyId), a.optInt("step", 1)) { x, y -> x + y }; saveCounters(); pokeScreen() }
+            "timer" -> { timerToggle(idOf(a, keyId)); pokeScreen() }
+            "timer_reset" -> { tms.remove(idOf(a, keyId)); pokeScreen() }
             "multi" -> {
                 val steps = a.optJSONArray("actions") ?: return
                 for (i in 0 until steps.length()) {
@@ -296,13 +369,11 @@ class Local(private val ctx: Context) {
                     "timer" -> {
                         val t = tms[idOf(a, id)]
                         val on = t?.since != null
-                        val el = if (t == null) 0L else elapsed(t, now)
-                        if (a.optString("mode") == "stopwatch") out[id] = KeyState(on, null, fmt(el))
+                        if (a.optString("mode") == "stopwatch") out[id] = KeyState(on, null, shown(a, t, now))
                         else {
-                            val total = a.optLong("seconds", 300) * 1000
-                            val rem = (total - el).coerceAtLeast(0)
+                            val rem = left(a, t, now)
                             // Al llegar a cero la tecla se ilumina (y se queda en 00:00 hasta reiniciarla manteniéndola).
-                            out[id] = KeyState(on || (t != null && rem == 0L), if (t != null && rem == 0L) "¡Tiempo!" else null, fmt(rem + 999))
+                            out[id] = KeyState(on || (t != null && rem == 0L), if (t != null && rem == 0L) "¡Tiempo!" else null, shown(a, t, now))
                         }
                     }
                 }

@@ -40,6 +40,7 @@ El móvil cambia al momento. Guarda siempre también la versión anterior, por s
 | `brightness` | Brillo del móvil (0,05–1) | el del sistema |
 | `salvapantallas` | Minutos sin tocar hasta oscurecerse (0 = nunca) | 10 |
 | `barra` | Barra de arriba con los datos de OBS | sí |
+| `avisos` | Avisar en directo si algo va mal: fotogramas perdidos, conexión que no da, micro silenciado | sí |
 | `gesto_paginas` | Cambiar de página deslizando con dos dedos | sí |
 | `twitch` | `channel`: canal que se propone en las teclas de chat | |
 | `mis_iconos` | Imágenes propias guardadas en el editor (`data:image/…`) | |
@@ -76,8 +77,8 @@ El móvil cambia al momento. Guarda siempre también la versión anterior, por s
 | `sound` | `file`, `volume`, `stop` | Un sonido guardado en el móvil, por SDM Escritorio o, si no está, por OBS. `volume`: 0–1. `stop`: parar todos |
 | `page` | `to` | Va a otra página (1 = la primera de `pages`, contando las carpetas) o a la anterior (`"back"`) |
 | `folder` | `page` | Abre una carpeta (el número de su página) |
-| `counter` | `step`, `id` | Suma `step` y enseña el número |
-| `timer` | `mode`, `seconds`, `id` | `countdown` (cuenta atrás) o `stopwatch`. Tocar: empezar o pausar. Mantener: a cero |
+| `counter` | `step`, `id`, `obs_text`, `obs_antes` | Suma `step` y enseña el número |
+| `timer` | `mode`, `seconds`, `id`, `obs_text`, `obs_antes`, `fin` | `countdown` (cuenta atrás) o `stopwatch`. Tocar: empezar o pausar. Mantener: a cero |
 | `clock` | | Enseña la hora |
 | `chat` | `channel` | Abre el chat de Twitch a pantalla completa |
 | `multi` | `actions`, `delay_ms` | Varias acciones seguidas. Una pausa: `{"type": "wait", "ms": 500}` |
@@ -88,6 +89,8 @@ Además, dentro de `action`:
 
 - `doble` y `mantener`: otra acción para el doble toque y para mantener pulsado (no en `multi`, `folder` ni en las que ya se mantienen).
 - `confirm`: hay que mantenerla un momento para que se ejecute. Empezar o parar el directo y parar la grabación lo piden siempre.
+- `obs_text`: el nombre de un texto de OBS que enseña lo mismo que la tecla, con `obs_antes` delante («Muertes: »).
+- `fin` (cuenta atrás): la acción que se hace al llegar a cero.
 - `ptt` (en `ToggleInputMute`): pulsar para hablar.
 - `id` (contadores y temporizadores): con él conservan su cuenta aunque la tecla cambie de sitio. Uno distinto en cada tecla.
 
@@ -97,7 +100,9 @@ Además, dentro de `action`:
 `CreateRecordChapter`, `TriggerStudioModeTransition`, `SetCurrentProgramScene` (`sceneName`) y `ToggleInputMute`
 (`inputName`) son de [obs-websocket 5](https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md)
 y se mandan tal cual, con sus campos en `data`; vale cualquier otra. Propias de SDM: `ToggleSourceVisibility`
-(`sourceName`), `ToggleSourceFilter` (`sourceName`, `filterName`), `ToggleStudioMode`, `SaveScreenshot` y `StopSounds`.
+(`sourceName`), `ToggleSourceFilter` (`sourceName`, `filterName`), `ToggleStudioMode`, `SaveScreenshot`, `StopSounds`, `VolumeSlider` (`inputName`: arrastrar cambia
+el volumen y un toque silencia), `Panic` (`sceneName`, opcional: silencia los micrófonos, para los sonidos y pone esa escena; al
+repetirla, lo deja como estaba) y `CreateText` (`inputName`, `text`: crea un texto en la escena que se ve).
 
 Las teclas de OBS se iluminan solas cuando su estado está activo: directo y grabación (con el tiempo), escena actual,
 micrófono silenciado, cámara virtual, búfer de repetición, filtros, fuentes visibles y modo estudio.

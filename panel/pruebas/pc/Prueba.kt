@@ -12,7 +12,7 @@ class Ctx(val d: File) : android.content.ContextWrapper(null) {
 }
 fun setProp(o: Any, n: String, v: Any?) { val f = o.javaClass.getDeclaredField(n); f.isAccessible = true; f.set(o, v) }
 fun main(args: Array<String>) {
-    when (args[0]) { "dhcp" -> dhcp(); "editor" -> editor(args[1].toInt()); "obs" -> obs(); "teclas" -> teclas(); "reposo" -> reposo(); "junto" -> junto(); "wifi" -> wifi(args[1]) }
+    when (args[0]) { "dhcp" -> dhcp(); "editor" -> editor(args[1].toInt()); "obs" -> obs(); "directo" -> directo(); "teclas" -> teclas(); "reposo" -> reposo(); "junto" -> junto(); "wifi" -> wifi(args[1]) }
     System.exit(0)
 }
 var bad = 0
@@ -97,7 +97,7 @@ fun editor(port: Int) {
         override fun config() = cfg; override fun saved() = JSONObject(cfg).optLong("saved"); override fun saveConfig(json: JSONObject): String? { cfg = json.toString(); try { distinto(json)?.let { println("  ✗ PANEL DISTINTO: $it en ${cfg.take(700)}") } } catch (e: Exception) { println("(rara: $e en ${cfg.take(700)})") }; return null }
         override fun status() = JSONObject("""{"connected":true,"phone":true,"hid":true,"net":true,"obs":true,"system":"Darwin","detected":"mac","app_version":170,"update":{"latest":170,"state":""},"agent":{"connected":true,"os":"mac","version":"0.1.0","build":14}}""").put("saved", saved())
         override fun test(a: JSONObject): String? { println("PRUEBA $a"); return null }
-        override fun obs() = JSONObject("""{"scenes":["A"],"inputs":["Mic"],"filters":{}}"""); override fun setCounter(id: String, value: Int) {}
+        override fun obs() = JSONObject("""{"scenes":["A"],"inputs":["Mic"],"texts":["Rotulo"],"filters":{}}"""); override fun setCounter(id: String, value: Int) {}
         override fun update(json: JSONObject) {}; override fun wifi() = JSONObject("""{"networks":[],"saved":["x"]}""")
         override fun soundsChanged() { println("SONIDOS ${++n}") }
         // Como contesta SDM Escritorio en un Mac: sus aplicaciones y cuál es cada una de las teclas (null: no está).
@@ -230,6 +230,45 @@ fun obs() {
     val m1 = with("otra"); val m2 = with(""); val k0 = ask("conexiones").toInt(); Thread.sleep(7000); val k = ask("conexiones").toInt() - k0
     check("no acepta la contraseña" in m1.orEmpty() && "pide contraseña" in m2.orEmpty(), "contraseña mal o sin poner: lo dice", "$m1 / $m2"); check(k <= 3, "y no insiste sin parar (conexiones en 7 s)", k)
     val m3 = with("secreta"); wait(5000) { Obs.connected && Obs.bar != null }; check(m3 == null && Obs.bar != null, "al corregirla, conecta", m3); if (bad > 0) System.exit(1)
+}
+// ---- Lo que ayuda en directo: mezclador, emergencia, textos en la pantalla, cuenta atrás y avisos
+fun directo() {
+    setProp(HidOut, "netUp", true)
+    fun key(pos: Int, a: String) = """{"pos":$pos,"action":$a}"""
+    val cfg = JSONObject("""{"obs":{"host":"127.0.0.4","port":4455,"password":"secreta"},"pages":[{"keys":[${listOf(
+        key(0, """{"type":"obs","request":"VolumeSlider","data":{"inputName":"Mic"}}"""), key(1, """{"type":"obs","request":"Panic","data":{"sceneName":"Pausa"}}"""),
+        key(2, """{"type":"counter","id":"c","step":1,"obs_text":"Rotulo","obs_antes":"Muertes: "}"""),
+        key(3, """{"type":"timer","mode":"countdown","id":"t","seconds":2,"obs_text":"Tiempo","fin":{"type":"obs","request":"SetCurrentProgramScene","data":{"sceneName":"Juego"}}}""")).joinToString()}]}]}""")
+    fun wait(ms: Long, ok: () -> Boolean): Boolean { val t = System.nanoTime(); while (!ok() && System.nanoTime() - t < ms * 1_000_000) Thread.sleep(20); return ok() }
+    val s = Socket("127.0.0.4", 4456); val a = s.getInputStream().bufferedReader(); fun ask(q: String): String { s.getOutputStream().write("$q\n".toByteArray()); return a.readLine() }; fun say(n: String) = ask("dime $n")
+    val local = Local(Ctx(File.createTempFile("sdm-dir", "").apply { delete(); mkdirs() })); val acts = cfg.getJSONArray("pages").getJSONObject(0).getJSONArray("keys")
+    fun run(a: JSONObject, key: String): String? { val q = java.util.concurrent.ArrayBlockingQueue<String>(1); local.run(a, cfg, "down", key) { q.offer(it ?: "") }; return q.poll(8, java.util.concurrent.TimeUnit.SECONDS) }
+    fun tap(i: Int) = run(acts.getJSONObject(i).getJSONObject("action"), "0:$i")
+    Obs.deckCfg = cfg; Obs.startPolling(); wait(15_000) { Obs.connected && Obs.states["0:0"] != null }
+    // Mezclador
+    val st = Obs.states["0:0"]; check(st != null && Math.abs(st.vol - 0.5f) < 0.01 && !st.off, "mezclador: enseña el volumen que hay en OBS", st)
+    for (i in 1..400) local.volume(cfg, "Mic", i / 400f); check(wait(1500) { say("vol") == "1" || say("vol") == "1.0" }, "arrastrando deprisa, queda lo último", say("vol"))
+    check(wait(1500) { Obs.states["0:0"]?.vol == 1f }, "y la tecla lo enseña", Obs.states["0:0"]); tap(0); check(say("mute") == "true" && wait(1500) { Obs.states["0:0"]?.off == true }, "un toque lo silencia", Obs.states["0:0"]); tap(0)
+    // Emergencia
+    val e1 = tap(1); check(e1 == "" && say("mute") == "true" && say("mute2") == "true" && say("scene") == "\"Pausa\"", "emergencia: micros cerrados y escena de pausa", "$e1 ${say("mute")} ${say("scene")}"); check(wait(1500) { Obs.states["0:1"]?.on == true }, "y la tecla queda encendida")
+    val e2 = tap(1); check(e2 == "" && say("mute") == "false" && say("mute2") == "true" && say("scene") == "\"Otra\"", "otro toque: abre solo el que estaba abierto y vuelve a la escena", "$e2 ${say("mute")} ${say("mute2")} ${say("scene")}")
+    tap(1); ask("cuenta"); Obs.request(cfg, "SetCurrentProgramScene", JSONObject().put("sceneName", "Charla")); tap(1); check(say("scene") == "\"Charla\"" && say("mute") == "false", "si se cambia de escena a mano, se queda esa", say("scene"))
+    // Textos
+    run(JSONObject("""{"type":"obs","request":"CreateText","data":{"inputName":"Tiempo","text":"x"}}"""), "0:9"); check(say("kind") == "\"text_ft2_source_v2@Charla\"", "crea un texto en la escena que se ve", say("kind"))
+    local.startScreen(); check(wait(3000) { "Muertes: 0" in say("textos") && "00:02" in say("textos") }, "los textos de OBS dicen lo del contador y lo de la cuenta atrás", say("textos"))
+    val t = System.nanoTime(); tap(2); check(wait(1000) { "Muertes: 1" in say("textos") }, "al tocar el contador, cambia en OBS (ms)", (System.nanoTime() - t) / 1_000_000)
+    tap(3); check(wait(4000) { say("scene") == "\"Juego\"" } && wait(500) { "00:00" in say("textos") }, "al llegar a cero, cambia de escena", "${say("scene")} ${say("textos")}")
+    Obs.request(cfg, "SetCurrentProgramScene", JSONObject().put("sceneName", "Otra")); Thread.sleep(900); check(say("scene") == "\"Otra\"", "pero solo una vez")
+    run(JSONObject("""{"type":"timer_reset","id":"t"}"""), "0:3"); check(wait(1000) { "00:02" in say("textos") }, "al reiniciarla, el texto vuelve al principio", say("textos")); tap(3); check(wait(4000) { say("scene") == "\"Juego\"" }, "y la siguiente vez cambia otra vez")
+    s.getOutputStream().write("cortar\n".toByteArray()); wait(5000) { !Obs.connected }; tap(2); s.getOutputStream().write("abrir\n".toByteArray()); check(wait(9000) { "Muertes: 2" in say("textos") }, "lo contado con OBS cerrado se pone al abrirlo", say("textos"))
+    // Avisos
+    ask("directo mal"); check(wait(6000) { Obs.alert == Avisos.DROPS }, "avisa si se pierden fotogramas", Obs.alert); ask("directo no"); check(wait(3000) { Obs.alert == null }, "y al terminar el directo se quita", Obs.alert)
+    fun live(n: Int, f: (Int) -> List<Any?>): List<String?> { val w = Avisos(); return (0 until n).map { i -> val (d, k, c, m) = f(i); w.step(i * 1000L, true, (d as Int).toLong(), i * 60L, k as Int, c as Double, m as Boolean?) } }
+    check(live(120) { listOf(it / 20, 6000, 0.0, false) }.all { it == null }, "sin avisos en un directo normal")
+    val mu = live(30) { listOf(0, 6000, 0.0, it >= 5) }; check(mu.indexOfFirst { it != null } == 15 && mu.last() == Avisos.MUTED, "micro silenciado: avisa a los 10 s", mu.indexOfFirst { it != null }); check(live(60) { listOf(0, 6000, 0.0, it % 9 < 8) }.all { it == null }, "silenciarlo un momento, no")
+    val sl = live(60) { listOf(0, if (it < 40) 6000 else 1500, if (it < 40) 0.0 else 0.6, false) }; check(sl.indexOfFirst { it != null } == 44 && sl.last() == Avisos.SLOW, "conexión que no da: avisa a los 4 s", sl.indexOfFirst { it != null })
+    check(live(60) { listOf(0, if (it < 40) 6000 else 2500, 0.0, false) }.all { it == null }, "una escena quieta gasta menos: no es un problema"); if (bad > 0) System.exit(1)
+    System.exit(0)
 }
 // ---- Todo junto: el código del móvil en 192.168.77.1 y la app de verdad al otro lado
 fun junto() {

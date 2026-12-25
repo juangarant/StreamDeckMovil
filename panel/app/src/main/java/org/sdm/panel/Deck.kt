@@ -32,7 +32,7 @@ class Key(
 }
 
 /** Estado en vivo de una tecla (p. ej. «grabando»): si está encendida, lo que dice en lugar de su nombre, el número que enseña en lugar de su icono y si va tachada (un audio silenciado). */
-data class KeyState(val on: Boolean, val label: String?, val icon: String?, val off: Boolean = false)
+data class KeyState(val on: Boolean, val label: String?, val icon: String?, val off: Boolean = false, /** Mezclador: dónde está el volumen (0..1; algo más si en OBS pasa de 0 dB). -1 = no es un mezclador. */ val vol: Float = -1f)
 
 /** [id]: el nombre propio que le da el editor. Así se la reconoce aunque cambie de sitio o de nombre. */
 class Page(val name: String, val keys: List<Key>, val isFolder: Boolean, val id: String = "")

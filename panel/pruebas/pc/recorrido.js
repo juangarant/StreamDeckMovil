@@ -51,6 +51,23 @@ const cortado = () => {
       ck(await p.locator('#sheet.open').count() === (movil ? 0 : 1), movil ? 'y se ve el panel' : 'y la tecla sigue abierta'); if (movil) { await toca('#grid .key'); await p.waitForTimeout(400); }
       await toca('#f-change'); await toca(p.getByText('Que no haga nada')); k = primera(await leer()); ck(!k.action && await p.locator('.act').count() > 30, 'y puede quedarse sin hacer nada'); await cierra(); ck(await p.locator('#grid .todo').count() === 1, 'la tecla sin terminar lleva una marca');
     });
+    await caso('en directo', async () => {
+      await poner([{ name: 'Inicio', keys: [tecla(1), tecla(5)] }]); const chip = t => p.locator('#sheetBody .chip', { hasText: t }), nueva = async id => { await toca(p.locator('.slot').first()); await p.waitForTimeout(400); await elige(id); }, ultima = async () => (await leer()).pages[0].keys.at(-1);
+      await nueva('obs:VolumeSlider'); await toca(chip('Mic')); let k = await ultima(); ck(k.h === 2 && k.pos === 0 && k.action.data.inputName === 'Mic' && !k.action.hotkey, 'el mezclador ocupa dos huecos si caben', JSON.stringify([k.pos, k.h, k.action]));
+      ck(await p.locator('#stage .vol').count() === 1 && await p.locator('.gest').count() === 0 && await p.locator('#sheetBody .toggle').count() === 0, 'se ve como un mezclador y no ofrece lo que no vale para él'); await entero('el mezclador'); await cierra();
+      await nueva('obs:Panic'); await p.waitForTimeout(200); await toca(chip(/^A$/)); k = await ultima(); ck(k.action.data.sceneName === 'A' && !(await p.locator('#tryBtn').isDisabled()), 'emergencia: con su escena', JSON.stringify(k.action)); await toca(chip('Ninguna')); k = await ultima(); ck(!(k.action.data || {}).sceneName, 'o sin ella', JSON.stringify(k.action)); await cierra();
+      await nueva('counter'); await p.waitForTimeout(200); await toca(chip('Rotulo')); await p.locator('#f-antes').fill('Muertes: '); k = await ultima(); ck(k.action.obs_text === 'Rotulo' && k.action.obs_antes === 'Muertes: ', 'el contador, también en un texto de OBS', JSON.stringify(k.action)); await entero('el contador');
+      await toca(chip(/^No$/)); k = await ultima(); ck(!('obs_text' in k.action) && !('obs_antes' in k.action), 'que se puede quitar', JSON.stringify(k.action)); await cierra();
+      await nueva('timer:countdown'); await p.waitForTimeout(200); await toca(chip(/^A$/)); await toca(chip('Rotulo')); k = await ultima(); ck(k.action.fin.data.sceneName === 'A' && k.action.obs_text === 'Rotulo', 'la cuenta atrás cambia de escena al acabar', JSON.stringify(k.action)); await entero('la cuenta atrás'); await cierra();
+      await p.reload(); await p.waitForSelector('.key'); ck((await leer()).pages[0].keys.at(-1).action.fin.request === 'SetCurrentProgramScene', 'y al volver a abrir el editor, sigue ahí');
+    });
+    await caso('páginas hechas', async () => {
+      await poner([{ name: 'Inicio', keys: [tecla(0)] }], { cols: 6, rows: 3 }); await toca('#pages .add'); await p.waitForTimeout(200); if (movil) { await toca('#pages .sel'); await p.waitForTimeout(400); await entero('la página vacía'); }
+      await toca(p.locator((movil ? '#sheetBody' : '#side') + ' .chip', { hasText: 'Photoshop' })); await p.waitForTimeout(900); let c = await leer(), q = c.pages[1];
+      ck(q.keys.length === 18 && q.name === 'Photoshop' && q.keys.every(k => /^data:image/.test(k.image) && k.action.keys) && q.keys[0].action.mac === 'cmd+z' && q.keys[0].action.keys === 'ctrl+z', 'llenan la página, con ⌘ en el Mac', JSON.stringify([q.name, q.keys.length, q.keys[0] && q.keys[0].action]));
+      ck(await p.locator('#grid .key').count() === 18 && await p.locator('#grid .todo').count() === 0, 'y todas están completas'); await toca('#undo'); c = await leer(); ck(c.pages[1].keys.length === 0, 'se deshace de un toque');
+      const mal = await p.evaluate(() => READY.flatMap(t => t.keys.filter(k => !ICONS[k[1]]).map(k => t.n + ': ' + k[1]))); ck(!mal.length, 'todos sus iconos existen', mal.join());
+    });
     await caso('doble toque', async () => {
       await poner([{ name: 'Inicio', keys: [tecla(0)] }, { name: 'Dos', keys: [] }]); await toca('#grid .key'); await p.waitForTimeout(400); await toca(p.locator('.gest button', { hasText: 'Doble toque' })); await p.waitForTimeout(150); ck(await p.locator('[data-act="folder"]').count() === 0 && await p.locator('[data-act="page"]').count() === 1, 'en el doble toque se ofrece lo que vale para él');
       await elige('text'); await p.locator('#f-text').fill('hola'); let k = primera(await leer()); ck(k.action.key === 'next' && k.action.doble.text === 'hola' && k.label === 'T0' && k.icon === '⭐', 'se elige su acción sin cambiar el aspecto de la tecla', JSON.stringify(k.action));

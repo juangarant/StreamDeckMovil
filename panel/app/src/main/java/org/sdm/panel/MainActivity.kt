@@ -65,6 +65,8 @@ class MainActivity : Activity() {
         view.thumbs = Obs.thumbs
         Obs.onThumb = { view.postInvalidateOnAnimation() }
         view.levels = Obs.levels
+        view.onSlide = { _, k, v -> k.action?.optJSONObject("data")?.optString("inputName")?.let { local.volume(cfg(), it, v) } }
+        local.startScreen()
         // Varias acciones por tecla: doble toque y mantener pulsado (el temporizador se reinicia manteniéndolo).
         view.logicOf = { _, k -> Local.logic(k.action) }
         view.onLogic = { p, k, which ->
@@ -236,6 +238,7 @@ class MainActivity : Activity() {
         override fun run() {
             refreshStates()
             Obs.visibleScenes = visibleScenes()
+            view.alert = Obs.alert
             if (view.showBar && !view.sleeping) view.updateBar()
             // Niveles de audio: si acaban de empezar a llegar, se arranca el redibujado (luego sigue solo).
             if (Obs.levels.isNotEmpty() && !view.sleeping && Obs.levelsAt > levelsSeen) { levelsSeen = Obs.levelsAt; view.invalidate() }

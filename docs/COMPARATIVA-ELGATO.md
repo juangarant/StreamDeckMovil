@@ -24,6 +24,9 @@ Qué hace el Stream Deck de Elgato (software 7.x y su plugin de OBS) y cómo lo 
 | Perfiles inteligentes (cambian según la app activa) | ✅ | Con SDM Escritorio |
 | Acciones de Twitch con cuenta (clip, anuncio, marcador) | ❌ por ahora | Requiere iniciar sesión en Twitch (posible con código en twitch.tv/activate) |
 | Plugins de terceros (Spotify, Discord, Hue…) | ❌ | Necesitan programa en el ordenador; algunos se cubren con atajos/multimedia |
-| Diales del Stream Deck + | ❌ por ahora | Posible: teclas «deslizador» para el volumen de OBS |
+| Diales del Stream Deck + | ✅ | Tecla «Mezclador de volumen»: se arrastra el dedo para el volumen de cada audio de OBS; un toque lo silencia |
+| Botón de emergencia | ✅ (extra) | Micros cerrados, sonidos parados y escena de pausa con un toque; otro lo deja como estaba |
+| Contadores y cuenta atrás en la pantalla del directo | ✅ (extra) | En un texto de OBS; la cuenta atrás puede cambiar de escena al acabar |
+| Avisos en directo | ✅ (extra) | Fotogramas perdidos, conexión que no da y micro silenciado |
 
 Fuentes: notas de versión de Stream Deck 7.x y documentación del plugin de OBS de Elgato.
