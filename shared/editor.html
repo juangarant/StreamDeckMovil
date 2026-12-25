@@ -307,7 +307,7 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
   .find .jump { overflow-x: auto; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
-.scan { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; } .scan > :last-child { flex: 1 1 240px; }
+.byqr { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; } .byqr > :last-child { flex: 1 1 240px; }
 .qr { background: #fff; border-radius: 14px; width: 210px; flex: none; } .qr svg { display: block; width: 100%; }
 .bigcode { margin: 12px 0; font-size: 36px; font-weight: 700; letter-spacing: .1em; font-variant-numeric: tabular-nums; }
 </style>
@@ -2032,7 +2032,7 @@ const SECTIONS = {
     if (t.login) return [h("div", { class: "good" }, icon("check"), `Conectado como ${t.login}`), note("Ya puedes usar las teclas de clip, marcador y anuncio. En directo, arriba salen tus espectadores, y el móvil deja el wifi encendido."),
       h("div", { class: "btns" }, button("Desconectar la cuenta", () => { api("POST", "/api/twitch", { action: "logout" }).catch(() => {}); twitch = { client: t.client }; drawSettings(true); }))];
     const cancel = h("div", { class: "btns" }, button("Cancelar", () => { api("POST", "/api/twitch", { action: "logout" }).catch(() => {}); twitch = { client: t.client }; drawSettings(true); }));
-    if (t.code) return [h("div", { class: "scan" }, t.link ? h("div", { class: "qr", role: "img", "aria-label": "Código QR para entrar en Twitch", html: qrSvg(t.link) }) : null, h("div", {},
+    if (t.code) return [h("div", { class: "byqr" }, t.link ? h("div", { class: "qr", role: "img", "aria-label": "Código QR para entrar en Twitch", html: qrSvg(t.link) }) : null, h("div", {},
       h("p", {}, t.link ? "Escanéalo con el móvil donde tengas abierta la cuenta de Twitch que quieres conectar, y acepta." : "Entra en Twitch con la cuenta que quieres conectar y escribe este código."),
       h("div", { class: "bigcode" }, t.code), note(`${t.link ? "O entra" : "Entra"} en ${t.url} y escribe ese código. Al aceptarlo, aquí saldrá el nombre de la cuenta en unos segundos.`), cancel))];
     const busy = !!t.waiting, bad = t.problem ? warn(t.problem[0].toUpperCase() + t.problem.slice(1) + ".") : null, what = h("p", {}, "Para crear clips, poner marcadores y anuncios y ver los espectadores. Vale la cuenta de cualquiera: no hay que escribir su contraseña.");
