@@ -42,7 +42,10 @@ object Twitch {
 
     /** Para el editor. Nunca lleva el permiso. */
     fun status(): JSONObject = JSONObject().put("client", kept("client")).put("login", if (ready) kept("login") else "").put("problem", problem)
-        .also { s -> code?.let { s.put("code", it.optString("user_code")).put("url", "twitch.tv/activate") } }
+        .also { s -> code?.let { 
+            s.put("code", it.optString("user_code")).put("url", "twitch.tv/activate")
+            it.optString("verification_uri").takeIf { u -> u.startsWith("https://www.twitch.tv/") && u.length <= 106 }?.let { u -> s.put("link", u) } // para el QR: ya lleva el código
+        } }
 
     /** Empieza a entrar: pide el código y espera, por detrás, a que se escriba en Twitch. */
     fun login(client: String) {

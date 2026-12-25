@@ -107,7 +107,7 @@ fun editor(port: Int) {
         override fun obs() = JSONObject("""{"scenes":["A"],"inputs":["Mic"],"texts":["Rotulo"],"filters":{}}"""); override fun setCounter(id: String, value: Int) {}
         override fun update(json: JSONObject) {}; override fun wifi() = JSONObject("""{"networks":[],"saved":["x"]}""")
         // Twitch da un código y, al momento, alguien lo acepta.
-        override fun twitch(json: JSONObject) { if (json.optString("action") == "login") { tw = JSONObject().put("client", json.optString("client")).put("code", "ABCDEFGH").put("url", "twitch.tv/activate"); kotlin.concurrent.thread { Thread.sleep(5000); if (tw.has("code")) tw = JSONObject().put("client", tw.optString("client")).put("login", "CanalDePrueba") } } else tw = JSONObject().put("client", tw.optString("client")) }
+        override fun twitch(json: JSONObject) { if (json.optString("action") == "login") { tw = JSONObject().put("client", json.optString("client")).put("code", "ABCDEFGH").put("url", "twitch.tv/activate").put("link", "https://www.twitch.tv/activate?public=true&device-code=ABCDEFGH"); kotlin.concurrent.thread { Thread.sleep(5000); if (tw.has("code")) tw = JSONObject().put("client", tw.optString("client")).put("login", "CanalDePrueba") } } else tw = JSONObject().put("client", tw.optString("client")) }
         override fun soundsChanged() { println("SONIDOS ${++n}") }
         // Como contesta SDM Escritorio en un Mac: sus aplicaciones y cuál es cada una de las teclas (null: no está).
         override fun pc(what: String): JSONObject {
