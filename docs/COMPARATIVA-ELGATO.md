@@ -28,6 +28,7 @@ Qué hace el Stream Deck de Elgato (software 7.x y su plugin de OBS) y cómo lo 
 | Qué está sonando, con su carátula | ✅ | Con SDM Escritorio. En Mac, solo Spotify y Música |
 | Procesador, memoria y temperatura | ✅ | Con SDM Escritorio. Windows no da la temperatura |
 | Elegir la salida de sonido | ✅ | Con SDM Escritorio |
+| Twitch: clip, marcador, anuncio y espectadores | ✅ | Con tu cuenta, por el wifi del móvil |
 | Botón de emergencia | ✅ (extra) | Micros cerrados, sonidos parados y escena de pausa con un toque; otro lo deja como estaba |
 | Contadores y cuenta atrás en la pantalla del directo | ✅ (extra) | En un texto de OBS; la cuenta atrás puede cambiar de escena al acabar |
 | Avisos en directo | ✅ (extra) | Fotogramas perdidos, conexión que no da y micro silenciado |

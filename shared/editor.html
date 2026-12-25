@@ -307,6 +307,7 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
   .find .jump { overflow-x: auto; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+.bigcode { margin: 18px 0; font-size: 44px; font-weight: 700; letter-spacing: .12em; text-align: center; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -415,7 +416,7 @@ const BLANK = "#2A2F3A"; // una tecla apagada: todavía no hace nada
 // icono y el color que recibe la tecla (si no los has puesto tú); w: otras palabras para encontrarla. field: lo que se elige de tu OBS;
 // ask: hay algo más que decir; pc: necesita SDM Escritorio; own: la tecla enseña algo suyo (la hora, un número) en lugar de un icono;
 // main: solo como acción principal; nostep: no vale como paso de «Varias»; old: ya no se ofrece (solo para las teclas que la tienen).
-const GROUPS = ["OBS", "Sonido", "Ordenador", "Panel"];
+const GROUPS = ["OBS", "Sonido", "Ordenador", "Twitch", "Panel"];
 const ACTS = [
   { g: "OBS", id: "obs:SetCurrentProgramScene", n: "Cambiar a una escena", d: "Pone en directo la escena que elijas.", s: "Escena", ic: "clapperboard", c: "#3E63DD", field: "sceneName", list: "scenes" },
   { g: "OBS", id: "obs:ToggleStream", n: "Empezar o parar el directo", d: "Empieza a emitir o, si ya estás en directo, lo termina.", s: "Directo", ic: "radio", c: "#E5484D", w: "emitir stream retransmisión" },
@@ -455,6 +456,9 @@ const ACTS = [
   { g: "Ordenador", id: "system:mem", n: "Memoria en uso", d: "Enseña qué parte de la memoria está ocupada.", s: "Memoria", ic: "memory-stick", c: "#2A2F3A", pc: true, main: true, w: "ram estado" },
   { g: "Ordenador", id: "system:temp", n: "Temperatura", d: "Enseña si el ordenador se está calentando.", s: "Temperatura", ic: "thermometer", c: "#2A2F3A", pc: true, main: true, w: "calor grados estado" },
   { g: "Ordenador", id: "command", n: "Abrir un programa por su nombre", d: "El móvil lo busca y lo abre escribiendo por ti.", s: "Programa", ic: "rocket", c: "#F76B15", ask: true, old: true },
+  { g: "Twitch", id: "twitch:clip", n: "Crear un clip", d: "Guarda en tu canal lo que acaba de pasar.", s: "Clip", ic: "clapperboard", c: "#8E4EC6", w: "momento guardar" },
+  { g: "Twitch", id: "twitch:marker", n: "Poner un marcador", d: "Señala este momento, para encontrarlo luego al editar el vídeo.", s: "Marcador", ic: "bookmark", c: "#8E4EC6", w: "momento resumen" },
+  { g: "Twitch", id: "twitch:ad", n: "Poner un anuncio", d: "Solo si tu canal es afiliado o socio.", s: "Anuncio", ic: "megaphone", c: "#8E4EC6", w: "publicidad pausa" },
   { g: "Panel", id: "folder", n: "Carpeta de teclas", d: "Se abre encima del panel, con más teclas dentro.", s: "Carpeta", ic: "folder-open", c: "#3E63DD", own: true, main: true, w: "grupo" },
   { g: "Panel", id: "multi", n: "Varias acciones seguidas", d: "Una lista de pasos que se hacen en orden, con un toque.", s: "Varias", ic: "layers", c: "#D6409F", ask: true, main: true, w: "macro secuencia pasos múltiples" },
   { g: "Panel", id: "page", n: "Ir a otra página", d: "Cambia de página en el propio móvil.", s: "Página", ic: "arrow-right", c: "#4A5160", ask: true, nostep: true },
@@ -466,7 +470,7 @@ const ACTS = [
   { g: "Panel", id: "chat", n: "Chat de Twitch", d: "Se abre en la pantalla del móvil, solo para leerlo.", s: "Chat", ic: "message-square", c: "#8E4EC6", ask: true, main: true, w: "mensajes" },
 ];
 const ACT = new Map(ACTS.map(x => [x.id, x]));
-const actId = a => !a ? "" : a.type === "obs" ? "obs:" + a.request : a.type === "media" ? "media:" + a.key : a.type === "system" ? "system:" + (a.op || "mic")
+const actId = a => !a ? "" : a.type === "obs" ? "obs:" + a.request : a.type === "media" ? "media:" + a.key : a.type === "system" ? "system:" + (a.op || "mic") : a.type === "twitch" ? "twitch:" + a.op
   : a.type === "sound" ? (a.stop ? "sound:stop" : "sound") : a.type === "timer" ? "timer:" + (a.mode || "countdown") : a.type === "page" ? (a.to === "back" ? "page:back" : "page") : a.type;
 const actOf = a => ACT.get(actId(a));
 // Nombres que ha puesto el editor (también los de antes): al cambiar lo que hace la tecla, cambian solos. Los tuyos, nunca.
@@ -477,6 +481,7 @@ function newAction(id) {
   if (type === "obs") return { type, request: what, ...(it.field ? { data: { [it.field]: "" } } : {}) };
   if (type === "media") return { type, key: what };
   if (type === "system") return { type, op: what };
+  if (type === "twitch") return what === "ad" ? { type, op: what, seconds: 60, confirm: true } : { type, op: what };
   if (type === "sound") return what ? { type, stop: true } : { type, file: "" };
   if (type === "timer") return { type, mode: what, seconds: 300, id: newId() };
   if (type === "page") { const other = cfg.pages.findIndex((p, i) => !p.folder && i !== page); return { type, to: what ? "back" : (other < 0 ? firstMain() : other) + 1 }; }
@@ -525,7 +530,7 @@ if (APP) { const r = document.documentElement; r.classList.add("app"); r.style.s
 const wide = matchMedia("(min-width: 1080px) and (min-height: 560px)"); // hay sitio para el panel y la hoja a la vez
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 let build = "", pendingReload = false;
-let cfg = null, page = 0, editing = null, sheetMode = null, system = "", detected = null, appVer = "", appCode = 0, updInfo = null, obsOn = false, obsLive = false, agentOn = false, agentInfo = {}, pcApps = null;
+let cfg = null, page = 0, editing = null, sheetMode = null, system = "", detected = null, appVer = "", appCode = 0, updInfo = null, obsOn = false, obsLive = false, agentOn = false, agentInfo = {}, pcApps = null, twitch = {};
 let loaded = false, dirty = false, saving = false; // ¿se ha leído la del móvil?, ¿hay algo sin guardar?, ¿se está enviando?
 let profilePick = null; // { page, msg, apps } al elegir con qué programas se abre sola una página
 let past = [], pastChars = 0, future = [], lastTag = null, lastTime = 0, saveTimer = null, obsCache = null;
@@ -827,6 +832,10 @@ async function status() {
     const ag = s.agent || {}, other = agentOn !== !!ag.connected || (agentOn && ag.os !== agentInfo.os);
     if (other) pcApps = null; // quizá es otro ordenador: tiene otras aplicaciones
     if (other || obsOn !== !!s.net || obsLive !== !!s.obs) stale = true;
+    // Mientras el móvil pide el código, que un estado de antes no lo dé por no pedido.
+    const tw = s.twitch || {}, twWait = twitch.waiting && !tw.code && !tw.login && !tw.problem && Date.now() - twitch.waiting < 60000, twNew = !twWait && ["login", "code", "problem", "client"].some(x => (tw[x] || "") !== (twitch[x] || "")) || !twWait && !!twitch.waiting;
+    if (!twWait) { if (tw.login && twitch.code) toast("Cuenta de Twitch conectada"); twitch = tw; }
+    if (twNew && sheetMode === "settings" && section === "twitch" && document.activeElement !== $("#s-twitch")) drawSettings(true);
     obsOn = !!s.net; obsLive = !!s.obs; agentInfo = ag; agentOn = !!ag.connected;
     if (stale) { redrawSheet(); drawTip(); }
   } catch { linked = false; }
@@ -1242,7 +1251,7 @@ function typed(fn, tag) {
   if (mac) mac.replaceChildren(...caps(macKeys(k.action)));
 }
 const SHOWS_ONLY = ["cpu", "mem", "temp"]; // teclas del ordenador que solo enseñan algo
-const TESTS = ["obs", "media", "hotkey", "text", "url", "app", "system", "sound", "multi", "command"];
+const TESTS = ["obs", "media", "hotkey", "text", "url", "app", "system", "sound", "multi", "command", "twitch"];
 // La tecla que se edita, encendida, con su nombre. Se queda donde está mientras cambia todo lo demás.
 function drawRail() {
   const k = editing, rail = $("#rail");
@@ -1730,6 +1739,9 @@ function actionDetail(k) {
   if (a.type === "multi") return multiDetail(k);
   if (a.type === "text") return field("Texto", h("textarea", { id: "f-text", class: "field", placeholder: "Un saludo,\nJuan", oninput: e => typed(() => { k.action.text = e.target.value; }, "text") }, a.text || ""));
   if (a.type === "url") return h("div", {}, field("Dirección", text("f-url", { type: "url", placeholder: "twitch.tv/tu_canal" }, v => { v = v.trim(); k.action.url = v && !/^[a-z]+:/i.test(v) ? "https://" + v : v; }, a.url)), agentOn ? null : pcNeeded());
+  if (a.type === "twitch") return h("div", {}, a.op === "ad" ? [h("h3", {}, "Cuánto dura"), chips([30, 60, 90, 120, 180].map(n => ({ n: n < 60 ? n + " s" : n % 60 ? "1 min 30 s" : n / 60 + " min", v: n })), x => x.v === (a.seconds || 60), x => upd(() => { k.action.seconds = x.v; })),
+      note("Se mantiene pulsada un momento, para no ponerlo sin querer. Twitch decide si puede salir y cuánto hay que esperar hasta el siguiente.")] : note("Funciona mientras estás en directo."),
+    twitch.login ? null : warn("Falta conectar tu cuenta de Twitch. ", h("button", { style: "font-weight:650;text-decoration:underline", onclick: () => openSettings("twitch") }, "Conectarla")));
   if (a.type === "command") return field("Programa", text("f-cmd", { placeholder: system === "Darwin" ? "Spotify" : "spotify" }, v => { k.action.command = v; }, a.command),
     system === "Darwin" ? "El nombre de la app, como lo buscarías en Spotlight (⌘ Espacio)." : system === "Linux" ? "Lo que escribirías en el cuadro Alt+F2: spotify, firefox…" : "Lo que escribirías en Ejecutar (Win+R): notepad, calc, spotify:…");
   if (a.type === "system") return h("div", {}, a.op === "folder" ? field("Carpeta", text("f-folder", { placeholder: agentInfo.os === "windows" ? "C:\\Users\\tu\\Vídeos" : agentInfo.os === "mac" ? "/Users/tu/Movies" : "/home/tu/Vídeos" }, v => { k.action.path = v; }, a.path), "La dirección completa de la carpeta.") : a.op === "output" ? outputDetail(k, a) : PC_NOTES[a.op] ? note(PC_NOTES[a.op]) : null, a.op === "lock" || agentOn ? null : pcNeeded());
@@ -1981,6 +1993,19 @@ const SECTIONS = {
       h("details", { open: obsMore, ontoggle: e => { obsMore = e.target.open; } }, h("summary", {}, "OBS en otro equipo o en otro puerto"), note("Con el cable, el móvil busca OBS en el ordenador al que está conectado: lo normal es no tocar esto."),
         h("div", { class: "with", style: "margin-top:10px;align-items:flex-end" }, h("div", { class: "grow" }, field("Equipo", h("input", { id: "s-host", class: "field", type: "text", value: o.host || "localhost", oninput: e => change(() => { o.host = e.target.value; }, "oh") }))),
           h("div", { style: "width:120px" }, field("Puerto", h("input", { id: "s-port", class: "field", type: "number", value: o.port || 4455, oninput: e => change(() => { o.port = +e.target.value || 4455; }, "op") })))))];
+  } },
+  twitch: { n: "Twitch", ic: "message-square", alert: () => !!twitch.problem, draw() {
+    const t = twitch, go = client => { api("POST", "/api/twitch", { action: "login", client }).catch(() => {}); twitch = { ...t, client, waiting: Date.now(), problem: "", code: "" }; drawSettings(true); };
+    if (t.login) return [h("div", { class: "good" }, icon("check"), `Conectado como ${t.login}`), note("Ya puedes usar las teclas de clip, marcador y anuncio. En directo, arriba salen tus espectadores, y el móvil deja el wifi encendido."),
+      h("div", { class: "btns" }, button("Desconectar la cuenta", () => { api("POST", "/api/twitch", { action: "logout" }).catch(() => {}); twitch = { client: t.client }; drawSettings(true); }))];
+    if (t.code) return [h("p", {}, "En el ordenador o en otro móvil, entra en ", h("b", {}, t.url), " con tu cuenta y escribe este código:"), h("div", { class: "bigcode" }, t.code), note("Cuando lo aceptes en Twitch, aquí saldrá tu nombre. Puede tardar unos segundos."),
+      h("div", { class: "btns" }, button("Cancelar", () => { api("POST", "/api/twitch", { action: "logout" }).catch(() => {}); twitch = { client: t.client }; drawSettings(true); }))];
+    const id = h("input", { id: "s-twitch", class: "field", type: "text", placeholder: "Pégalo aquí", autocomplete: "off", spellcheck: "false", value: t.client || "" }), busy = !!t.waiting;
+    return [h("p", {}, "Para crear clips, poner marcadores y anuncios y ver tus espectadores. Leer el chat no lo necesita."), t.problem ? warn(t.problem[0].toUpperCase() + t.problem.slice(1) + ".") : null,
+      h("h3", {}, "Una sola vez"), note("Twitch pide dar de alta la app a tu nombre. Es gratis; tu cuenta tiene que tener activada la verificación en dos pasos."),
+      h("ol", { style: "margin:8px 0 0;padding-left:22px;line-height:1.55" }, h("li", {}, "En el ordenador, entra en ", h("b", {}, "dev.twitch.tv/console/apps"), " y pulsa «Registrar tu aplicación»."), h("li", {}, "Nombre: el que quieras, por ejemplo «Panel de » y tu canal. URL de redireccionamiento: ", h("b", {}, "http://localhost"), ". Categoría: la que quieras."),
+        h("li", {}, "Si pregunta el tipo de cliente, elige ", h("b", {}, "Público"), "."), h("li", {}, "Créala, pulsa «Administrar» y copia el «ID de cliente». No hace falta ningún secreto.")),
+      h("div", { style: "margin-top:16px" }, field("ID de cliente", id)), h("div", { class: "btns" }, button(busy ? "Conectando…" : "Conectar mi cuenta", () => { const v = id.value.trim(); if (!v) return toast("Pega antes el ID de cliente"); go(v); }, { cls: "btn primary", off: busy }))];
   } },
   pc: { n: "Ordenador", ic: "monitor", draw() {
     const auto = cfg.ordenador || "auto", pcs = [["auto", "Lo averigua solo" + (detected ? ` (${OS_NAME[detected]})` : "")], ["windows", "Windows"], ["mac", "Mac"], ["linux", "Linux"]];

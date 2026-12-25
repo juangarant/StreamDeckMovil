@@ -68,6 +68,12 @@ const cortado = () => {
       await nueva('system:cpu'); k = await ultima(); ck(k.label === 'Procesador' && /^data:image/.test(k.image) && await p.locator('#tryBtn').isDisabled() && (await p.locator('#stage .num').innerText()) === '25 %', 'el procesador se ve con su número', JSON.stringify([k.label, k.action])); await entero('el procesador'); await cierra();
       for (const id of ['system:mem', 'system:temp', 'system:song']) { await nueva(id); k = await ultima(); ck(k.action.op === id.slice(7) && await p.locator('#grid .todo').count() === 0, id + ' no necesita nada más', JSON.stringify(k.action)); await entero(id); await cierra(); }
     });
+    await caso('Twitch', async () => {
+      await poner([{ name: 'Inicio', keys: [tecla(1)] }]); await toca(p.locator('.slot').first()); await p.waitForTimeout(400); await elige('twitch:ad'); await p.waitForTimeout(300); await toca(p.locator('#sheetBody .chip', { hasText: '3 min' })); let k = (await leer()).pages[0].keys.at(-1);
+      ck(k.action.seconds === 180 && k.action.confirm === true, 'el anuncio, con su duración y pidiendo mantenerla', JSON.stringify(k.action)); await entero('el anuncio'); await toca(p.getByText('Conectarla')); await p.waitForTimeout(400); await entero('la cuenta de Twitch');
+      await p.locator('#s-twitch').fill('abcdefghijklmnopqrstuvwxyz1234'); await toca(p.getByText('Conectar mi cuenta')); await p.waitForSelector('.bigcode', { timeout: 9000 }); ck((await p.locator('.bigcode').innerText()) === 'ABCDEFGH', 'enseña el código'); await entero('el código');
+      const si = await p.waitForSelector('text=Conectado como CanalDePrueba', { timeout: 14000 }).catch(() => null); ck(!!si, 'y dice con qué cuenta ha entrado'); await toca(p.getByText('Desconectar la cuenta')); await p.waitForTimeout(500); ck(await p.locator('#s-twitch').count() === 1, 'se puede desconectar'); await cierra();
+    });
     await caso('páginas hechas', async () => {
       await poner([{ name: 'Inicio', keys: [tecla(0)] }], { cols: 6, rows: 3 }); await toca('#pages .add'); await p.waitForTimeout(200); if (movil) { await toca('#pages .sel'); await p.waitForTimeout(400); await entero('la página vacía'); }
       await toca(p.locator((movil ? '#sheetBody' : '#side') + ' .chip', { hasText: 'Photoshop' })); await p.waitForTimeout(900); let c = await leer(), q = c.pages[1];

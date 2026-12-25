@@ -45,6 +45,7 @@ class MainActivity : Activity() {
         AgentLink.sounds = { local.soundFiles(cfg()) }
         AgentLink.onData = { main.post { showSong(); refreshStates() } }
         AgentLink.start()
+        Twitch.start(this)
         updateWatch()
         editor = EditorServer(this, editorApi())
         editor.start()
@@ -347,6 +348,7 @@ class MainActivity : Activity() {
                 .put("detected", HostDetect.host)
                 .put("obs", Obs.connected).put("net", HidOut.netUp)
                 .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("build", AgentLink.build))
+                .put("twitch", Twitch.status())
                 .put("update", JSONObject().put("latest", SelfUpdate.latest).put("state", SelfUpdate.state))
                 .put("app_version", appVersion()).put("app_name", packageManager.getPackageInfo(packageName, 0).versionName ?: "")
                 .put("build", appVersion().toString())
@@ -370,6 +372,7 @@ class MainActivity : Activity() {
                     ". Comprueba que OBS está abierto con el servidor WebSocket activado (Herramientas → Ajustes del servidor WebSocket).").put("standalone", true)
             }
         }
+        override fun twitch(json: JSONObject) { if (json.optString("action") == "login") Twitch.login(json.optString("client")) else Twitch.logout() }
         override fun soundsChanged() { AgentLink.sendSounds() }
         override fun setCounter(id: String, value: Int) { local.setCounter(id, value); main.post { refreshStates() } }
         override fun update(json: JSONObject) {

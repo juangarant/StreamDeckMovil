@@ -32,6 +32,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         fun update(json: JSONObject)
         /** Pregunta a SDM Escritorio (la app del ordenador): «apps» o «recent». */
         fun pc(what: String): JSONObject
+        /** {"action":"login","client":…} empieza a entrar en Twitch; {"action":"logout"} olvida la cuenta. */
+        fun twitch(json: JSONObject) {}
         /** Redes wifi cercanas y guardadas (tarda unos segundos). */
         fun wifi(): JSONObject
     }
@@ -177,6 +179,10 @@ class EditorServer(private val ctx: Context, private val api: Api) {
             method == "GET" && path == "/api/wifi" -> reply(sock, 200, api.wifi().toString().toByteArray())
             method == "POST" && path == "/api/update" -> {
                 api.update(JSONObject(String(body, Charsets.UTF_8).ifBlank { "{}" }))
+                reply(sock, 200, json("ok", true))
+            }
+            method == "POST" && path == "/api/twitch" -> {
+                api.twitch(JSONObject(String(body, Charsets.UTF_8).ifBlank { "{}" }))
                 reply(sock, 200, json("ok", true))
             }
             method == "POST" && path == "/api/upload" -> {

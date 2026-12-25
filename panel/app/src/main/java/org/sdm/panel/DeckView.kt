@@ -489,6 +489,7 @@ class DeckView(ctx: Context) : View(ctx) {
             alert?.let { l.add(BarItem(it, 0xFFB45309.toInt(), true)) }
             // Primero lo que está en marcha, en su píldora de color; después, los datos en gris (en amarillo o rojo, si algo va mal).
             b.live?.let { l.add(BarItem("En directo  " + it.label(now), 0xFFE5322D.toInt(), true)) }
+            if (Twitch.viewers >= 0) item(String.format(es, "%,d", Twitch.viewers) + if (Twitch.viewers == 1) " espectador" else " espectadores", 0xFFB79CFF.toInt())
             b.rec?.let { l.add(BarItem((if (it.paused) "Grabación en pausa  " else "Grabando  ") + it.label(now), if (it.paused) 0xFF5B6478.toInt() else 0xFFB3261E.toInt(), true)) }
             if (b.live == null && b.rec == null) item("OBS conectado", GREEN, true)
             item("${Math.round(b.fps)} fps", if (b.fps > 0 && b.fps < 25) AMBER else GRAY)

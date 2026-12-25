@@ -32,8 +32,8 @@ export -f movil navegador; export AQUI RAIZ STD JAR T
 declare -A P; lanza() { "${@:2}" > "paso-$1.log" 2>&1 & P[$1]=$!; }
 recoge() { wait "${P[$1]}" || mal=1; echo "== $2"; cat "paso-$1.log"; }
 if [ -n "$todo" ]; then
-lanza dhcp red; lanza teclas movil teclas; lanza reposo movil reposo; lanza toques toques; lanza obs con_obs obs 127.0.0.3; lanza directo con_obs directo 127.0.0.4; lanza wifi wifi
-recoge dhcp "Direcciones de red (DHCP)"; recoge teclas "Teclado y acciones"; recoge reposo "Teclado con el ordenador en reposo"; recoge toques "Toques en el panel"; recoge wifi "Actualizaciones y wifi"
+lanza dhcp red; lanza teclas movil teclas; lanza twitch movil twitch; lanza reposo movil reposo; lanza toques toques; lanza obs con_obs obs 127.0.0.3; lanza directo con_obs directo 127.0.0.4; lanza wifi wifi
+recoge dhcp "Direcciones de red (DHCP)"; recoge teclas "Teclado y acciones"; recoge twitch "Cuenta de Twitch"; recoge reposo "Teclado con el ordenador en reposo"; recoge toques "Toques en el panel"; recoge wifi "Actualizaciones y wifi"
 fi
 # Dos funciones con el mismo nombre no dan error: la segunda anula a la primera sin avisar.
 rep=$(grep -oE '^(async )?function [A-Za-z0-9_]+' "$RAIZ/shared/editor.html" | sed 's/.* //' | sort | uniq -d); [ -z "$rep" ] || { echo "  ✗ nombres repetidos en el editor: $rep"; mal=1; }

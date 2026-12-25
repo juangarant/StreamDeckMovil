@@ -48,6 +48,7 @@ class Local(private val ctx: Context) {
     private val obs = Executors.newSingleThreadScheduledExecutor { Thread(it, "sdm-obs-teclas").apply { isDaemon = true } }
     private val computer = lane("ordenador")
     private val sounds = lane("sonidos")
+    private val twitch = lane("twitch")
     /** Las «varias acciones» llevan pausas: cada una en su propio hilo. */
     private val multi = Executors.newCachedThreadPool { Thread(it, "sdm-varias").apply { isDaemon = true } }
 
@@ -57,6 +58,7 @@ class Local(private val ctx: Context) {
         "obs" -> obs
         "sound" -> sounds
         "app", "url" -> computer
+        "twitch" -> twitch
         "system" -> if (a.optString("op") == "lock") keyboard else computer
         "multi" -> multi
         else -> keyboard
@@ -269,6 +271,7 @@ class Local(private val ctx: Context) {
                 else -> throw IllegalStateException("acción del ordenador desconocida")
             }
             "sound" -> playSound(cfg, a)
+            "twitch" -> Twitch.run(a)
             else -> throw IllegalStateException("tipo de acción desconocido: $t")
         }
     }
@@ -369,6 +372,7 @@ class Local(private val ctx: Context) {
                 when (a.optString("type")) {
                     "counter" -> out[id] = KeyState(false, null, counter(idOf(a, id)).toString())
                     "clock" -> out[id] = KeyState(false, null, hhmm)
+                    "twitch" -> Twitch.state(a.optString("op"))?.let { out[id] = it }
                     "system" -> PcData.opOf(a)?.let { PcData.state(it) }?.let { out[id] = it }
                     "timer" -> {
                         val t = tms[idOf(a, id)]

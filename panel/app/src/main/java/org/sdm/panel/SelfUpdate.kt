@@ -272,7 +272,7 @@ object SelfUpdate {
      */
     /** Red wifi conectada (aunque Android aún no la haya dado por «comprobada»), o null. */
     @Suppress("DEPRECATION")
-    private fun wifiNet(ctx: Context): android.net.Network? {
+    internal fun wifiNet(ctx: Context): android.net.Network? {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
         for (n in cm.allNetworks) {
             val caps = cm.getNetworkCapabilities(n) ?: continue

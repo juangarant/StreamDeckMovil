@@ -5,14 +5,21 @@ package org.sdm.panel
 import org.json.*
 import java.io.File
 import java.net.*
-class Ctx(val d: File) : android.content.ContextWrapper(null) {
+open class Ctx(val d: File) : android.content.ContextWrapper(null) {
     val a = android.content.res.AssetManager::class.java.getConstructor().newInstance()
     override fun getFilesDir() = d
+    override fun getApplicationContext(): android.content.Context = this
+    private val prefs = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** Lo que la app guarda aparte (la cuenta de Twitch). */
+    override fun getSharedPreferences(n: String?, m: Int): android.content.SharedPreferences = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(android.content.SharedPreferences::class.java)) { _, f, a ->
+        if (f.name == "getString") prefs[a[0]] ?: a[1] else java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(android.content.SharedPreferences.Editor::class.java)) { me, g, b ->
+            when (g.name) { "putString" -> { prefs[b[0] as String] = b[1] as String; me }; "remove" -> { prefs.remove(b[0] as String); me }; "commit" -> true; "apply" -> null; else -> me } }
+    } as android.content.SharedPreferences
     override fun getAssets(): android.content.res.AssetManager = a
 }
 fun setProp(o: Any, n: String, v: Any?) { val f = o.javaClass.getDeclaredField(n); f.isAccessible = true; f.set(o, v) }
 fun main(args: Array<String>) {
-    when (args[0]) { "dhcp" -> dhcp(); "editor" -> editor(args[1].toInt()); "obs" -> obs(); "directo" -> directo(); "teclas" -> teclas(); "reposo" -> reposo(); "junto" -> junto(); "wifi" -> wifi(args[1]) }
+    when (args[0]) { "dhcp" -> dhcp(); "editor" -> editor(args[1].toInt()); "obs" -> obs(); "directo" -> directo(); "twitch" -> twitch(); "teclas" -> teclas(); "reposo" -> reposo(); "junto" -> junto(); "wifi" -> wifi(args[1]) }
     System.exit(0)
 }
 var bad = 0
@@ -92,13 +99,15 @@ fun distinto(saved: JSONObject): String? {
 fun editor(port: Int) {
     val d = File(System.getProperty("java.io.tmpdir"), "sdm-ed").apply { mkdirs() }
     var cfg = """{"version":1,"saved":1,"cols":5,"rows":3,"iconos_lucide":1,"pages":[{"name":"Inicio","keys":[]},{"name":"Dos","keys":[]}]}"""
-    var n = 0
+    var n = 0; var tw = JSONObject()
     EditorServer(Ctx(d), object : EditorServer.Api {
         override fun config() = cfg; override fun saved() = JSONObject(cfg).optLong("saved"); override fun saveConfig(json: JSONObject): String? { cfg = json.toString(); try { distinto(json)?.let { println("  ✗ PANEL DISTINTO: $it en ${cfg.take(700)}") } } catch (e: Exception) { println("(rara: $e en ${cfg.take(700)})") }; return null }
-        override fun status() = JSONObject("""{"connected":true,"phone":true,"hid":true,"net":true,"obs":true,"system":"Darwin","detected":"mac","app_version":170,"update":{"latest":170,"state":""},"agent":{"connected":true,"os":"mac","version":"0.1.0","build":14}}""").put("saved", saved())
+        override fun status() = JSONObject("""{"connected":true,"phone":true,"hid":true,"net":true,"obs":true,"system":"Darwin","detected":"mac","app_version":170,"update":{"latest":170,"state":""},"agent":{"connected":true,"os":"mac","version":"0.1.0","build":14}}""").put("saved", saved()).put("twitch", tw)
         override fun test(a: JSONObject): String? { println("PRUEBA $a"); return null }
         override fun obs() = JSONObject("""{"scenes":["A"],"inputs":["Mic"],"texts":["Rotulo"],"filters":{}}"""); override fun setCounter(id: String, value: Int) {}
         override fun update(json: JSONObject) {}; override fun wifi() = JSONObject("""{"networks":[],"saved":["x"]}""")
+        // Twitch da un código y, al momento, alguien lo acepta.
+        override fun twitch(json: JSONObject) { if (json.optString("action") == "login") { tw = JSONObject().put("client", json.optString("client")).put("code", "ABCDEFGH").put("url", "twitch.tv/activate"); kotlin.concurrent.thread { Thread.sleep(5000); if (tw.has("code")) tw = JSONObject().put("client", tw.optString("client")).put("login", "CanalDePrueba") } } else tw = JSONObject().put("client", tw.optString("client")) }
         override fun soundsChanged() { println("SONIDOS ${++n}") }
         // Como contesta SDM Escritorio en un Mac: sus aplicaciones y cuál es cada una de las teclas (null: no está).
         override fun pc(what: String): JSONObject {
@@ -108,6 +117,53 @@ fun editor(port: Int) {
             return JSONObject().put("apps", org.json.JSONArray(here)).put("same", same)
         }
     }).start(); println("listo"); Thread.sleep(600_000)
+}
+/** La cuenta de Twitch, con un Twitch de mentira que contesta como el de verdad (y que caduca los permisos). */
+fun twitch() {
+    val id = "abcdefghijklmnopqrstuvwxyz1234"; val asked = java.util.concurrent.CopyOnWriteArrayList<String>(); var polls = 0; var good = "t1"; var refresh = "r1"; var live = true; var slow = false
+    val web = com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); web.executor = java.util.concurrent.Executors.newCachedThreadPool()
+    web.createContext("/") { x ->
+        val body = String(x.requestBody.readBytes()); val f = body.split("&").associate { it.substringBefore("=") to java.net.URLDecoder.decode(it.substringAfter("=", ""), "UTF-8") }; val p = x.requestURI.path
+        asked.add("${x.requestMethod} ${x.requestURI} $body"); if (slow) Thread.sleep(300)
+        val auth = x.requestHeaders.getFirst("Authorization") == "Bearer $good" && x.requestHeaders.getFirst("Client-Id") == id
+        val (st, out) = when {
+            p.startsWith("/oauth2") && f["client_id"] != id -> 400 to """{"status":400,"message":"invalid client"}"""
+            p == "/oauth2/device" -> 200 to """{"device_code":"dev","expires_in":1800,"interval":1,"user_code":"ABCDEFGH","verification_uri":"https://www.twitch.tv/activate?device-code=ABCDEFGH"}"""
+            p == "/oauth2/revoke" -> 200 to ""
+            f["grant_type"] == "refresh_token" -> if (f["refresh_token"] == refresh) { good += "+"; refresh += "+"; 200 to """{"access_token":"$good","refresh_token":"$refresh","expires_in":14000}""" } else 400 to """{"status":400,"message":"Invalid refresh token"}"""
+            p == "/oauth2/token" -> if (++polls < 3 || f["device_code"] != "dev") 400 to """{"status":400,"message":"authorization_pending"}""" else 200 to """{"access_token":"$good","refresh_token":"$refresh","expires_in":14000,"scope":[]}"""
+            !auth -> 401 to """{"error":"Unauthorized","status":401,"message":"Invalid OAuth token"}"""
+            p == "/helix/users" -> 200 to """{"data":[{"id":"77","login":"canal","display_name":"Canal"}]}"""
+            p == "/helix/streams" -> 200 to if (live) """{"data":[{"user_id":"77","viewer_count":1234}]}""" else """{"data":[]}"""
+            p == "/helix/channels/commercial" -> if (JSONObject(body).getInt("length") == 90) 200 to """{"data":[{"length":90,"message":"","retry_after":480}]}""" else 400 to """{"status":400,"message":"cooldown"}"""
+            !live -> 404 to """{"error":"Not Found","status":404,"message":""}"""
+            else -> 202 to """{"data":[{"id":"Clip"}]}"""
+        }
+        x.responseHeaders.add("Content-Type", "application/json"); x.sendResponseHeaders(st, if (out.isEmpty()) -1 else out.toByteArray().size.toLong()); if (out.isNotEmpty()) x.responseBody.write(out.toByteArray()); x.close()
+    }
+    web.start(); android.net.Network.github = "http://127.0.0.1:${web.address.port}"
+    fun until(s: Int, f: () -> Boolean): Boolean { val t = System.nanoTime(); while (!f() && System.nanoTime() - t < s * 1e9) Thread.sleep(20); return f() }
+    fun press(op: String, s: Int = 0): String? = try { Twitch.run(JSONObject().put("type", "twitch").put("op", op).put("seconds", s)); null } catch (e: Exception) { e.message }
+    fun wifi() = android.net.wifi.WifiManager.on
+    val d = File(System.getProperty("java.io.tmpdir"), "sdm-tw").apply { mkdirs() }; val W = android.net.wifi.WifiManager()
+    Twitch.start(object : Ctx(d) { override fun getSystemServiceName(c: Class<*>) = c.name; override fun getSystemService(n: String): Any = if (n == "wifi") W else android.net.ConnectivityManager() })
+    check(press("clip")?.contains("conecta tu cuenta") == true && asked.isEmpty() && !wifi(), "sin cuenta, dice qué hacer y no enciende nada", press("clip"))
+    Twitch.login("https://malo"); check(Twitch.status().optString("problem").contains("Client ID") && asked.isEmpty(), "algo que no es un ID no se manda")
+    Twitch.login("x".repeat(30)); check(until(8) { "no reconoce" in Twitch.status().optString("problem") }, "un ID equivocado, lo dice", Twitch.status())
+    Twitch.login(" $id "); check(until(8) { Twitch.status().has("code") }, "da el código para entrar", Twitch.status())
+    check(until(12) { Twitch.status().optString("login") == "Canal" } && !Twitch.status().has("code"), "y al aceptarlo en Twitch, entra", Twitch.status()); check("t1" !in Twitch.status().toString() && "r1" !in Twitch.status().toString(), "sin enseñar nunca el permiso")
+    check(asked.any { it.startsWith("POST /oauth2/device") && "clips%3Aedit" in it }, "pide solo los permisos que usa", asked.first { "device" in it }); check(until(9) { !wifi() }, "y apaga el wifi")
+    check(press("clip") == null && "POST /helix/clips?broadcaster_id=77 " in asked && Twitch.state("clip")?.label == "Clip guardado", "clip"); check(press("marker") == null && asked.last() == """POST /helix/streams/markers {"user_id":"77"}""", "marcador", asked.last())
+    check(press("ad", 90) == null && Twitch.state("ad")?.label == "Anuncio: 90 s", "anuncio", asked.last()); check(press("ad", 30)?.contains("cooldown") == true, "si Twitch no deja, dice por qué", press("ad", 30))
+    good = "otro"; slow = true; val two = (1..2).map { java.util.concurrent.CompletableFuture.supplyAsync { press("clip") } }.map { it.get() }
+    check(two.all { it == null } && asked.count { "refresh_token&" in it } == 1, "permiso caducado, con dos teclas a la vez: lo renueva una vez y siguen", two); slow = false
+    live = false; check(press("clip")?.contains("no estás en directo") == true, "sin directo, lo dice", press("clip")); live = true
+    val bar = { on: Boolean -> Obs.Bar(if (on) Obs.Timer("", 0, 0, false) else null, null, 60.0, 1.0, 0, 0.0, 6000, 0.0) }
+    Obs.bar = bar(true); check(until(8) { Twitch.viewers == 1234 } && wifi(), "en directo: espectadores, y el wifi encendido", Twitch.viewers); Thread.sleep(6500); check(wifi(), "y sigue encendido")
+    val t = System.nanoTime(); press("clip"); check((System.nanoTime() - t) / 1_000_000 < 300, "así el clip sale al momento (ms)", (System.nanoTime() - t) / 1_000_000)
+    refresh = "nada"; good = "nada"; check(press("clip")?.contains("vuelve a conectar") == true && !Twitch.ready, "si Twitch quita el permiso, pide entrar otra vez", Twitch.status()); check(until(14) { !wifi() } && Twitch.viewers == -1, "y se apaga el wifi")
+    good = "t9"; refresh = "r9"; polls = 0; Twitch.login(id); check(until(12) { Twitch.ready }, "y vuelve a entrar"); Twitch.logout(); check(until(6) { asked.last().startsWith("POST /oauth2/revoke") } && !Twitch.ready && Twitch.status().optString("login") == "", "al desconectarla, también lo anula en Twitch", asked.last())
+    if (bad > 0) System.exit(1)
 }
 fun teclas() {
     val out = java.io.PipedOutputStream(); val inp = java.io.PipedInputStream(out, 1 shl 20)
