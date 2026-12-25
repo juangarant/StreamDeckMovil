@@ -43,6 +43,7 @@ class MainActivity : Activity() {
         // SDM Escritorio (opcional): perfiles automáticos según la app que el ordenador tiene delante.
         AgentLink.onActive = { app, _ -> main.post { autoProfile(app) } }
         AgentLink.sounds = { local.soundFiles(cfg()) }
+        AgentLink.onData = { main.post { showSong(); refreshStates() } }
         AgentLink.start()
         updateWatch()
         editor = EditorServer(this, editorApi())
@@ -598,7 +599,10 @@ class MainActivity : Activity() {
             for (j in 0 until list.length()) apps.add(list.optString(j))
         }
         AgentLink.setWatch(apps.filter { it.isNotEmpty() })
+        AgentLink.setFollow(PcData.wanted(cfg()))
     }
+
+    private fun showSong() { view.cover = PcData.cover; view.paused = PcData.song?.playing == false }
 
     private fun autoProfile(app: String) { autoPage.next(view.page, profilePage(app))?.let { view.showPage(it) } }
 

@@ -24,9 +24,13 @@ mod install;
 #[cfg(relevo)]
 mod launcher;
 mod link;
+mod live;
 mod log;
+mod media;
 mod net;
+mod output;
 mod same;
+mod stats;
 mod system;
 mod tray;
 mod update;

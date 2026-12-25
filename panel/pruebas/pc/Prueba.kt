@@ -102,6 +102,7 @@ fun editor(port: Int) {
         override fun soundsChanged() { println("SONIDOS ${++n}") }
         // Como contesta SDM Escritorio en un Mac: sus aplicaciones y cuál es cada una de las teclas (null: no está).
         override fun pc(what: String): JSONObject {
+            if (what == "outputs") return JSONObject().put("ok", true).put("outputs", org.json.JSONArray(listOf("Altavoces del MacBook Pro", "Cascos", "Tele").mapIndexed { i, n -> JSONObject().put("id", "s$i").put("name", n).put("on", i == 0) }))
             val here = listOf("Calculadora", "Firefox", "Safari").map { JSONObject().put("id", "/Applications/$it.app").put("name", it) }; val same = JSONObject()
             val keys = Local(Ctx(d)).appKeys(JSONObject(cfg)); for (i in 0 until keys.length()) { val id = keys.getJSONObject(i).getString("app"); same.put(id, here.firstOrNull { it.getString("id") == id || it.getString("name") in keys.getJSONObject(i).getString("name") } ?: JSONObject.NULL) }
             return JSONObject().put("apps", org.json.JSONArray(here)).put("same", same)
@@ -285,6 +286,8 @@ fun junto() {
     repeat(10) { val t = System.nanoTime(); Obs.request(cfg, "ToggleInputMute", JSONObject().put("inputName", "Mic"), true); Obs.poke(); ch.poll(3, java.util.concurrent.TimeUnit.SECONDS)?.let { lat.add((it - t) / 1_000_000) }; Thread.sleep(250); ch.clear() }
     lat.sort(); check(lat.size == 10 && lat[5] < 60, "de pulsar a verlo (ms)", lat)
     check((AgentLink.request(JSONObject().put("t", "apps"))?.optJSONArray("apps")?.length() ?: 0) > 0, "lista de aplicaciones")
+    AgentLink.setFollow(PcData.wanted(JSONObject("""{"pages":[{"keys":[{"action":{"type":"system","op":"cpu"}},{"action":{"type":"system","op":"lock"}}]}]}"""))); for (i in 0 until 80) { if (PcData.state("cpu") != null) break; Thread.sleep(50) }
+    check(PcData.state("cpu")?.icon?.endsWith(" %") == true && PcData.state("song") == null, "la tecla del procesador enseña su uso", PcData.state("cpu")); AgentLink.setFollow(emptySet())
     // Teclas creadas en otro ordenador. «SDM Prueba» está instalada en este Linux (la pone pruebas.sh) y al abrirse crea un archivo.
     val seen = File("junto/abierta"); fun press(a: String): Boolean { seen.delete(); local.run(JSONObject(a), cfg, "down", "0:7"); repeat(60) { if (seen.exists()) return true; Thread.sleep(50) }; return false }
     check(press("""{"type":"app","app":"/Applications/SDM Prueba.app","name":"SDM Prueba"}"""), "una tecla creada en un Mac abre aquí la misma aplicación")

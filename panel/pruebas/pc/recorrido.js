@@ -61,6 +61,13 @@ const cortado = () => {
       await nueva('timer:countdown'); await p.waitForTimeout(200); await toca(chip(/^A$/)); await toca(chip('Rotulo')); k = await ultima(); ck(k.action.fin.data.sceneName === 'A' && k.action.obs_text === 'Rotulo', 'la cuenta atrás cambia de escena al acabar', JSON.stringify(k.action)); await entero('la cuenta atrás'); await cierra();
       await p.reload(); await p.waitForSelector('.key'); ck((await leer()).pages[0].keys.at(-1).action.fin.request === 'SetCurrentProgramScene', 'y al volver a abrir el editor, sigue ahí');
     });
+    await caso('el ordenador en una tecla', async () => {
+      await poner([{ name: 'Inicio', keys: [tecla(1)] }]); const chip = t => p.locator('#sheetBody .chip', { hasText: t }), nueva = async id => { await toca(p.locator('.slot').first()); await p.waitForTimeout(400); await elige(id); await p.waitForTimeout(300); }, ultima = async () => (await leer()).pages[0].keys.at(-1);
+      await nueva('system:output'); await toca(chip('Cascos')); await toca(chip('Altavoces')); let k = await ultima(); ck(JSON.stringify(k.action.outs) === JSON.stringify([{ id: 's1', name: 'Cascos' }, { id: 's0', name: 'Altavoces del MacBook Pro' }]), 'se eligen las salidas entre las que cambia', JSON.stringify(k.action)); await entero('las salidas');
+      await toca(chip('Cascos')); await toca(chip('Altavoces')); k = await ultima(); ck(!('outs' in k.action) && !(await p.locator('#tryBtn').isDisabled()), 'o ninguna, y pasa por todas', JSON.stringify(k.action)); await cierra();
+      await nueva('system:cpu'); k = await ultima(); ck(k.label === 'Procesador' && /^data:image/.test(k.image) && await p.locator('#tryBtn').isDisabled() && (await p.locator('#stage .num').innerText()) === '25 %', 'el procesador se ve con su número', JSON.stringify([k.label, k.action])); await entero('el procesador'); await cierra();
+      for (const id of ['system:mem', 'system:temp', 'system:song']) { await nueva(id); k = await ultima(); ck(k.action.op === id.slice(7) && await p.locator('#grid .todo').count() === 0, id + ' no necesita nada más', JSON.stringify(k.action)); await entero(id); await cierra(); }
+    });
     await caso('páginas hechas', async () => {
       await poner([{ name: 'Inicio', keys: [tecla(0)] }], { cols: 6, rows: 3 }); await toca('#pages .add'); await p.waitForTimeout(200); if (movil) { await toca('#pages .sel'); await p.waitForTimeout(400); await entero('la página vacía'); }
       await toca(p.locator((movil ? '#sheetBody' : '#side') + ' .chip', { hasText: 'Photoshop' })); await p.waitForTimeout(900); let c = await leer(), q = c.pages[1];

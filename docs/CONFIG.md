@@ -73,7 +73,7 @@ El móvil cambia al momento. Guarda siempre también la versión anterior, por s
 | `text` | `text` | Lo escribe (el ordenador tiene que tener el teclado en español de España) |
 | `app` | `app`, `name`, `en` | Abre una aplicación ▲. Vale para cualquier ordenador: se busca la equivalente. `en`: otra elegida a mano para un sistema, `{"mac": {"app": "…", "name": "…"}}` |
 | `url` | `url` | Abre una web `http(s)` ▲ |
-| `system` | `op`, `path` | `lock` bloquea el ordenador · `mic` silencia el micrófono ▲ · `folder` abre la carpeta `path` ▲ |
+| `system` | `op`, `path`, `outs` | `lock` bloquea el ordenador · `mic` silencia el micrófono ▲ · `folder` abre la carpeta `path` ▲ · `output` pasa a la siguiente salida de sonido de `outs` (`[{"id", "name"}]`; sin ella, de todas) ▲ · `song` enseña lo que suena y lo pausa ▲ · `cpu`, `mem` y `temp` enseñan cómo va el ordenador ▲ |
 | `sound` | `file`, `volume`, `stop` | Un sonido guardado en el móvil, por SDM Escritorio o, si no está, por OBS. `volume`: 0–1. `stop`: parar todos |
 | `page` | `to` | Va a otra página (1 = la primera de `pages`, contando las carpetas) o a la anterior (`"back"`) |
 | `folder` | `page` | Abre una carpeta (el número de su página) |

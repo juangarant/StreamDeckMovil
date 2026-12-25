@@ -33,6 +33,9 @@ object AgentLink {
     /** App que el ordenador tiene delante (para los perfiles automáticos): id y nombre. */
     var onActive: ((String, String) -> Unit)? = null
 
+    /** Ha llegado algo para las teclas que enseñan datos del ordenador (PcData). */
+    var onData: (() -> Unit)? = null
+
     private val lock = Any()
     private var writer: BufferedWriter? = null
     @Volatile private var current: Socket? = null
@@ -134,6 +137,7 @@ object AgentLink {
             Diag.log("SDM Escritorio conectado ($os, v$version, compilación $build)")
             Obs.poke() // la red del cable ya va: se busca OBS sin esperar a la siguiente vuelta
             send(watchMessage())
+            if (follow.isNotEmpty()) send(followMessage())
             thread(isDaemon = true) { sendSounds() }
             val inp = java.io.BufferedInputStream(s.getInputStream(), 32 * 1024)
             val buf = java.io.ByteArrayOutputStream()
@@ -143,6 +147,7 @@ object AgentLink {
                 when (m.optString("t")) {
                     "reply" -> waiting[m.optString("id")]?.offer(m)
                     "active" -> onActive?.invoke(m.optString("app"), m.optString("name"))
+                    else -> if (PcData.take(m)) onData?.invoke()
                 }
             }
         } catch (_: Throwable) { // también un mensaje imposible (miles de corchetes): se cierra y ya está
@@ -150,7 +155,7 @@ object AgentLink {
             if (mine) {
                 val gone = synchronized(lock) { (current === s).also { if (it) { connected = false; writer = null; current = null } } }
                 try { s.close() } catch (_: Exception) {}
-                if (gone) Diag.log("SDM Escritorio desconectado")
+                if (gone) { PcData.clear(); onData?.invoke(); Diag.log("SDM Escritorio desconectado") }
             }
         }
     }
@@ -201,6 +206,20 @@ object AgentLink {
         watch = apps
         if (connected) send(watchMessage())
     }
+
+    @Volatile private var follow: Set<String> = emptySet()
+
+    /** Qué datos del ordenador enseñan las teclas («media», «stats», «output»). Con ninguno, no mira nada. */
+    fun setFollow(what: Set<String>) {
+        if (follow == what) return
+        follow = what
+        if (connected) send(followMessage())
+    }
+
+    private fun followMessage() = JSONObject().put("t", "follow").also { m -> for (k in follow) m.put(k, true) }
+
+    /** Las primeras versiones de la app no saben hacer lo que piden algunas teclas. */
+    fun needs(min: Int) { if (connected && build in 1 until min) throw IllegalStateException("actualiza SDM Escritorio en el ordenador para usar esta tecla") }
 
     private fun watchMessage(): JSONObject {
         val apps = watch

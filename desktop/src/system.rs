@@ -249,56 +249,91 @@ fn win_mic_toggle() -> windows::core::Result<bool> {
     }
 }
 
-/// Micrófono en Mac, directamente con CoreAudio (con AppleScript tardaba 0,2 s). Se usa el silencio del
-/// propio micrófono; los que no lo tienen se silencian bajando su volumen a 0 y recordando el que había.
+/// CoreAudio, el sonido del Mac: lo justo para el micrófono (aquí) y la salida (output.rs).
 #[cfg(target_os = "macos")]
-mod mac_mic {
+pub mod core_audio {
+    use objc2::rc::Retained;
+    use objc2_foundation::NSString;
     use std::ffi::c_void;
     use std::ptr::null;
-    use std::sync::Mutex;
 
     #[repr(C)]
-    struct Address {
-        selector: u32,
-        scope: u32,
-        element: u32,
+    pub struct Address {
+        pub selector: u32,
+        pub scope: u32,
+        pub element: u32,
     }
 
     #[link(name = "CoreAudio", kind = "framework")]
     extern "C" {
         fn AudioObjectHasProperty(id: u32, a: *const Address) -> u8;
         fn AudioObjectIsPropertySettable(id: u32, a: *const Address, out: *mut u8) -> i32;
+        fn AudioObjectGetPropertyDataSize(id: u32, a: *const Address, qsize: u32, q: *const c_void, size: *mut u32) -> i32;
         fn AudioObjectGetPropertyData(id: u32, a: *const Address, qsize: u32, q: *const c_void, size: *mut u32, data: *mut c_void) -> i32;
         fn AudioObjectSetPropertyData(id: u32, a: *const Address, qsize: u32, q: *const c_void, size: u32, data: *const c_void) -> i32;
     }
 
-    const fn code(s: &[u8; 4]) -> u32 {
+    pub const fn code(s: &[u8; 4]) -> u32 {
         u32::from_be_bytes(*s)
     }
-    const SYSTEM: u32 = 1;
-    const GLOBAL: u32 = code(b"glob");
-    const INPUT: u32 = code(b"inpt");
-    const DEFAULT_INPUT: u32 = code(b"dIn ");
-    const MUTE: u32 = code(b"mute");
-    const VOLUME: u32 = code(b"volm");
+    pub const SYSTEM: u32 = 1;
+    pub const GLOBAL: u32 = code(b"glob");
 
-    fn get<T: Default>(id: u32, a: &Address) -> Option<T> {
+    pub fn get<T: Default>(id: u32, a: &Address) -> Option<T> {
         let mut v = T::default();
         let mut size = std::mem::size_of::<T>() as u32;
         let r = unsafe { AudioObjectGetPropertyData(id, a, 0, null(), &mut size, &mut v as *mut T as *mut c_void) };
         (r == 0).then_some(v)
     }
 
-    fn set<T>(id: u32, a: &Address, v: T) -> bool {
+    pub fn set<T>(id: u32, a: &Address, v: T) -> bool {
         unsafe { AudioObjectSetPropertyData(id, a, 0, null(), std::mem::size_of::<T>() as u32, &v as *const T as *const c_void) == 0 }
     }
+
+    /// Lista de números (aparatos, canales).
+    pub fn list(id: u32, a: &Address) -> Vec<u32> {
+        let mut size = 0u32;
+        if unsafe { AudioObjectGetPropertyDataSize(id, a, 0, null(), &mut size) } != 0 {
+            return Vec::new();
+        }
+        let mut v = vec![0u32; size as usize / 4];
+        size = v.len() as u32 * 4;
+        if v.is_empty() || unsafe { AudioObjectGetPropertyData(id, a, 0, null(), &mut size, v.as_mut_ptr() as *mut c_void) } != 0 {
+            return Vec::new();
+        }
+        v.truncate(size as usize / 4);
+        v
+    }
+
+    /// Un texto (nombre o código del aparato). El sistema lo da ya «prestado» y hay que soltarlo: lo hace Retained.
+    pub fn text(id: u32, a: &Address) -> Option<String> {
+        let p = get::<usize>(id, a).filter(|p| *p != 0)?;
+        Some(unsafe { Retained::from_raw(p as *mut NSString) }?.to_string())
+    }
+
+    pub fn settable(id: u32, a: &Address) -> bool {
+        let mut can = 0u8;
+        unsafe { AudioObjectHasProperty(id, a) != 0 && AudioObjectIsPropertySettable(id, a, &mut can) == 0 && can != 0 }
+    }
+}
+
+/// Micrófono en Mac, directamente con CoreAudio (con AppleScript tardaba 0,2 s). Se usa el silencio del
+/// propio micrófono; los que no lo tienen se silencian bajando su volumen a 0 y recordando el que había.
+#[cfg(target_os = "macos")]
+mod mac_mic {
+    use super::core_audio::{code, get, set, settable, Address, GLOBAL, SYSTEM};
+    use std::sync::Mutex;
+
+    const INPUT: u32 = code(b"inpt");
+    const DEFAULT_INPUT: u32 = code(b"dIn ");
+    const MUTE: u32 = code(b"mute");
+    const VOLUME: u32 = code(b"volm");
 
     /// Mandos que se pueden cambiar: el general (0) o, si no hay, el de cada canal.
     fn controls(id: u32, selector: u32) -> Vec<Address> {
         let usable = |element: u32| {
             let a = Address { selector, scope: INPUT, element };
-            let mut can = 0u8;
-            (unsafe { AudioObjectHasProperty(id, &a) != 0 && AudioObjectIsPropertySettable(id, &a, &mut can) == 0 } && can != 0).then_some(a)
+            settable(id, &a).then_some(a)
         };
         match usable(0) {
             Some(a) => vec![a],

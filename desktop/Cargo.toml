@@ -43,6 +43,12 @@ windows = { version = "0.61", features = [
     "Win32_UI_Accessibility",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_System_SystemInformation",
+    "Media_Control",
+    "Foundation_Collections",
+    "Storage_Streams",
 ] }
 
 [target.'cfg(unix)'.dependencies]
@@ -50,7 +56,7 @@ libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSObject", "NSProcessInfo", "NSFileManager", "NSNotification", "NSDictionary", "NSGeometry", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSObject", "NSProcessInfo", "NSFileManager", "NSNotification", "NSDistributedNotificationCenter", "NSDictionary", "NSGeometry", "objc2-core-foundation"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSMenu", "NSMenuItem", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSRunningApplication", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSColorSpace", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -129,6 +129,7 @@ impl Drop for Session {
         }
         if self.connected {
             crate::active::set_watch(false, std::iter::empty());
+            crate::live::follow(Default::default());
             set_connected(false);
             if let Ok(mut b) = BRIDGES.lock() {
                 for (_, s) in b.drain(..) {
@@ -278,6 +279,11 @@ fn handle(v: Value) {
             let apps = v["apps"].as_array().map(Vec::as_slice).unwrap_or(&[]);
             crate::active::set_watch(v["on"].as_bool().unwrap_or(false), apps.iter().filter_map(|a| a.as_str()));
         }
+        // Teclas con datos del ordenador: se mandan mientras haya alguna.
+        "follow" => {
+            let on = |k: &str| v[k].as_bool().unwrap_or(false);
+            crate::live::follow(crate::live::Want { stats: on("stats"), media: on("media"), output: on("output") });
+        }
         "stop_sounds" => {
             #[cfg(feature = "audio")]
             crate::audio::stop();
@@ -295,7 +301,7 @@ fn handle(v: Value) {
                 }
             });
         }
-        "apps" | "open" | "url" | "folder" | "sound" | "mic" | "recent" => {
+        "apps" | "open" | "url" | "folder" | "sound" | "mic" | "recent" | "outputs" | "output" => {
             std::thread::spawn(move || {
                 let body = match t.as_str() {
                     "apps" => crate::apps::list(v["keys"].as_array().map(Vec::as_slice).unwrap_or(&[])),
@@ -305,6 +311,11 @@ fn handle(v: Value) {
                     "folder" => result(crate::system::open_folder(v["path"].as_str().unwrap_or(""))),
                     "mic" => match crate::system::mic_toggle() {
                         Ok(m) => json!({ "ok": true, "muted": m }),
+                        Err(e) => json!({ "error": e }),
+                    },
+                    "outputs" => crate::output::list(),
+                    "output" => match crate::output::switch(v["outs"].as_array().map(Vec::as_slice).unwrap_or(&[])) {
+                        Ok(name) => json!({ "ok": true, "name": name }),
                         Err(e) => json!({ "error": e }),
                     },
                     "sound" => {

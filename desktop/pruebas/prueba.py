@@ -70,7 +70,7 @@ class Phone:
     """El otro extremo de la conexión de la app (puerto 7881)."""
     def __init__(self):
         self.srv = socket.socket(); self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.srv.bind((PHONE, 7881)); self.srv.listen(4); self.c = None; self.id = 0
+        self.srv.bind((PHONE, 7881)); self.srv.listen(4); self.c = None; self.id = 0; self.data = []
         threading.Thread(target=self.beat, daemon=True).start()
     def beat(self):  # el móvil de verdad manda un «ping» cada 10 s
         while True:
@@ -81,16 +81,17 @@ class Phone:
         self.srv.settimeout(timeout); c, _ = self.srv.accept(); c.settimeout(20); c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.c, self.f, self.waiting, self.active, self.pongs = c, c.makefile("rb"), {}, [], threading.Semaphore(0)
         hello = json.loads(self.f.readline()); self.send(t="watch", on=False)
-        threading.Thread(target=self.read, args=(self.f, self.waiting, self.active, self.pongs), daemon=True).start()
+        threading.Thread(target=self.read, args=(self.f, self.waiting, self.active, self.pongs, self.data), daemon=True).start()
         return hello
     @staticmethod
-    def read(f, waiting, active, pongs):
+    def read(f, waiting, active, pongs, data):
         try:
             for l in f:
                 m = json.loads(l)
                 if m["t"] == "reply": waiting[m["id"]] = m
                 elif m["t"] == "active": active.append((time.perf_counter(), m))
                 elif m["t"] == "pong": pongs.release()
+                else: data.append(m)
         except Exception: pass
     def send(self, **m): self.c.sendall((json.dumps(m) + "\n").encode())
     def ask(self, timeout=15, **m):
@@ -99,6 +100,13 @@ class Phone:
             if time.perf_counter() - t > timeout: return {"error": "sin respuesta"}, (time.perf_counter() - t) * 1000
             time.sleep(0.0005)
         return w.pop(k), (time.perf_counter() - t) * 1000
+    def wait_data(self, t, want=lambda m: True, timeout=8):
+        """El primer dato de ese tipo que cumpla «want» (o None)."""
+        end = time.perf_counter() + timeout
+        while time.perf_counter() < end:
+            for m in list(self.data):
+                if m["t"] == t and want(m): return m
+            time.sleep(0.01)
     def wait_active(self, since, want=None, timeout=12):
         t = time.perf_counter()
         while time.perf_counter() - t < timeout:
@@ -286,6 +294,55 @@ print("— Micrófono")
 a, ms = ph.ask(t="mic"); b, _ = ph.ask(t="mic")
 if SYS == "mac": check(a.get("ok") and b.get("ok") and a["muted"] != b["muted"], "silencia y vuelve a activar", [a, b]); measure("silenciar el micrófono (ms)", f"{ms:.0f}", 100)
 else: print("  · en esta máquina:", a, b)
+
+print("— Datos del ordenador en las teclas")
+import base64
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+time.sleep(1.5); check(not ph.data, "sin teclas que los enseñen, no manda nada", ph.data[:3])
+t = time.perf_counter(); ph.send(t="follow", stats=True, media=True, output=True); s = ph.wait_data("stats")
+check(s is not None and 0 <= s.get("cpu", -1) <= 100 and 5 <= s.get("mem", -1) <= 100, "procesador y memoria", s); measure("en llegar (ms)", f"{(time.perf_counter() - t) * 1000:.0f}", 2500)
+if SYS == "mac": check(s and 0 <= s.get("heat", -1) <= 3, "y si está caliente", s)
+work = [subprocess.Popen([sys.executable, "-c", "import time; e = time.time() + 7\nwhile time.time() < e: pass"]) for _ in range(os.cpu_count())]
+check(ph.wait_data("stats", lambda m: m.get("cpu", 0) >= 85, 8) is not None, "con todos los núcleos trabajando, se nota", [m.get("cpu") for m in ph.data if m["t"] == "stats"]); [w.wait() for w in work]
+o, ms = ph.ask(t="outputs"); outs = o.get("outputs", []); now = ph.wait_data("output"); print("  · salidas de sonido:", outs)
+check(o.get("ok") is True and now is not None and sum(x["on"] for x in outs) == (1 if outs else 0) and (not outs or now["name"] == next(x["name"] for x in outs if x["on"])), "las salidas de sonido y cuál está puesta", (o, now))
+r, ms = ph.ask(t="output", outs=[]); check((r.get("ok") is True) if outs else "error" in r, "pasa a la siguiente", r)
+if len(outs) > 1:
+    check(ph.wait_data("output", lambda m: m["name"] == r["name"] != now["name"]) is not None, "y se ve en la tecla", r); measure("cambiar de salida (ms)", f"{ms:.0f}", 500)
+    back = next(x for x in outs if x["on"]); r = ph.ask(t="output", outs=[{"id": back["id"], "name": back["name"]}])[0]; check(r.get("name") == back["name"], "y vuelve a la de antes", r)
+r = ph.ask(t="output", outs=[{"id": "no", "name": "No existe"}])[0]; check("error" in r, "si no está conectada, lo dice", r)
+def song(title, playing, artist="Rick Astley", timeout=8): return ph.wait_data("media", lambda m: m["title"] == title and m["playing"] == playing and m["artist"] == artist, timeout)
+if SYS == "mac":  # como avisan Spotify y Música
+    def tell(name, **info):
+        js = "ObjC.import('Foundation'); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately(%s, $(), $(%s), true); delay(0.2)" % (json.dumps(name), json.dumps(info))
+        sh("osascript", "-l", "JavaScript", "-e", js)
+    SPOT, RICK = "com.spotify.client.PlaybackStateChanged", {"Name": "Never Gonna «Give» You Up ñ", "Artist": "Rick Astley", "Track ID": "spotify:track:4uLU6hMCjMI75M1A2tKUQC"}
+    t = time.perf_counter(); tell(SPOT, **RICK, **{"Player State": "Playing"}); m = song(RICK["Name"], True); check(m is not None, "lo que suena en Spotify", [x for x in ph.data if x["t"] == "media"])
+    c = ph.wait_data("cover", timeout=9); print("  · su carátula:", c and (c["id"], len(c["data"])))
+    tell("com.apple.Music.playerInfo", Name="Otra", Artist="Rick Astley", **{"Player State": "Paused"}); time.sleep(0.5); check(song("Otra", False, timeout=0.2) is None, "Música en pausa no tapa a Spotify sonando")
+    tell(SPOT, **RICK, **{"Player State": "Paused"}); check(song(RICK["Name"], False) is not None, "y al pausar")
+    try: found = json.loads(sh("curl", "-fsS", "--max-time", "10", "https://itunes.apple.com/search?term=rick+astley+never+gonna&entity=song&limit=1"))["results"][0]["trackId"]
+    except Exception: found = None
+    tell("com.apple.Music.playerInfo", Name="La de Música", Artist="Rick Astley", **{"Player State": "Playing", "Store URL": f"itmss://itunes.com/album?p=1&i={found}"}); m = song("La de Música", True); check(m is not None, "lo que suena en Música")
+    c = m and ph.wait_data("cover", lambda x: x["id"] == m["id"], 9); print("  · su carátula:", found, c and len(c["data"]))
+if SYS == "windows":  # un reproductor de verdad, con sus mandos de Windows
+    class Pic(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_GET(self): self.send_response(200); self.send_header("Content-Type", "image/png"); self.send_header("Content-Length", str(len(PNG))); self.end_headers(); self.wfile.write(PNG)
+    pic = ThreadingHTTPServer(("127.0.0.1", 0), Pic); threading.Thread(target=pic.serve_forever, daemon=True).start()
+    ps = HOME.parent / "sdm-suena.ps1"; ps.write_text("""$ErrorActionPreference = 'Stop'
+[Windows.Media.Playback.MediaPlayer,Windows.Media.Playback,ContentType=WindowsRuntime] | Out-Null
+[Windows.Storage.Streams.RandomAccessStreamReference,Windows.Storage.Streams,ContentType=WindowsRuntime] | Out-Null
+$p = [Windows.Media.Playback.MediaPlayer]::new(); $p.CommandManager.IsEnabled = $false
+$s = $p.SystemMediaTransportControls; $s.IsEnabled = $true; $s.IsPlayEnabled = $true; $s.IsPauseEnabled = $true
+$u = $s.DisplayUpdater; $u.Type = 'Music'; $u.MusicProperties.Title = 'Never Gonna'; $u.MusicProperties.Artist = 'Rick Astley'
+$u.Thumbnail = [Windows.Storage.Streams.RandomAccessStreamReference]::CreateFromUri([Uri]'http://127.0.0.1:%d/c.png')
+$u.Update(); $s.PlaybackStatus = 'Playing'; 'suena'; Start-Sleep 9; $s.PlaybackStatus = 'Paused'; 'pausa'; Start-Sleep 4
+""" % pic.server_port, encoding="utf-8-sig")
+    pl = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    m = song("Never Gonna", True, timeout=20); c = m and ph.wait_data("cover", lambda x: x["id"] == m["id"], 6); paused = song("Never Gonna", False, timeout=15); out = pl.communicate(timeout=30)[0]; ps.unlink()
+    check(m is not None, "lo que suena en cualquier programa", out.strip()[-900:]); check(c is not None, "con su carátula", c and len(c["data"])); check(paused is not None, "y al pausar")
+ph.send(t="follow"); time.sleep(1.5); ph.data.clear(); time.sleep(3); check(not ph.data, "sin esas teclas, deja de mandar", ph.data[:3])
 
 print("— Puente con OBS")
 OBS = socket.create_server(("127.0.0.1", 0)); PORT = OBS.getsockname()[1]

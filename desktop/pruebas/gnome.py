@@ -29,6 +29,38 @@ def ready():
     try: return js("1") == 1
     except GLib.Error: return False
 
+print("— Lo que suena y por dónde")
+# Un reproductor de mentira, como los de verdad (MPRIS), y un «pactl» de mentira si no hay uno.
+import base64, tempfile, urllib.parse
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+pic = os.path.join(tempfile.mkdtemp(), "carátula 1.png"); open(pic, "wb").write(PNG)
+XML = "<node><interface name='org.mpris.MediaPlayer2.Player'><property name='PlaybackStatus' type='s' access='read'/><property name='Metadata' type='a{sv}' access='read'/></interface></node>"
+play = {"status": "Playing", "title": "Canción ñ", "art": "file://" + urllib.parse.quote(pic)}
+def prop(c, who, path, iface, name):
+    if name == "PlaybackStatus": return GLib.Variant("s", play["status"])
+    return GLib.Variant("a{sv}", {"xesam:title": GLib.Variant("s", play["title"]), "xesam:artist": GLib.Variant("as", ["Uno", "Dos"]), "mpris:artUrl": GLib.Variant("s", play["art"])})
+def player():
+    ctx = GLib.MainContext(); ctx.push_thread_default(); own = Gio.DBusConnection.new_for_address_sync(os.environ["DBUS_SESSION_BUS_ADDRESS"], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+    own.register_object("/org/mpris/MediaPlayer2", Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], None, prop, None)
+    own.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", GLib.Variant("(su)", ("org.mpris.MediaPlayer2.prueba", 0)), None, 0, 5000, None); GLib.MainLoop(ctx).run()
+threading.Thread(target=player, daemon=True).start()
+if not os.path.exists("/usr/bin/pactl"):
+    d = tempfile.mkdtemp(); f = os.path.join(d, "pactl"); open(os.path.join(d, "puesta"), "w").write("altavoces")
+    open(f, "w").write(f"""#!/bin/sh
+case "$1" in get-default-sink) cat {d}/puesta;; set-default-sink) printf %s "$2" > {d}/puesta;; list) printf 'Sink #1\\n\\tName: altavoces\\n\\tDescription: Altavoces de casa\\nSink #2\\n\\tName: cascos\\n\\tDescription: Cascos\\n';; esac
+"""); os.chmod(f, 0o755); os.environ["PATH"] = d + ":" + os.environ["PATH"]
+    sh("pkill", "-x", "sdm-escritorio"); time.sleep(0.5); start(); ph.accept(30)
+ph.data.clear(); ph.send(t="follow", media=True, output=True)
+song = lambda **w: ph.wait_data("media", lambda m: all(m[k] == v for k, v in w.items()))
+m = song(title="Canción ñ", artist="Uno, Dos", playing=True); check(m is not None, "lo que suena en cualquier programa", ph.data[:4])
+c = m and ph.wait_data("cover", lambda x: x["id"] == m["id"]); check(c is not None and base64.b64decode(c["data"]) == PNG, "con su carátula", c)
+play["status"] = "Paused"; check(song(title="Canción ñ", playing=False) is not None, "al pausar")
+play.update(status="Playing", title="Otra", art="file:///etc/passwd"); m = song(title="Otra", playing=True); check(m is not None, "al cambiar de canción")
+check(m and ph.wait_data("cover", lambda x: x["id"] == m["id"], 2) is None, "algo que no es una imagen no se manda"); play["status"] = "Stopped"; check(song(title="") is not None, "y al parar")
+if not os.path.exists("/usr/bin/pactl"):
+    r = ph.ask(t="output", outs=[])[0]; check(r.get("name") == "Cascos" and ph.wait_data("output", lambda m: m["name"] == "Cascos") is not None, "cambia de salida de sonido", (r, ph.data[-3:]))
+ph.send(t="follow")
+
 print("— GNOME")
 check(wait(lambda: "Instalada la extensión" in logtext()), "la app instala su extensión")
 shell = subprocess.Popen(["gnome-shell", "--headless", "--wayland", "--no-x11", "--unsafe-mode", "--virtual-monitor", "1280x800"], stdout=open("gnome-shell.log", "w"), stderr=subprocess.STDOUT)

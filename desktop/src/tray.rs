@@ -368,7 +368,7 @@ mod imp {
         NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBitmapFormat, NSBitmapImageRep, NSColorSpace, NSDeviceRGBColorSpace,
         NSImage, NSMenu, NSMenuItem, NSRunningApplication, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
     };
-    use objc2_foundation::{NSActivityOptions, NSNotification, NSProcessInfo, NSSize, NSString};
+    use objc2_foundation::{NSDistributedNotificationCenter, NSNotificationSuspensionBehavior, NSActivityOptions, NSNotification, NSProcessInfo, NSSize, NSString};
     use std::cell::{Cell, RefCell};
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -424,6 +424,12 @@ mod imp {
                 if let Some(app) = app.and_then(|a| a.downcast::<NSRunningApplication>().ok()) {
                     crate::active::front(&app);
                 }
+            }
+            #[unsafe(method(suena:))]
+            fn suena(&self, aviso: &NSNotification) {
+                let Some(info) = aviso.userInfo() else { return };
+                let field = |k: &str| info.objectForKey(&NSString::from_str(k)).and_then(|v| v.downcast::<NSString>().ok()).map(|s| s.to_string()).unwrap_or_default();
+                crate::media::heard(aviso.name().to_string().starts_with("com.spotify"), field);
             }
         }
 
@@ -564,6 +570,18 @@ mod imp {
             let center = NSWorkspace::sharedWorkspace().notificationCenter();
             center.addObserver_selector_name_object(&target, sel!(appActiva:), Some(NSWorkspaceDidActivateApplicationNotification), None);
             center.addObserver_selector_name_object(&target, sel!(despierta:), Some(NSWorkspaceDidWakeNotification), None);
+        }
+        // Spotify y Música avisan a todos de cada canción. «En el acto»: si no, macOS los guarda hasta tener la app delante.
+        for from in ["com.spotify.client.PlaybackStateChanged", "com.apple.Music.playerInfo"] {
+            unsafe {
+                NSDistributedNotificationCenter::defaultCenter().addObserver_selector_name_object_suspensionBehavior(
+                    &target,
+                    sel!(suena:),
+                    Some(&NSString::from_str(from)),
+                    None,
+                    NSNotificationSuspensionBehavior::DeliverImmediately,
+                );
+            }
         }
         if let Some(app) = NSWorkspace::sharedWorkspace().frontmostApplication() {
             crate::active::front(&app);

@@ -76,6 +76,11 @@ class DeckView(ctx: Context) : View(ctx) {
     /** Miniaturas en vivo de las escenas de OBS (por nombre de escena) y nivel de audio (0..1) por fuente. */
     var thumbs: Map<String, Bitmap> = emptyMap()
     var levels: Map<String, Float> = emptyMap()
+    /** Carátula de lo que suena en el ordenador, y si está en pausa. */
+    var cover: Bitmap? = null
+        set(v) { if (field !== v) { field = v; invalidate() } }
+    var paused = false
+        set(v) { if (field != v) { field = v; invalidate() } }
     /** ¿Esta tecla necesita mantenerse pulsada para confirmar? (p. ej. terminar el directo) */
     var needsConfirm: ((Int, Key) -> Boolean)? = null
     /** Salvapantallas: pantalla oscura con la hora; el primer toque solo despierta. */
@@ -225,6 +230,8 @@ class DeckView(ctx: Context) : View(ctx) {
         /** La escena a la que cambia (para su miniatura) o el audio que silencia (para su medidor). */
         val scene = obs?.takeIf { it.optString("request") == "SetCurrentProgramScene" }?.optJSONObject("data")?.optString("sceneName")
         val input = obs?.takeIf { it.optString("request") in setOf("ToggleInputMute", "VolumeSlider") }?.optJSONObject("data")?.optString("inputName")
+        /** Enseña lo que suena en el ordenador. */
+        val song = PcData.opOf(k.action) == "song"
         val slider = obs != null && obs.optString("request") == "VolumeSlider"
         /** Su color, a oscuras (la base), con más luz (encendida) y con mucha (pulsada). */
         val dim = blend(k.color, Color.BLACK, 0.62f)
@@ -623,7 +630,7 @@ class DeckView(ctx: Context) : View(ctx) {
     private fun drawKey(canvas: Canvas, k: Key, look: Look, now: Long) {
         val st = states[look.id]
         val on = st != null && st.on
-        val thumb = look.scene?.let { thumbs[it] }
+        val thumb = if (look.song) cover else look.scene?.let { thumbs[it] }
         val m = mold(r.width(), r.height())
         // Encendida (grabando, en directo, escena en emisión…): la luz se sale de la tecla. Las escenas con miniatura, en rojo, como el «programa» de OBS.
         if (on) {
@@ -641,7 +648,7 @@ class DeckView(ctx: Context) : View(ctx) {
             canvas.translate(0f, LIP * dp * t)
             val s = 1f - 0.035f * t; canvas.scale(s, s, r.centerX(), r.centerY())
         }
-        if (thumb != null) drawThumb(canvas, thumb, m)
+        if (thumb != null) { drawThumb(canvas, thumb, m); if (look.song && paused) drawPause(canvas, m) }
         else {
             fill.color = if (t > 0f) blend(if (on) look.warm else k.color, look.lit, t) else if (on) look.warm else k.color
             canvas.drawRoundRect(r, radius, radius, fill)
@@ -717,6 +724,18 @@ class DeckView(ctx: Context) : View(ctx) {
         canvas.drawBitmap(b, null, dst, bmpPaint)
         canvas.drawRect(r, m.shade)
         canvas.restore()
+    }
+
+    /** La música está en pausa: la carátula se apaga y lleva las dos barras. */
+    private fun drawPause(canvas: Canvas, m: Mold) {
+        canvas.save()
+        canvas.clipPath(m.outline)
+        fill.color = 0x73000000; canvas.drawRect(r, fill)
+        canvas.restore()
+        val s = minOf(r.width(), r.height()) * 0.11f
+        val y = r.top + r.height() * 0.38f
+        fill.color = Color.WHITE
+        for (x in floatArrayOf(-1.25f, 0.45f)) { dst.set(r.centerX() + x * s, y - s * 1.2f, r.centerX() + (x + 0.8f) * s, y + s * 1.2f); canvas.drawRoundRect(dst, s * 0.2f, s * 0.2f, fill) }
     }
 
     /** Medidor del audio, como el de una mesa de mezclas: diez luces en el lateral de la tecla, del verde al rojo. */

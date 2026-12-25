@@ -260,6 +260,9 @@ class Local(private val ctx: Context) {
             "command" -> throw IllegalStateException("esta tecla es antigua: cámbiala por «Aplicación» en el editor")
             "system" -> when (a.optString("op")) {
                 "mic" -> AgentLink.must(JSONObject().put("t", "mic"))
+                "output" -> { AgentLink.needs(42); AgentLink.must(JSONObject().put("t", "output").put("outs", a.optJSONArray("outs") ?: org.json.JSONArray())) }
+                "song" -> HidOut.media("play_pause")
+                "cpu", "mem", "temp" -> {} // solo enseñan
                 "folder" -> AgentLink.must(JSONObject().put("t", "folder").put("path", a.optString("path")))
                 // Bloquear: con el teclado USB, el atajo de cada sistema (no necesita la app).
                 "lock" -> HidOut.hotkey(when (system(cfg)) { "mac" -> "ctrl+cmd+q"; "linux" -> "super+l"; else -> "win+l" })
@@ -366,6 +369,7 @@ class Local(private val ctx: Context) {
                 when (a.optString("type")) {
                     "counter" -> out[id] = KeyState(false, null, counter(idOf(a, id)).toString())
                     "clock" -> out[id] = KeyState(false, null, hhmm)
+                    "system" -> PcData.opOf(a)?.let { PcData.state(it) }?.let { out[id] = it }
                     "timer" -> {
                         val t = tms[idOf(a, id)]
                         val on = t?.since != null

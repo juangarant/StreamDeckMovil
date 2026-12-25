@@ -172,6 +172,7 @@ class EditorServer(private val ctx: Context, private val api: Api) {
                 reply(sock, 200, json("ok", true))
             }
             method == "GET" && path == "/api/pc/apps" -> reply(sock, 200, api.pc("apps").toString().toByteArray())
+            method == "GET" && path == "/api/pc/outputs" -> reply(sock, 200, api.pc("outputs").toString().toByteArray())
             method == "GET" && path == "/api/pc/recent" -> reply(sock, 200, api.pc("recent").toString().toByteArray())
             method == "GET" && path == "/api/wifi" -> reply(sock, 200, api.wifi().toString().toByteArray())
             method == "POST" && path == "/api/update" -> {
