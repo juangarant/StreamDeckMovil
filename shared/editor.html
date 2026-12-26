@@ -13,7 +13,7 @@ html { touch-action: manipulation; } /* sin zoom con doble toque */
 :root {
   --bg: #0e1118; --card: #171c28; --card2: #232a3a; --line: #2c3447; --text: #eef1f8; --muted: #9ba5ba;
   --accent: #8ab6ff; --fill: #2f6feb; --tint: rgba(110,165,255,.17); --red: #ff8378; --green: #3ecf7a; --amber: #f2b33d;
-  --deck: #0b0d11; --slot: #141821; --shadow: 0 18px 50px rgba(0,0,0,.5); color-scheme: dark;
+  --deck: #0b0d11; --mesa: #171e2d; --slot: #141821; --shadow: 0 18px 50px rgba(0,0,0,.5); color-scheme: dark;
   --esq: 0px; /* la curva de las esquinas de la pantalla del móvil: lo que hay en ellas se aparta */
 }
 @media (prefers-color-scheme: light) {
@@ -26,7 +26,7 @@ html { touch-action: manipulation; } /* sin zoom con doble toque */
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
 body { display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 400 15px/1.4 SDM, system-ui, sans-serif; font-synthesis: none; }
-.app, .app body { background: var(--deck); }
+.app, .app body { background: var(--mesa); }
 .app body *:not(input):not(textarea) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
 input, textarea, select { font: inherit; color: inherit; }
@@ -71,11 +71,13 @@ header { display: flex; align-items: center; gap: 2px; height: 48px; padding: 0 
 
 /* ---------- El panel */
 main { flex: 1; min-height: 0; position: relative; }
-.table { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 0 12px 8px; }
+.table { touch-action: none; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 0 12px 8px; }
 .app .table { --m: max(0px, calc(var(--esq) * .3 - 12px)); padding: 0 var(--m) var(--m); justify-content: flex-start; }
-.deck { position: relative; flex: none; background: var(--deck); border-radius: calc(var(--u) * 22px); }
+/* Editando, el panel es una mesa de trabajo: fondo de puntos en vez de negro, las teclas sueltas (algo más pequeñas y con su
+   asa para arrastrarlas) y los huecos marcados con rayas. */
+.deck { position: relative; flex: none; background: radial-gradient(circle, #34415c calc(var(--u) * 1px), transparent calc(var(--u) * 1.6px)) 0 0 / calc(var(--u) * 14px) calc(var(--u) * 14px), var(--mesa); border-radius: calc(var(--u) * 22px); }
 .grid { position: absolute; inset: 0; display: grid; gap: calc(var(--u) * 8px); padding: calc(var(--u) * 8px); }
-.deck.infolder { background: #1a1f2a; }
+.deck.infolder { background-color: #212940; }
 .key {
   position: relative; border-radius: calc(var(--u) * 14px); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none;
   background: radial-gradient(75% 85% at 50% 42%, rgba(255,255,255,.22), rgba(255,255,255,.155) 20%, rgba(255,255,255,.07) 40%, rgba(255,255,255,.02) 55%, rgba(255,255,255,0) 67%, rgba(0,0,0,.06) 85%, rgba(0,0,0,.2) 118%), var(--c);
@@ -92,14 +94,17 @@ main { flex: 1; min-height: 0; position: relative; }
 .key .minis { position: absolute; left: 50%; transform: translate(-50%, -50%); aspect-ratio: 1; border-radius: 22%; background: rgba(255,255,255,.28); display: grid; grid: repeat(3, 1fr) / repeat(3, 1fr); gap: 5%; padding: 7%; }
 .minis i { border-radius: 26%; background: var(--c); }
 .key .todo { position: absolute; top: calc(var(--u) * 7px); right: calc(var(--u) * 7px); width: calc(var(--u) * 10px); height: calc(var(--u) * 10px); border-radius: 50%; background: #f2b33d; box-shadow: 0 0 0 calc(var(--u) * 2px) rgba(0,0,0,.45); }
-.grid .key { transition: transform .16s cubic-bezier(.2,.8,.2,1); }
+.grid .key { scale: .94; transition: transform .16s cubic-bezier(.2,.8,.2,1), scale .16s cubic-bezier(.2,.8,.2,1); }
+.opening .key { animation: loosen .32s cubic-bezier(.2,.8,.2,1) backwards; }
+@keyframes loosen { from { scale: 1; } }
+.key .grip { position: absolute; top: calc(var(--u) * 9px); left: calc(var(--u) * 9px); width: calc(var(--u) * 10px); height: calc(var(--u) * 15px); opacity: .6; pointer-events: none; background: radial-gradient(circle closest-side, currentColor 52%, transparent 68%) 0 0 / calc(var(--u) * 5px) calc(var(--u) * 5px); }
 .grid .key:active:not(.lifted) { transform: translateY(calc(var(--u) * 1.5px)); filter: brightness(.9); transition: none; }
-.grid .key.lifted { z-index: 10; cursor: grabbing; transition: none; filter: drop-shadow(0 14px 22px rgba(0,0,0,.6)); }
+.grid .key.lifted { scale: 1; z-index: 10; cursor: grabbing; transition: none; filter: drop-shadow(0 14px 22px rgba(0,0,0,.6)); }
 .grid .key.editing { outline: calc(var(--u) * 3px) solid #fff; outline-offset: calc(var(--u) * 2px); }
-.slot { border-radius: calc(var(--u) * 14px); background: var(--slot); display: grid; place-items: center; color: #3c4559; transition: background .15s, color .15s; }
+.slot { border-radius: calc(var(--u) * 14px); background: rgba(255,255,255,.025); border: max(1px, calc(var(--u) * 1.5px)) dashed #3d4a66; scale: .94; display: grid; place-items: center; color: #7685a6; transition: background .15s, color .15s; }
 .slot .i { width: calc(var(--u) * 22px); height: calc(var(--u) * 22px); }
-.slot:hover { background: #1d2330; color: #9ba5ba; }
-.infolder .slot { background: #222836; color: #4b5570; }
+.slot:hover { background: rgba(255,255,255,.07); color: #b4c0d8; }
+.infolder .slot { border-color: #4d5b7c; }
 .drop { border-radius: calc(var(--u) * 14px); border: 2px solid #8ab6ff; background: rgba(110,165,255,.22); pointer-events: none; z-index: 5; }
 .drop.bad { border-color: #ff8378; background: rgba(255,90,80,.2); }
 @keyframes shake { 0%,100% { transform: translateX(0) } 25% { transform: translateX(-6px) } 75% { transform: translateX(6px) } }
@@ -762,7 +767,8 @@ async function pull(ok = () => true) {
 async function load() {
   const c = await api("GET", "/api/config");
   if (!c || c.error) throw new Error("el móvil no da la configuración");
-  adopt(c); synced = { saved: version(c), text: JSON.stringify(cfg) }; loaded = true; dirty = false; document.body.classList.remove("waiting");
+  adopt(c); synced = { saved: version(c), text: JSON.stringify(cfg) }; if (!loaded) { $("#grid").classList.add("opening"); setTimeout(() => $("#grid").classList.remove("opening"), 600); } // al entrar, las teclas se sueltan del panel
+  loaded = true; dirty = false; document.body.classList.remove("waiting");
   // El móvil abre el editor en la página (o carpeta) que se estaba viendo.
   const qs = new URLSearchParams(location.search), pg = +qs.get("pagina"), fo = qs.has("carpeta") ? +qs.get("carpeta") : -1;
   page = cfg.pages[fo] ? fo : cfg.pages[pg] && !isFolderPage(pg) ? pg : firstMain();
@@ -992,6 +998,7 @@ function keyEl(k) {
   el.style.gridColumn = `${k.pos % cols() + 1} / span ${k.w || 1}`;
   el.style.gridRow = `${Math.floor(k.pos / cols()) + 1} / span ${k.h || 1}`;
   if (lack && k !== editing) el.append(h("i", { class: "todo", title: lack }));
+  el.append(h("i", { class: "grip" }));
   if (k === editing) el.classList.add("editing");
   el.addEventListener("pointerdown", e => startDrag(e, k, el));
   el.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); openKey(k); } });
@@ -1061,7 +1068,7 @@ function startDrag(e, k, el) {
   if (e.button !== 0) return;
   const sx = e.clientX, sy = e.clientY, start = cellAt(e);
   const offC = start.c - k.pos % cols(), offR = start.r - Math.floor(k.pos / cols());
-  let dragging = false, drop = null, target = null;
+  let dragging = false, drop = null, target = null; const t0 = performance.now();
   el.setPointerCapture(e.pointerId);
   let lastX = 0, lastY = 0;
   const tabAt = (x, y) => { const b = document.elementsFromPoint(x, y).map(t => t.closest("[data-page]")).find(Boolean); return b ? +b.dataset.page : null; };
@@ -1070,7 +1077,7 @@ function startDrag(e, k, el) {
     lastX = ev.clientX; lastY = ev.clientY;
     // Sobre una pestaña: se resalta para soltar la tecla en esa página.
     document.querySelectorAll("[data-page]").forEach(b => b.classList.toggle("droptab", dragging && +b.dataset.page === tabAt(lastX, lastY) && +b.dataset.page !== page));
-    if (!dragging && Math.hypot(dx, dy) > 6) { dragging = true; el.classList.add("lifted"); drop = h("div", { class: "drop" }); $("#grid").append(drop); }
+    if (!dragging && Math.hypot(dx, dy) > 6) { dragging = true; if (performance.now() - t0 > 200) dropDrag = null; el.classList.add("lifted"); drop = h("div", { class: "drop" }); $("#grid").append(drop); }
     if (!dragging) return;
     el.style.transform = `translate(${dx}px, ${dy}px) scale(1.06)`;
     const cell = cellAt(ev), c = cell.c - offC, r = cell.r - offR, w = k.w || 1, hh = k.h || 1;
@@ -1081,7 +1088,7 @@ function startDrag(e, k, el) {
     drop.classList.toggle("bad", !inside || !canPlace(k, target));
   };
   const up = ev => {
-    el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
+    dropDrag = null; el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
     if (ev.type === "pointercancel") { render(); return; } // el sistema ha cortado el gesto
     if (!dragging) { openKey(k); return; }
     const tab = tabAt(lastX, lastY);
@@ -1093,7 +1100,47 @@ function startDrag(e, k, el) {
     place(k, target);
   };
   el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+  dropDrag = () => up({ type: "pointercancel" });
 }
+// ------------------------------------------------------------------ Dos dedos: cambiar de página, como en el panel
+let dropDrag = null; // suelta la tecla que tiene el primer dedo. null: no hay, o ya se está arrastrando de verdad
+const fingers = new Map(); let swipe = null;
+const canSwipe = () => cfg && loaded && !(isOpen() && !wide.matches) && cfg.gesto_paginas !== false;
+function turnPage(dir) { // 1: la siguiente; -1: la anterior
+  const grid = $("#grid"), ms = still.matches ? 0 : 200;
+  if (isFolderPage(page)) { closeFolderEditor(); return; }
+  const main = cfg.pages.map((p, i) => i).filter(i => !isFolderPage(i)), to = main[main.indexOf(page) + dir];
+  if (to === undefined) { grid.animate([{ transform: "none" }, { transform: `translateX(${-14 * dir}px)` }, { transform: "none" }], { duration: ms, easing: "ease-out" }); return; } // no hay más
+  goPage(to); const tab = $(`[data-page="${to}"]`, $("#pages")); if (tab) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+  grid.animate([{ transform: `translateX(${60 * dir}px)`, opacity: .2 }, { transform: "none", opacity: 1 }], { duration: ms, easing: "cubic-bezier(.2,.8,.2,1)" });
+}
+$("#table").addEventListener("pointerdown", e => {
+  if (e.pointerType !== "touch") return;
+  if (e.isPrimary) { fingers.clear(); swipe = null; }
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
+  if (!swipe && fingers.size === 2 && canSwipe() && (dropDrag || !$(".lifted", $("#grid")))) {
+    if (dropDrag) dropDrag();
+    swipe = { done: false }; for (const f of fingers.values()) { f.x0 = f.x; f.y0 = f.y; }
+  }
+  if (swipe) { e.stopPropagation(); e.preventDefault(); }
+}, true);
+addEventListener("pointermove", e => {
+  const f = fingers.get(e.pointerId); if (!f) return;
+  f.x = e.clientX; f.y = e.clientY; if (!swipe || swipe.done || fingers.size < 2) return;
+  let dx = 0, dy = 0; for (const g of fingers.values()) { dx += (g.x - g.x0) / fingers.size; dy += (g.y - g.y0) / fingers.size; }
+  if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) { swipe.done = true; turnPage(dx < 0 ? 1 : -1); }
+}, true);
+for (const t of ["pointerup", "pointercancel"]) addEventListener(t, e => {
+  if (!fingers.delete(e.pointerId) || !swipe || fingers.size) return;
+  swipe = null; const no = c => { c.stopPropagation(); c.preventDefault(); }; addEventListener("click", no, true); setTimeout(() => removeEventListener("click", no, true), 60); // al levantar los dedos no se pulsa nada
+}, true);
+// En el ordenador, los dos dedos del panel táctil: cada gesto pasa una página, aunque siga rodando solo.
+let rolled = 0, rollEnd = 0, rollDone = false;
+$("#table").addEventListener("wheel", e => {
+  if (e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY) || !canSwipe()) return;
+  e.preventDefault(); clearTimeout(rollEnd); rollEnd = setTimeout(() => { rolled = 0; rollDone = false; }, 160);
+  rolled += e.deltaX; if (!rollDone && Math.abs(rolled) > 60) { rollDone = true; turnPage(rolled > 0 ? 1 : -1); }
+}, { passive: false });
 // Las páginas se ordenan como las teclas: se mantiene pulsada su pestaña y se arrastra. Si hay tantas que la barra se desliza,
 // un dedo que se mueve sin esperar la está deslizando.
 function startTab(e, el) {

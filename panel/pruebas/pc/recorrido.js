@@ -68,6 +68,23 @@ const cortado = () => {
       await nueva('system:cpu'); k = await ultima(); ck(k.label === 'Procesador' && /^data:image/.test(k.image) && await p.locator('#tryBtn').isDisabled() && (await p.locator('#stage .num').innerText()) === '25 %', 'el procesador se ve con su número', JSON.stringify([k.label, k.action])); await entero('el procesador'); await cierra();
       for (const id of ['system:mem', 'system:temp', 'system:song']) { await nueva(id); k = await ultima(); ck(k.action.op === id.slice(7) && await p.locator('#grid .todo').count() === 0, id + ' no necesita nada más', JSON.stringify(k.action)); await entero(id); await cierra(); }
     });
+    await caso('dos dedos', async () => {
+      const f = await (async () => { const pg = [0, 1, 2].map(n => ({ name: 'P' + n, keys: [0, 1, 2, 5].map(i => tecla(i)) })); pg[0].keys[3].action = { type: 'folder', page: 4 }; pg.push({ name: 'Carpeta', folder: true, id: 'c1', keys: [tecla(0)] }); await poner(pg); return () => p.evaluate(() => page); })();
+      const antes = JSON.stringify((await leer()).pages.map(q => q.keys.map(k => k.pos))), sin = async w => ck(await p.locator('#sheet.open').count() === 0 && await p.locator('.lifted, .drop').count() === 0 && JSON.stringify((await leer()).pages.map(q => q.keys.map(k => k.pos))) === antes, w);
+      if (process.env.FOTO) { await p.waitForTimeout(700); await p.screenshot({ path: process.env.FOTO + '3' + (movil ? '-m' : '-o') + '.png' }); }
+      if (movil && opc.hasTouch) {
+        const s = await c.newCDPSession(p), pon = (type, ...l) => s.send('Input.dispatchTouchEvent', { type, touchPoints: l.map(([x, y], id) => ({ x, y, id })) });
+        const gesto = async (dx, dy = 0, tarde = 0, x = 400) => { await pon('touchStart', [x, 130]); if (tarde) await pon('touchMove', [x + Math.sign(dx) * 12, 130]); await pon('touchStart', [x + Math.sign(dx) * tarde, 130], [x + 90, 250]); for (let i = 1; i <= 8; i++) await pon('touchMove', [x + dx * i / 8, 130 + dy * i / 8], [x + 90 + dx * i / 8, 250 + dy * i / 8]); await pon('touchEnd', [x + dx, 130 + dy]); await pon('touchEnd'); await p.waitForTimeout(330); };
+        await gesto(-120); ck(await f() === 1, 'dos dedos a la izquierda: la página siguiente', await f()); await sin('sin mover ni abrir ninguna tecla');
+        await gesto(-120, 0, 12); ck(await f() === 2, 'aunque el segundo dedo llegue tarde', await f()); await gesto(-120); ck(await f() === 2, 'en la última no pasa nada'); await gesto(120); await gesto(120); ck(await f() === 0, 'a la derecha, la anterior', await f());
+        await gesto(0, 110); await gesto(-20); ck(await f() === 0, 'ni de arriba abajo ni por un movimiento pequeño'); await sin('y siguen todas en su sitio');
+        await p.locator('#grid .key').nth(3).evaluate(() => { const k = cfg.pages[0].keys.find(x => x.pos === 5); openFolderEditor(k); }); await p.waitForTimeout(500); const dentro = await f(); await gesto(120); await p.waitForTimeout(300); ck(dentro === 3 && await f() === 0, 'dentro de una carpeta, sale de ella', dentro + ' → ' + await f());
+        await toca('#grid .key >> nth=0'); await p.waitForTimeout(400); ck(await p.locator('#sheet.open').count() === 1, 'y un toque normal sigue abriendo la tecla'); await gesto(-120); ck(await f() === 0, 'con la hoja abierta no cambia de página'); await cierra();
+      } else if (!movil) {
+        const r = await p.locator('#grid').boundingBox(), rueda = async d => { await p.mouse.move(r.x + r.width / 2, r.y + r.height / 2); for (let i = 0; i < 9; i++) await p.mouse.wheel(d, 0); await p.waitForTimeout(450); };
+        await rueda(40); ck(await f() === 1, 'con dos dedos en el panel táctil, pasa una sola página', await f()); await rueda(-40); ck(await f() === 0, 'y vuelve', await f()); await sin('sin mover nada');
+      }
+    });
     await caso('Twitch', async () => {
       await poner([{ name: 'Inicio', keys: [tecla(1)] }]); await toca(p.locator('.slot').first()); await p.waitForTimeout(400); await elige('twitch:ad'); await p.waitForTimeout(300); await toca(p.locator('#sheetBody .chip', { hasText: '3 min' })); let k = (await leer()).pages[0].keys.at(-1);
       ck(k.action.seconds === 180 && k.action.confirm === true, 'el anuncio, con su duración y pidiendo mantenerla', JSON.stringify(k.action)); await entero('el anuncio'); await toca(p.getByText('Conectarla')); await p.waitForTimeout(400); await entero('la cuenta de Twitch');
