@@ -162,7 +162,7 @@ fun twitch() {
     Obs.bar = bar(true); check(until(8) { Twitch.viewers == 1234 } && wifi(), "en directo: espectadores, y el wifi encendido", Twitch.viewers); Thread.sleep(6500); check(wifi(), "y sigue encendido")
     val t = System.nanoTime(); press("clip"); check((System.nanoTime() - t) / 1_000_000 < 300, "así el clip sale al momento (ms)", (System.nanoTime() - t) / 1_000_000)
     refresh = "nada"; good = "nada"; check(press("clip")?.contains("vuelve a conectar") == true && !Twitch.ready, "si Twitch quita el permiso, pide entrar otra vez", Twitch.status()); check(until(14) { !wifi() } && Twitch.viewers == -1, "y se apaga el wifi")
-    good = "t9"; refresh = "r9"; polls = 0; Twitch.login(id); check(until(12) { Twitch.ready }, "y vuelve a entrar"); Twitch.logout(); check(until(6) { asked.last().startsWith("POST /oauth2/revoke") } && !Twitch.ready && Twitch.status().optString("login") == "", "al desconectarla, también lo anula en Twitch", asked.last())
+    good = "t9"; refresh = "r9"; polls = 0; Twitch.login(id); check(until(12) { Twitch.ready }, "y vuelve a entrar"); Twitch.logout(); Twitch.login("x".repeat(30)); check(until(8) { "no reconoce" in Twitch.status().optString("problem") } && Twitch.status().optString("client") == id, "un ID equivocado no borra el bueno, ni desconectar la cuenta", Twitch.status()); polls = 0; Twitch.login(id); until(12) { Twitch.ready }; Twitch.logout(); check(until(6) { asked.last().startsWith("POST /oauth2/revoke") } && !Twitch.ready && Twitch.status().optString("login") == "", "al desconectarla, también lo anula en Twitch", asked.last())
     if (bad > 0) System.exit(1)
 }
 fun teclas() {

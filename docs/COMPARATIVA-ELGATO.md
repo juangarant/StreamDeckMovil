@@ -22,7 +22,6 @@ Qué hace el Stream Deck de Elgato (software 7.x y su plugin de OBS) y cómo lo 
 | Chat de Twitch | ✅ (solo lectura) | Por el wifi del móvil |
 | Abrir programas y webs | ✅ | Con SDM Escritorio (la app opcional del ordenador) |
 | Perfiles inteligentes (cambian según la app activa) | ✅ | Con SDM Escritorio |
-| Acciones de Twitch con cuenta (clip, anuncio, marcador) | ❌ por ahora | Requiere iniciar sesión en Twitch (posible con código en twitch.tv/activate) |
 | Plugins de terceros (Spotify, Discord, Hue…) | ❌ | Necesitan programa en el ordenador; algunos se cubren con atajos/multimedia |
 | Diales del Stream Deck + | ✅ | Tecla «Mezclador de volumen»: se arrastra el dedo para el volumen de cada audio de OBS; un toque lo silencia |
 | Qué está sonando, con su carátula | ✅ | Con SDM Escritorio. En Mac, solo Spotify y Música |

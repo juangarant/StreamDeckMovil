@@ -19,7 +19,7 @@ Qué protege cada pieza y qué queda fuera. Las comprobaciones marcadas con ▶ 
 ## El móvil
 
 - **El editor solo se atiende por el cable**, nunca por el wifi (lo comprueban la app y el cortafuegos del móvil).
-- **El wifi del móvil está apagado** salvo mientras busca actualizaciones o se ve el chat de Twitch. ▶
+- **El wifi del móvil está apagado** salvo mientras busca actualizaciones, se ve el chat de Twitch o se usa la cuenta de Twitch (al iniciar sesión, con sus teclas y durante un directo). ▶
 - **Otra web no puede leer ni cambiar tus teclas**, ni meter el editor en un marco; y si alguien colase código en una
   configuración, el navegador no lo ejecutaría. ▶
 - Lo que escriben las teclas de texto **no se guarda en el registro** (podría ser una contraseña). ▶

@@ -309,7 +309,6 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 .byqr { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; } .byqr > :last-child { flex: 1 1 240px; }
 .qr { background: #fff; border-radius: 14px; width: 210px; flex: none; } .qr svg { display: block; width: 100%; }
-.bigcode { margin: 12px 0; font-size: 36px; font-weight: 700; letter-spacing: .1em; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -2030,21 +2029,24 @@ const SECTIONS = {
   twitch: { n: "Twitch", ic: "message-square", alert: () => !!twitch.problem, draw() {
     const t = twitch, go = client => { api("POST", "/api/twitch", { action: "login", client }).catch(() => {}); twitch = { ...t, client, waiting: Date.now(), problem: "", code: "" }; drawSettings(true); };
     if (t.login) return [h("div", { class: "good" }, icon("check"), `Conectado como ${t.login}`), note("Ya puedes usar las teclas de clip, marcador y anuncio. En directo, arriba salen tus espectadores, y el móvil deja el wifi encendido."),
-      h("div", { class: "btns" }, button("Desconectar la cuenta", () => { api("POST", "/api/twitch", { action: "logout" }).catch(() => {}); twitch = { client: t.client }; drawSettings(true); }))];
+      h("div", { class: "btns" }, button("Desconectar la cuenta", e => { // dos toques: que no se quite sin querer
+        const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = `Toca otra vez para desconectar a ${t.login}`; setTimeout(() => { delete b.dataset.sure; b.textContent = "Desconectar la cuenta"; }, 4000); return; }
+        api("POST", "/api/twitch", { action: "logout" }).catch(() => {}); twitch = { client: t.client }; drawSettings(true); }))];
     const cancel = h("div", { class: "btns" }, button("Cancelar", () => { api("POST", "/api/twitch", { action: "logout" }).catch(() => {}); twitch = { client: t.client }; drawSettings(true); }));
     if (t.code) return [h("div", { class: "byqr" }, t.link ? h("div", { class: "qr", role: "img", "aria-label": "Código QR para entrar en Twitch", html: qrSvg(t.link) }) : null, h("div", {},
-      h("p", {}, t.link ? "Escanéalo con el móvil donde tengas abierta la cuenta de Twitch que quieres conectar, y acepta." : "Entra en Twitch con la cuenta que quieres conectar y escribe este código."),
-      h("div", { class: "bigcode" }, t.code), note(`${t.link ? "O entra" : "Entra"} en ${t.url} y escribe ese código. Al aceptarlo, aquí saldrá el nombre de la cuenta en unos segundos.`), cancel))];
-    const busy = !!t.waiting, bad = t.problem ? warn(t.problem[0].toUpperCase() + t.problem.slice(1) + ".") : null, what = h("p", {}, "Para crear clips, poner marcadores y anuncios y ver los espectadores. Vale la cuenta de cualquiera: no hay que escribir su contraseña.");
+      h("p", {}, t.link ? "Escanéalo con el móvil de quien emite, inicia sesión en Twitch y acepta." : `En otro móvil, entra en ${t.url}, inicia sesión y escribe ${t.code}.`),
+      note("Al aceptar, aquí saldrá el nombre de la cuenta en unos segundos."), cancel,
+      t.link ? h("details", {}, h("summary", {}, "¿No funciona el QR?"), note(`Entra en ${t.url} y escribe ${t.code}.`)) : null))];
+    const busy = !!t.waiting, bad = t.problem ? warn(t.problem[0].toUpperCase() + t.problem.slice(1) + ".") : null, what = h("p", {}, "Para crear clips, poner marcadores y anuncios y ver los espectadores.");
     const id = h("input", { id: "s-twitch", class: "field", type: "text", placeholder: "Pégalo aquí", autocomplete: "off", spellcheck: "false", value: t.client || "" });
     const setup = [note("Twitch pide dar de alta la app una vez. Puede hacerlo cualquiera, no hace falta que sea la cuenta que emite. Es gratis, pero esa cuenta tiene que tener activada la verificación en dos pasos."),
       h("ol", { style: "margin:8px 0 0;padding-left:22px;line-height:1.55" }, h("li", {}, "En el ordenador, entra en ", h("b", {}, "dev.twitch.tv/console/apps"), " y pulsa «Registrar tu aplicación»."), h("li", {}, "Nombre: el que quieras, sin la palabra Twitch. URL de redireccionamiento: ", h("b", {}, "http://localhost"), ". Categoría: la que quieras."),
         h("li", {}, "Si pregunta el tipo de cliente, elige ", h("b", {}, "Público"), "."), h("li", {}, "Créala, pulsa «Administrar» y copia el «ID de cliente». No hace falta ningún secreto.")),
       h("div", { style: "margin-top:16px" }, field("ID de cliente", id))];
-    const start = button(busy ? "Conectando…" : "Conectar una cuenta", () => { const v = id.value.trim(); if (!v) return toast("Pega antes el ID de cliente"); go(v); }, { cls: "btn primary", off: busy });
-    // Dada de alta ya la app, conectar es un solo botón.
-    return t.client && !/Client ID/.test(t.problem || "") ? [what, bad, h("div", { class: "btns" }, start), h("details", {}, h("summary", {}, "Cambiar el ID de cliente"), ...setup)]
-      : [what, bad, h("h3", {}, "Una sola vez"), ...setup, h("div", { class: "btns" }, start)];
+    const start = (label, client) => h("div", { class: "btns" }, button(busy ? "Conectando…" : label, () => { const v = client(); if (!v) return toast("Pega antes el ID de cliente"); go(v); }, { cls: "btn primary", off: busy }));
+    // Con el ID ya guardado no se vuelve a enseñar (no caduca y no hay que tocarlo), salvo que Twitch deje de reconocerlo.
+    return t.client && !/Client ID/.test(t.problem || "") ? [what, note("Al pulsar sale un QR, para iniciar sesión desde otro móvil. Aquí no se escribe ninguna contraseña."), bad, start("Conectar la cuenta de Twitch", () => t.client)]
+      : [what, bad, h("h3", {}, "Una sola vez"), ...setup, start("Guardar y conectar", () => id.value.trim())];
   } },
   pc: { n: "Ordenador", ic: "monitor", draw() {
     const auto = cfg.ordenador || "auto", pcs = [["auto", "Lo averigua solo" + (detected ? ` (${OS_NAME[detected]})` : "")], ["windows", "Windows"], ["mac", "Mac"], ["linux", "Linux"]];

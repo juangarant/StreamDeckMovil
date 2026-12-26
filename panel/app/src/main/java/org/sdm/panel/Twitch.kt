@@ -42,7 +42,7 @@ object Twitch {
 
     /** Para el editor. Nunca lleva el permiso. */
     fun status(): JSONObject = JSONObject().put("client", kept("client")).put("login", if (ready) kept("login") else "").put("problem", problem)
-        .also { s -> code?.let { 
+        .also { s -> code?.let {
             s.put("code", it.optString("user_code")).put("url", "twitch.tv/activate")
             it.optString("verification_uri").takeIf { u -> u.startsWith("https://www.twitch.tv/") && u.length <= 106 }?.let { u -> s.put("link", u) } // para el QR: ya lleva el código
         } }
@@ -53,17 +53,18 @@ object Twitch {
         if (!Regex("[a-z0-9]{20,40}").matches(id)) { problem = "eso no parece un «Client ID» de Twitch"; return }
         val mine = ++attempt
         problem = ""; code = null
-        prefs().edit().putString("client", id).apply()
+        if (kept("client").isEmpty()) prefs().edit().putString("client", id).apply()
         thread(name = "sdm-twitch-entrar", isDaemon = true) {
             try {
                 online {
                     val d = post(ID + "device", "client_id" to id, "scopes" to SCOPES)
                     if (mine != attempt) return@online
+                    prefs().edit().putString("client", id).apply() // el ID guardado solo se cambia por otro que Twitch reconozca: no se pierde por error
                     code = d
                     val end = SystemClock.elapsedRealtime() + d.optLong("expires_in", 1800) * 1000
                     var every = d.optLong("interval", 5).coerceIn(1, 30)
                     while (mine == attempt) {
-                        if (SystemClock.elapsedRealtime() > end) throw IllegalStateException("el código ha caducado: pide otro")
+                        if (SystemClock.elapsedRealtime() > end) throw IllegalStateException("el QR ha caducado: vuelve a pulsar el botón")
                         Thread.sleep(every * 1000)
                         val t = try {
                             post(ID + "token", "client_id" to id, "scopes" to SCOPES, "device_code" to d.optString("device_code"), "grant_type" to "urn:ietf:params:oauth:grant-type:device_code")
