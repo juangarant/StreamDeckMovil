@@ -13,7 +13,7 @@ html { touch-action: manipulation; } /* sin zoom con doble toque */
 :root {
   --bg: #0e1118; --card: #171c28; --card2: #232a3a; --line: #2c3447; --text: #eef1f8; --muted: #9ba5ba;
   --accent: #8ab6ff; --fill: #2f6feb; --tint: rgba(110,165,255,.17); --red: #ff8378; --green: #3ecf7a; --amber: #f2b33d;
-  --deck: #0b0d11; --mesa: #171d2e; --slot: #141821; --night: radial-gradient(120% 110% at 50% -20%, #33406b, rgba(38,48,82,.75) 38%, rgba(24,31,51,.4) 70%, transparent), #171d2e; --shadow: 0 18px 50px rgba(0,0,0,.5); color-scheme: dark;
+  --deck: #0b0d11; --slot: #171d2c; --shadow: 0 18px 50px rgba(0,0,0,.5); color-scheme: dark;
   --esq: 0px; /* la curva de las esquinas de la pantalla del móvil: lo que hay en ellas se aparta */
 }
 @media (prefers-color-scheme: light) {
@@ -26,11 +26,12 @@ html { touch-action: manipulation; } /* sin zoom con doble toque */
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
 body { display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 400 15px/1.4 SDM, system-ui, sans-serif; font-synthesis: none; }
-/* Editando, el panel se ilumina: de negro pasa a un azul noche con luz por arriba, las teclas flotan un poco, los huecos son
-   huecos de verdad y un filo de luz recorre el borde de la pantalla. Sin letreros: se nota al entrar y no estorba. */
-.app { background: var(--mesa); }
-.app body { background: var(--night); }
-.app body::after { content: ""; position: fixed; inset: 0; z-index: 15; pointer-events: none; border-radius: var(--esq); padding: 2px; background: linear-gradient(115deg, #6ea8ff, #8f7bff 38%, rgba(143,123,255,.25) 62%, #57c7e8); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; opacity: .75; }
+/* En el móvil, editar se nota porque cambia la escena: el panel deja de ocupar la pantalla y queda como una pieza negra apoyada
+   en una mesa azul. En la mesa está todo lo que es editar (las páginas, deshacer, los ajustes); en el panel, las teclas como se
+   verán. El negro es siempre el panel: por eso «Salir», que vuelve a él, también es negro. */
+.app { --mesa: #283c72; --luz: #3b5698; background: var(--mesa); }
+.app body { background: radial-gradient(75% 130% at 50% 0, var(--luz), transparent) var(--mesa); }
+.app header, .app .rail { --muted: #c6d1ee; --card2: rgba(255,255,255,.13); --accent: #dbe6ff; --red: #ffc6bf; }
 .app body *:not(input):not(textarea) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
 input, textarea, select { font: inherit; color: inherit; }
@@ -49,7 +50,8 @@ small { display: block; font-size: 13px; font-weight: 400; line-height: 1.35; co
 /* ---------- Barra de arriba */
 header { display: flex; align-items: center; gap: 2px; height: 48px; padding: 0 12px; flex: none; }
 .app header { padding: 0 max(6px, calc(var(--esq) * .42)); }
-.brand { display: none; }
+.brand, .mode { display: none; }
+.app .mode { display: block; padding: 0 8px 0 6px; font-weight: 650; }
 .pages { display: flex; align-items: center; align-self: stretch; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 0 3px; }
 .pages::-webkit-scrollbar { display: none; }
 .pages button { flex: none; display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: 18px; font-weight: 600; color: var(--muted); white-space: nowrap; }
@@ -71,22 +73,24 @@ header { display: flex; align-items: center; gap: 2px; height: 48px; padding: 0 
 .tool:hover { background: var(--card2); }
 .tool:disabled { opacity: .3; background: none; cursor: default; }
 .go { height: 36px; padding: 0 17px; border-radius: 18px; background: var(--fill); color: #fff; font-weight: 650; flex: none; margin-left: 4px; }
+.app header .go { background: var(--deck); }
 .go:active, .btn:active, .act:active, .chip:active { transform: scale(.97); }
 
 /* ---------- El panel */
 main { flex: 1; min-height: 0; position: relative; }
 .table { touch-action: none; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 0 12px 8px; }
-.app .table { --m: max(0px, calc(var(--esq) * .3 - 12px)); padding: 0 var(--m) var(--m); justify-content: flex-start; }
-.deck { position: relative; flex: none; background: var(--night); border-radius: calc(var(--u) * 22px); }
-.app .deck { background: none; }
+.app .table { padding: 2px 12px 12px; }
+.deck { position: relative; flex: none; background: var(--deck); border-radius: calc(var(--u) * 22px); }
+.app .deck { box-shadow: 0 0 0 1px rgba(255,255,255,.09), 0 8px 22px rgba(8,14,38,.5); }
+.app .deck.opening { animation: settle .36s cubic-bezier(.2,.8,.2,1); } /* al entrar, el panel se separa de la pantalla */
+@keyframes settle { from { transform: scale(1.06); } }
 .grid { position: absolute; inset: 0; display: grid; gap: calc(var(--u) * 8px); padding: calc(var(--u) * 8px); }
-.deck.infolder { background: #232b45; }
+.deck.infolder { background: #1a1f2a; }
 .key {
   position: relative; border-radius: calc(var(--u) * 14px); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none;
   background: radial-gradient(75% 85% at 50% 42%, rgba(255,255,255,.22), rgba(255,255,255,.155) 20%, rgba(255,255,255,.07) 40%, rgba(255,255,255,.02) 55%, rgba(255,255,255,0) 67%, rgba(0,0,0,.06) 85%, rgba(0,0,0,.2) 118%), var(--c);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.3), inset 0 0 0 1px rgba(255,255,255,.07), 0 calc(var(--u) * 2.5px) 0 rgba(0,0,0,.62), 0 calc(var(--u) * 2.5px) 0 var(--c);
 }
-.grid .key::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; box-shadow: 0 calc(var(--u) * 7px) calc(var(--u) * 16px) rgba(3,6,18,.55); }
 .key .ic { position: absolute; left: 50%; transform: translate(-50%, -50%); line-height: 1; object-fit: contain; pointer-events: none; }
 .key .num { width: calc(100% - var(--u) * 12px); text-align: center; white-space: pre; overflow: hidden; font-weight: 550; font-variant-numeric: tabular-nums; }
 .key .lb { position: absolute; left: calc(var(--u) * 6px); right: calc(var(--u) * 6px); bottom: calc(var(--u) * 8px - .2em); font-weight: 650; line-height: 1.15; text-align: center; white-space: pre; overflow: hidden; }
@@ -98,15 +102,14 @@ main { flex: 1; min-height: 0; position: relative; }
 .key .minis { position: absolute; left: 50%; transform: translate(-50%, -50%); aspect-ratio: 1; border-radius: 22%; background: rgba(255,255,255,.28); display: grid; grid: repeat(3, 1fr) / repeat(3, 1fr); gap: 5%; padding: 7%; }
 .minis i { border-radius: 26%; background: var(--c); }
 .key .todo { position: absolute; top: calc(var(--u) * 7px); right: calc(var(--u) * 7px); width: calc(var(--u) * 10px); height: calc(var(--u) * 10px); border-radius: 50%; background: #f2b33d; box-shadow: 0 0 0 calc(var(--u) * 2px) rgba(0,0,0,.45); }
-.grid .key { scale: .95; transition: transform .16s cubic-bezier(.2,.8,.2,1), scale .16s cubic-bezier(.2,.8,.2,1); }
-.opening .key { animation: loosen .32s cubic-bezier(.2,.8,.2,1) backwards; }
-@keyframes loosen { from { scale: 1; } }
+.grid .key { transition: transform .16s cubic-bezier(.2,.8,.2,1); }
 .grid .key:active:not(.lifted) { transform: translateY(calc(var(--u) * 1.5px)); filter: brightness(.9); transition: none; }
-.grid .key.lifted { scale: 1; z-index: 10; cursor: grabbing; transition: none; filter: drop-shadow(0 14px 22px rgba(0,0,0,.6)); }
+.grid .key.lifted { z-index: 10; cursor: grabbing; transition: none; filter: drop-shadow(0 14px 22px rgba(0,0,0,.6)); }
 .grid .key.editing { outline: calc(var(--u) * 3px) solid #fff; outline-offset: calc(var(--u) * 2px); }
-.slot { border-radius: calc(var(--u) * 14px); background: rgba(140,165,255,.055); box-shadow: inset 0 calc(var(--u) * 1.5px) calc(var(--u) * 5px) rgba(2,4,12,.38), 0 1px 0 rgba(255,255,255,.07); scale: .95; display: grid; place-items: center; color: #6d7ba0; transition: background .15s, color .15s; }
+.slot { border-radius: calc(var(--u) * 14px); background: var(--slot); display: grid; place-items: center; color: #7f93c9; transition: background .15s, color .15s; }
 .slot .i { width: calc(var(--u) * 22px); height: calc(var(--u) * 22px); }
-.slot:hover { background: rgba(110,150,255,.12); color: #b9c6ea; }
+.slot:hover { background: #212a40; color: #c6d1ee; }
+.infolder .slot { background: #252c3d; }
 .drop { border-radius: calc(var(--u) * 14px); border: 2px solid #8ab6ff; background: rgba(110,165,255,.22); pointer-events: none; z-index: 5; }
 .drop.bad { border-color: #ff8378; background: rgba(255,90,80,.2); }
 @keyframes shake { 0%,100% { transform: translateX(0) } 25% { transform: translateX(-6px) } 75% { transform: translateX(6px) } }
@@ -126,7 +129,7 @@ main { flex: 1; min-height: 0; position: relative; }
 }
 .sheet.open { transform: none; visibility: visible; transition: transform .24s cubic-bezier(.2,.8,.2,1); }
 .rail { grid-area: rail; display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; padding: 10px 12px; background: var(--bg); scrollbar-width: none; }
-.app .rail { --m: max(6px, calc(var(--esq) * .3)); background: var(--deck); padding: var(--m) 12px var(--m) var(--m); }
+.app .rail { --m: max(6px, calc(var(--esq) * .3)); background: var(--mesa); padding: var(--m) 12px var(--m) var(--m); }
 .bar { grid-area: bar; display: flex; align-items: center; gap: 4px; padding: 0 12px 0 16px; min-width: 0; }
 .app .bar { padding-right: max(6px, calc(var(--esq) * .42)); }
 .bar h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -321,6 +324,7 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
 <body>
 <header>
   <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7.5" fill="#1a2030"/><g><rect x="4" y="8.2" width="7" height="7" rx="2" fill="#ff4d4d"/><rect x="12.5" y="8.2" width="7" height="7" rx="2" fill="#8b5cf6"/><rect x="21" y="8.2" width="7" height="7" rx="2" fill="#3b82f6"/><rect x="4" y="16.8" width="7" height="7" rx="2" fill="#14b8a6"/><rect x="12.5" y="16.8" width="7" height="7" rx="2" fill="#f59e0b"/><rect x="21" y="16.8" width="7" height="7" rx="2" fill="#22c55e"/></g></svg>SDM</div>
+  <b class="mode">Editando</b>
   <nav class="pages" id="pages" aria-label="Páginas"></nav>
   <div class="link" id="status" role="status"><i></i><span class="txt"></span></div>
   <button class="tool" id="undo" title="Deshacer" aria-label="Deshacer"></button>
@@ -769,7 +773,7 @@ async function pull(ok = () => true) {
 async function load() {
   const c = await api("GET", "/api/config");
   if (!c || c.error) throw new Error("el móvil no da la configuración");
-  adopt(c); synced = { saved: version(c), text: JSON.stringify(cfg) }; if (!loaded) { $("#grid").classList.add("opening"); setTimeout(() => $("#grid").classList.remove("opening"), 600); } // al entrar, las teclas se sueltan del panel
+  adopt(c); synced = { saved: version(c), text: JSON.stringify(cfg) }; if (!loaded) { $("#deck").classList.add("opening"); setTimeout(() => $("#deck").classList.remove("opening"), 600); }
   loaded = true; dirty = false; document.body.classList.remove("waiting");
   // El móvil abre el editor en la página (o carpeta) que se estaba viendo.
   const qs = new URLSearchParams(location.search), pg = +qs.get("pagina"), fo = qs.has("carpeta") ? +qs.get("carpeta") : -1;
@@ -1089,6 +1093,7 @@ function startDrag(e, k, el) {
     drop.classList.toggle("bad", !inside || !canPlace(k, target));
   };
   const up = ev => {
+    if (ev.type === "pointerup" && (dragging || Math.hypot(ev.clientX - sx, ev.clientY - sy) > 15)) move(ev); // cuenta dónde se suelta, aunque no haya llegado el último movimiento
     dropDrag = null; el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
     if (ev.type === "pointercancel") { render(); return; } // el sistema ha cortado el gesto
     if (!dragging) { openKey(k); return; }
@@ -1166,6 +1171,7 @@ function startTab(e, el) {
   };
   const stop = () => { clearTimeout(hold); cancelAnimationFrame(frame); el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); };
   const up = ev => {
+    if (ev.type === "pointerup" && (lifted || Math.abs(ev.clientX - x0) > 15)) move(ev); // dónde se suelta, como en las teclas
     stop(); if (!lifted) return; // un toque: lo recoge el clic
     if (far > 15 || to !== at) { const no = c => { c.stopPropagation(); c.preventDefault(); }; addEventListener("click", no, true); setTimeout(() => removeEventListener("click", no, true)); } // al soltarla no se abre
     const centre = t => { const r = t.getBoundingClientRect(); return r.left + r.width / 2; }, from = centre(el), now = ev.type === "pointerup" && to !== at ? movePage(+el.dataset.page, to) : undefined;

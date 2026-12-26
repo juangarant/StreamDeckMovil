@@ -69,6 +69,19 @@ const cortado = () => {
       await nueva('system:cpu'); k = await ultima(); ck(k.label === 'Procesador' && /^data:image/.test(k.image) && await p.locator('#tryBtn').isDisabled() && (await p.locator('#stage .num').innerText()) === '25 %', 'el procesador se ve con su número', JSON.stringify([k.label, k.action])); await entero('el procesador'); await cierra();
       for (const id of ['system:mem', 'system:temp', 'system:song']) { await nueva(id); k = await ultima(); ck(k.action.op === id.slice(7) && await p.locator('#grid .todo').count() === 0, id + ' no necesita nada más', JSON.stringify(k.action)); await entero(id); await cierra(); }
     });
+    await caso('modo edición', async () => {
+      const f = () => p.evaluate(() => page), orden = async () => (await leer()).pages.map(q => q.name).join(), centro = async s => { const r = await p.locator(s).first().boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+      await poner([{ name: 'Uno', keys: [tecla(0), tecla(1)] }, { name: 'Dos', keys: [] }, { name: 'Tres', keys: [] }]);
+      if (movil) {
+        const m = await p.evaluate(() => { const $1 = s => document.querySelector(s), d = $1('#deck').getBoundingClientRect(), c = s => getComputedStyle($1(s)).backgroundColor; return { margen: [d.left, innerWidth - d.right, innerHeight - d.bottom].map(Math.round), ancho: +(d.width / innerWidth).toFixed(2), panel: c('#deck'), mesa: c('body'), hoja: c('#rail'), dice: $1('.mode').checkVisibility() ? $1('.mode').textContent : '' }; });
+        ck(m.margen.every(x => x >= 8) && m.ancho >= .94 && m.panel === 'rgb(11, 13, 17)' && m.mesa !== m.panel && m.hoja === m.mesa && m.dice === 'Editando', 'se nota que se está editando: el panel, negro, sobre la mesa de color', JSON.stringify(m)); await entero('el editor');
+      } else ck(!await p.locator('.mode').isVisible(), 'en el ordenador no hace falta el letrero');
+      // Si el móvil va cargado, puede no llegar ningún movimiento entre pulsar y soltar: cuenta dónde se suelta.
+      const suelta = async (s, a) => { await p.mouse.move(...await centro(s)); await p.mouse.down(); await p.waitForTimeout(350); await p.evaluate(([s, x, y]) => document.querySelector(s).dispatchEvent(new PointerEvent('pointerup', { clientX: x, clientY: y, pointerId: 1, isPrimary: true, bubbles: true })), [s, ...a]); await p.mouse.up(); await p.waitForTimeout(250); };
+      const tres = await centro('#pages [data-page="2"]'); await suelta('#pages [data-page="0"]', [tres[0] + 12, tres[1]]); ck(await orden() === 'Dos,Tres,Uno' && await f() === 2 && await p.locator('.lifted').count() === 0, 'una página soltada de golpe queda donde se suelta', await orden());
+      await suelta('#grid .key[data-pos="0"]', await centro('#grid .slot >> nth=2')); let k = (await leer()).pages[2].keys.map(k => k.label + k.pos).join(); ck(k === 'T04,T11' && await p.locator('.lifted, .drop').count() === 0 && (movil ? await p.locator('#sheet.open').count() === 0 : true), 'y una tecla también', k);
+      await toca('#undo'); await toca('#undo'); k = (await leer()).pages[0].keys.map(k => k.label + k.pos).join(); ck(await orden() === 'Uno,Dos,Tres' && k === 'T00,T11', 'y se deshace', await orden() + ' ' + k);
+    });
     await caso('dos dedos', async () => {
       const f = await (async () => { const pg = [0, 1, 2].map(n => ({ name: 'P' + n, keys: [0, 1, 2, 5].map(i => tecla(i)) })); pg[0].keys[3].action = { type: 'folder', page: 4 }; pg.push({ name: 'Carpeta', folder: true, id: 'c1', keys: [tecla(0)] }); await poner(pg); return () => p.evaluate(() => page); })();
       const antes = JSON.stringify((await leer()).pages.map(q => q.keys.map(k => k.pos))), sin = async w => ck(await p.locator('#sheet.open').count() === 0 && await p.locator('.lifted, .drop').count() === 0 && JSON.stringify((await leer()).pages.map(q => q.keys.map(k => k.pos))) === antes, w);

@@ -80,6 +80,23 @@ sh(f"dumpsys gfxinfo {PKG} reset")
 for _ in range(6): sh(tab[1]); time.sleep(0.4); sh(tab[0]); time.sleep(0.4)
 g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez al cambiar de página:", " · ".join(l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th|90th|99th", l))[:300])
 
+# Dos dedos de verdad. «input» solo sabe usar uno: se escribe en la pantalla táctil del emulador, que por dentro va en vertical.
+def touchpad():
+    all_ = []
+    for b in re.split(r"add device \d+: ", sh("getevent -p"))[1:]:
+        n, x, y = re.search(r'name:\s+"([^"]*)"', b), re.search(r"0035\s*:.*?max (\d+)", b), re.search(r"0036\s*:.*?max (\d+)", b)
+        if n and x and y: all_.append((n[1], b.split()[0], int(x[1]), int(y[1])))
+    return next((p for p in all_ if p[0].endswith("_1")), all_[0] if all_ else None)
+PAD = touchpad(); print("   pantalla táctil:", PAD)
+def fingers(dx, x=None, ys=(0.35, 0.62)):  # desliza dos dedos a la vez, dx píxeles
+    _, dev, mx, my = PAD; x = W / 2 - dx / 2 if x is None else x; e = lambda t, c, v: struct.pack("<qqHHi", 0, 0, t, c, v)
+    at = lambda i, x: e(3, 0x2F, i) + e(3, 0x35, round((1 - ys[i]) * mx)) + e(3, 0x36, round(x / W * my)) + e(3, 0x3A, 1024)
+    p = subprocess.Popen(["adb", "shell", f"cat > {dev}"], stdin=subprocess.PIPE)
+    def send(b, wait=0.016): p.stdin.write(b + e(0, 0, 0)); p.stdin.flush(); time.sleep(wait)
+    for i in (0, 1): send(e(3, 0x2F, i) + e(3, 0x39, 50 + i) + at(i, x) + e(1, 0x14A, 1), 0.01)
+    for s in range(1, 13): send(at(0, x + dx * s / 12) + at(1, x + dx * s / 12))
+    send(e(3, 0x2F, 0) + e(3, 0x39, -1)); send(e(3, 0x2F, 1) + e(3, 0x39, -1) + e(1, 0x14A, 0)); p.stdin.close(); p.wait()
+
 print("— Toque, doble toque y mantener")
 def count(): return json.loads(sh(f"cat /data/data/{PKG}/files/contadores.json") or "{}").get("a", 0)
 more = lambda n: {"type": "counter", "step": n, "id": "a"}
@@ -90,6 +107,9 @@ check(got == [1, 11, 111, 111], "cada gesto hace lo suyo, y en otra página no h
 pa, pb = ({"id": i, "name": f"Página {n}", "keys": [{"pos": 0, "label": n, "action": more(s)}]} for i, n, s in (("pa", "A", 1000), ("pb", "B", 5000)))
 http_("PUT", "/api/config", json.dumps({**cfg, "pages": [pa, pb]})); time.sleep(1.5); sh(tab[1]); time.sleep(0.8); n = count(); http_("PUT", "/api/config", json.dumps({**cfg, "pages": [pb, pa]})); time.sleep(1.5); sh("input tap 250 250"); time.sleep(1)
 check(count() - n == 5000, "si desde el ordenador se cambian las páginas de orden, el panel sigue en la misma", count() - n)
+got = []
+for dx in (-W // 3, W // 3): fingers(dx); time.sleep(0.8); n = count(); sh("input tap 250 250"); time.sleep(1); got.append(count() - n)  # a la siguiente y a la anterior
+check(got == [1000, 5000], "con dos dedos, el panel pasa de página y vuelve", got)
 http_("PUT", "/api/config", json.dumps(cfg)); time.sleep(2)
 
 def where(t):  # el centro de lo que se llama «t» en la pantalla
@@ -103,6 +123,11 @@ print("— Editor en el móvil"); tap(200, H - 30); time.sleep(6); shot("editor.
 a, b = where("Página A"), where("Página B"); check(a and b and a[0] < b[0], "se ven sus pestañas", (a, b))
 if a and b:  # mantener pulsada la primera y llevarla detrás de la segunda, con un dedo
     sh(f"input draganddrop {a[0]} {a[1]} {b[0] + 40} {b[1]} 500"); time.sleep(1.5); shot("editor-paginas.png"); check(names() == ["B", "A"], "manteniendo pulsada una página y arrastrándola, cambia de sitio", names()); f = sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'")
+    sh(f"dumpsys gfxinfo {PKG} reset"); before = http_("GET", "/api/config")[1]; fingers(W // 3); time.sleep(1); shot("editor-dedos.png"); e = where("Página vacía"); fingers(-W // 3); time.sleep(1); t = where("Tecla 0")
+    check(e and t and http_("GET", "/api/config")[1] == before, "con dos dedos, el editor pasa de página y vuelve, sin mover ninguna tecla", (e, t))
+    h = where("Crear una tecla aquí")
+    if t and h: sh(f"input draganddrop {t[0]} {t[1]} {h[0]} {h[1]} 1300"); time.sleep(2); p = [x["pos"] for x in json.loads(http_("GET", "/api/config")[1])["pages"][1]["keys"] if x["label"] == "Tecla 0"]; check(p == [12], "con un dedo, una tecla se arrastra a un hueco", p)
+    g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez en el editor:", " · ".join(l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th|90th|99th", l))[:300])
 if "EditorActivity" in f: sh("input keyevent 4"); time.sleep(2); check("MainActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "y vuelve al panel")
 
 print("— Con iconos, carpeta, reloj y nombres largos")
@@ -136,6 +161,14 @@ sh(tab[1]); time.sleep(0.8); shot("pagina-vacia.png"); tap(W // 2, H // 2); time
 sh(f"dumpsys gfxinfo {PKG} reset")
 for _ in range(5): key(5); time.sleep(0.6); tap(60, H // 2); time.sleep(0.6)
 g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez al abrir y cerrar una carpeta:", " · ".join(l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th|90th|99th", l))[:300]); check(pid() == P0, "y sigue abierta", (P0, pid()))
+
+# Con Twitch de verdad: a un ID inventado tiene que contestar que no lo conoce. Solo informa: que Twitch falle no es culpa de la app.
+sh("svc wifi enable"); time.sleep(8); http_("POST", "/api/twitch", json.dumps({"action": "login", "client": "a1" * 15})); t = {}
+for _ in range(60):
+    t = json.loads(http_("GET", "/api/status")[1]).get("twitch") or {}
+    if t.get("problem") or t.get("code"): break
+    time.sleep(0.5)
+print("  · Twitch de verdad, con un ID inventado:", json.dumps(t, ensure_ascii=False))
 
 print("— Programas con root"); apk = sh(f"pm path {PKG}").replace("package:", "")
 sh("mount -t tmpfs t /sys/class/udc && mkdir /sys/class/udc/x && echo configured > /sys/class/udc/x/state")  # como con el cable puesto
