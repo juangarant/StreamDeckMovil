@@ -1544,7 +1544,7 @@ function outputDetail(k, a) {
     }))] : []), note(!agentOn ? "Con SDM Escritorio conectado, aquí eliges entre cuáles cambia." : !pcOuts ? "Leyendo las salidas del ordenador…" : !pcOuts.ok ? "No se han podido leer las salidas: " + pcOuts.error + "."
       : mine.length === 0 ? "Sin elegir ninguna, cada toque pasa a la siguiente de todas." : mine.length === 1 ? "Cada toque la pone. Elige otra más para cambiar entre las dos." : "Cada toque pasa a la siguiente de las elegidas."));
   };
-  fill(); if (agentOn) loadPc("outputs").then(r => { pcOuts = r; if (box.isConnected) fill(); });
+  fill(); if (agentOn) loadPc("outputs").then(r => { const same = JSON.stringify(r) === JSON.stringify(pcOuts); pcOuts = r; if (!same && box.isConnected) fill(); });
   return h("div", {}, h("h3", {}, "Entre cuáles cambia"), box);
 }
 let appAll = null; // al elegir otra: { a: acción, all: en todos los ordenadores o solo en este }
@@ -1620,6 +1620,12 @@ async function loadObs() {
   obsCache = r.error ? { ok: false, error: r.error } : { ok: true, scenes: r.scenes, inputs: r.inputs, texts: r.texts || [], filters: r.filters || {} };
   return obsCache;
 }
+// Dibuja una lista con lo que ya se sabía de OBS y, si al volver a leerlo ha cambiado, otra vez. Si está igual no se toca:
+// cambiar los botones justo cuando se está pulsando uno haría perder ese toque.
+function freshObs(box, fill) {
+  const old = JSON.stringify(obsCache); fill(obsCache);
+  loadObs().then(r => { if (box.isConnected && JSON.stringify(r) !== old) fill(r); });
+}
 // Una escena, un audio o una fuente, de los que hay en tu OBS (se vuelve a leer cada vez, por si has creado alguno).
 function obsPick(k, a, it) {
   const what = { sceneName: "Escena", inputName: "Audio", sourceName: "Fuente" }[it.field], cur = (a.data || {})[it.field] || "";
@@ -1632,7 +1638,7 @@ function obsPick(k, a, it) {
     box.replaceChildren(chips([...(gone ? [{ n: cur, gone }] : []), ...names.map(n => ({ n }))], x => x.n === cur && !x.gone, x => { if (!x.gone && x.n !== cur) upd(() => set(x.n)); }),
       ...(gone ? [warn(`En tu OBS no hay ninguna ${what === "Audio" ? "entrada de audio" : what.toLowerCase()} que se llame «${cur}». Elige otra o créala en OBS.`)] : names.length ? [] : [note("Tu OBS todavía no tiene ninguna.")]));
   };
-  if (!obsOn) box.append(byHand()); else { fill(obsCache); loadObs().then(r => { if (box.isConnected && !box.contains(document.activeElement)) fill(r); }); }
+  if (!obsOn) box.append(byHand()); else freshObs(box, r => { if (!box.contains(document.activeElement)) fill(r); });
   return h("div", {}, h("h3", {}, what), box);
 }
 // Filtro de OBS: fuente (o escena) y filtro, elegidos de las listas de tu OBS.
@@ -1648,7 +1654,7 @@ function filterDetail(k, a) {
     box.replaceChildren(h("h3", {}, "Fuente o escena"), chips(from.map(n => ({ n })), x => x.n === d.sourceName, x => upd(() => { k.action.data = { sourceName: x.n, filterName: fs[x.n].length === 1 ? fs[x.n][0] : "" }; if (fs[x.n].length === 1 && !editingStep) nameIt(k, fs[x.n][0], d.filterName); })),
       ...(d.sourceName ? [h("h3", {}, "Filtro"), chips((fs[d.sourceName] || []).map(n => ({ n })), x => x.n === d.filterName, x => upd(put("filterName", x.n)))] : []));
   };
-  fill(obsCache); loadObs().then(r => { if (box.isConnected) fill(r); });
+  freshObs(box, fill);
   return box;
 }
 // Una escena de tu OBS, o ninguna.
@@ -1658,7 +1664,7 @@ function scenePick(title, cur, set, none) {
     box.replaceChildren(chips([{ n: none, v: "" }, ...all.map(n => ({ n, v: n }))], x => x.v === cur, x => { if (x.v !== cur) upd(() => set(x.v)); }),
       ...(res && res.ok ? [] : [note(obsOn && !res ? "Leyendo tu OBS…" : "Con OBS conectado, aquí salen tus escenas.")]));
   };
-  fill(obsOn ? obsCache : { ok: false }); if (obsOn) loadObs().then(r => { if (box.isConnected) fill(r); });
+  if (obsOn) freshObs(box, fill); else fill({ ok: false });
   return h("div", {}, h("h3", {}, title), box);
 }
 // Un contador o un temporizador, también en un texto de tu OBS: se elige uno de los que hay o se crea.
@@ -1674,7 +1680,7 @@ function obsText(k, a) {
         if (!r.ok) return toast(r.error); obsCache = null; if (k.action === a) pick(name); toast(`Creado «${name}» en la escena que se ve. Colócalo donde quieras en OBS`);
       }, { ic: "type" })) : note(obsOn && !res ? "Leyendo tu OBS…" : "Con OBS conectado, aquí eliges en qué texto sale."));
   };
-  fill(obsOn ? obsCache : { ok: false }); if (obsOn) loadObs().then(r => { if (box.isConnected) fill(r); });
+  if (obsOn) freshObs(box, fill); else fill({ ok: false });
   return h("div", {}, h("h3", {}, "Enseñarlo en OBS"), box, cur ? field("Qué pone delante", h("input", { id: "f-antes", class: "field", type: "text", placeholder: a.type === "counter" ? "Muertes: " : "Empezamos en ", value: a.obs_antes || "", autocomplete: "off",
     oninput: e => typed(() => { k.action.obs_antes = e.target.value; }, "antes") })) : null);
 }
