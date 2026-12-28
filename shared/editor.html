@@ -2541,7 +2541,7 @@ const SECTIONS = {
       t.old ? h("div", {}, warn("Las encuestas, el chat, el título y los avisos de quién llega necesitan permisos que esta cuenta aún no ha dado. Lo demás sigue funcionando."), h("div", { class: "btns" }, button("Volver a conectarla", () => go(t.client), { cls: "btn primary" })))
         : note("Ya puedes usar las teclas de Twitch. En directo, arriba salen tus espectadores, y el móvil deja el wifi encendido."),
       h("h3", {}, "Avisar en el panel cuando haya"), tell("seguidor", "Seguidores nuevos"), tell("suscripcion", "Suscripciones", "También las que se regalan."), tell("bits", "Bits"), tell("raid", "Raids"),
-      note("Salen arriba unos segundos, sin sonido y sin tapar las teclas que estás tocando. Solo se ven en el móvil, no en el directo."),
+      note("Salen arriba unos segundos, sin sonido. Las teclas que quedan debajo siguen funcionando. Solo se ven en el móvil, no en el directo."),
       h("div", { class: "btns" }, button("Probar los avisos", async () => { const r = await api("POST", "/api/twitch", { action: "avisos" }).catch(() => ({})); toast(r.ok ? APP ? "Cierra el editor: salen en el panel" : "Míralos en el móvil" : "El móvil no responde"); }, { ic: "bell" })), h("h3", {}, "Cuenta"),
       h("div", { class: "btns" }, button("Desconectar la cuenta", e => { // dos toques: que no se quite sin querer
         const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = `Toca otra vez para desconectar a ${t.login}`; setTimeout(() => { delete b.dataset.sure; b.textContent = "Desconectar la cuenta"; }, 4000); return; }
