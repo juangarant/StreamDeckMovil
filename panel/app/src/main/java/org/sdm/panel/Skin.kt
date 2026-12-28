@@ -188,7 +188,7 @@ class Backdrop private constructor(private val o: JSONObject, private val photo:
             else -> emptyList()
         }
     }
-    private val pen = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val pen by lazy(LazyThreadSafetyMode.NONE) { Paint(Paint.ANTI_ALIAS_FLAG) }
 
     /** El dibujo de encima, sobre un papel de 1170 × 540 que llena la pantalla. Con el tiempo: las estrellas parpadean, los pétalos caen y lo demás pasa despacio. */
     private fun pattern(c: Canvas, w: Float, h: Float, t: Float) {

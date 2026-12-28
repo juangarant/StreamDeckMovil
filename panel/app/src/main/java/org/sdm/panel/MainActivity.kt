@@ -407,7 +407,7 @@ class MainActivity : Activity() {
                     ". Comprueba que OBS está abierto con el servidor WebSocket activado (Herramientas → Ajustes del servidor WebSocket).").put("standalone", true)
             }
         }
-        override fun twitch(json: JSONObject) { when (json.optString("action")) { "login" -> Twitch.login(json.optString("client")); "avisos" -> sampleArrivals(); else -> Twitch.logout() } }
+        override fun twitch(json: JSONObject) { when (json.optString("action")) { "login" -> Twitch.login(json.optString("client")); "avisos" -> sampleArrivals(); "cancel" -> Twitch.cancel(); else -> Twitch.logout() } }
         override fun twitchAsk(q: String) = Twitch.ask(q)
         override fun soundsChanged() { AgentLink.sendSounds() }
         override fun setCounter(id: String, value: Int) { local.setCounter(id, value); main.post { refreshStates() } }

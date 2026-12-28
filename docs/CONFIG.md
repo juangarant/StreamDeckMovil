@@ -39,7 +39,12 @@ El móvil cambia al momento. Guarda siempre también la versión anterior, por s
 | `ordenador` | `windows`, `mac` o `linux` | lo detecta solo |
 | `brightness` | Brillo del móvil (0,05–1) | el del sistema |
 | `salvapantallas` | Minutos sin tocar hasta oscurecerse (0 = nunca) | 10 |
+| `reposo` | Qué se ve entonces: nada (la hora), `fondo`, `caratula` (lo que suena; necesita SDM Escritorio) o `foto` | la hora |
+| `reposo_foto` | Con `foto`: su nombre en `fotos` | |
 | `barra` | Barra de arriba con los datos de OBS | sí |
+| `barra_sin` | Lo que no sale en ella: `directo`, `espectadores`, `grabacion`, `fps`, `bitrate`, `perdidos`, `cpu`, `hora`. Lo que va mal sale siempre | |
+| `resumen` | Resumen al terminar el directo | sí |
+| `avisos_twitch` | De qué no avisar: `{"seguidor": false, "suscripcion": false, "bits": false, "raid": false}` | de todo |
 | `avisos` | Avisar en directo si algo va mal: fotogramas perdidos, conexión que no da, micro silenciado | sí |
 | `gesto_paginas` | Cambiar de página deslizando con dos dedos | sí |
 | `twitch` | `channel`: canal que se propone en las teclas de chat | |
@@ -61,7 +66,7 @@ El móvil cambia al momento. Guarda siempre también la versión anterior, por s
 | `pos` | Sitio, contando desde 0 de izquierda a derecha y de arriba abajo |
 | `w`, `h` | Huecos que ocupa a lo ancho y a lo alto (1 si no están) |
 | `label` | Texto (`\n` para dos líneas) |
-| `icon` / `image` / `svg` | Emoji / imagen (`data:image/…`) / nombre del icono de [Lucide](https://lucide.dev) con el que se hizo la imagen |
+| `icon` / `image` / `svg` | Emoji / imagen (`data:image/…`; un GIF se mueve, Android 9 en adelante) / nombre del icono de [Lucide](https://lucide.dev) con el que se hizo la imagen |
 | `lleno` | `true`: la imagen llena toda la tecla, como una foto, en lugar de ir como un icono |
 | `color`, `text_color` | Fondo y texto, `#RRGGBB` |
 | `action` | Qué hace |
@@ -82,6 +87,7 @@ Dentro de `aspecto`, todo es opcional. No cambia el color que tiene puesto cada 
 | `nombres` | `pequenos`, `grandes` o `no` (se quedan los que cambian solos y los de las teclas sin icono) | normales |
 | `huecos` | `false`: no se ven los huecos vacíos | se ven |
 
+Con `"mueve": true`, cualquiera de los dos tipos de fondo se mueve muy despacio.
 Un fondo es una foto, `{"foto": "una", "velo": 0.25, "b": "#173047"}`, con su nombre en `fotos` y lo que se oscurece (0–0,9), o un dibujo:
 
 | Campo | Qué es |
@@ -103,6 +109,10 @@ Un fondo es una foto, `{"foto": "una", "velo": 0.25, "b": "#173047"}`, con su no
 | `url` | `url` | Abre una web `http(s)` ▲ |
 | `system` | `op`, `path`, `outs` | `lock` bloquea el ordenador · `mic` silencia el micrófono ▲ · `folder` abre la carpeta `path` ▲ · `output` pasa a la siguiente salida de sonido de `outs` (`[{"id", "name"}]`; sin ella, de todas) ▲ · `song` enseña lo que suena y lo pausa ▲ · `cpu`, `mem` y `temp` enseñan cómo va el ordenador ▲ |
 | `twitch` | `op`, `seconds` | `clip`, `marker` o `ad` (de `seconds`: 30, 60, 90, 120 o 180). La cuenta se conecta en Ajustes → Twitch y se guarda aparte, no aquí |
+| `twitch` | `op`: `title` | Cambia `title` y la categoría (`game`, su número en Twitch, y `name`). Lo que falte no se toca |
+| `twitch` | `op`: `poll` o `prediction` | Encuesta o predicción: `title`, `choices` (2–5 o 2–10) y `seconds`. Con una en marcha, la tecla la enseña para terminarla |
+| `twitch` | `op`: `say`, `mode` o `clear` | Escribe `text` en el chat (`announce`: destacado); pone o quita `mode` (`emote_mode`, `follower_mode`, `subscriber_mode`, `slow_mode`); borra el chat (manteniendo) |
+| `summary` | | Abre el resumen del directo |
 | `sound` | `file`, `volume`, `stop` | Un sonido guardado en el móvil, por SDM Escritorio o, si no está, por OBS. `volume`: 0–1. `stop`: parar todos |
 | `page` | `to` | Va a otra página (1 = la primera de `pages`, contando las carpetas) o a la anterior (`"back"`) |
 | `folder` | `page` | Abre una carpeta (el número de su página) |

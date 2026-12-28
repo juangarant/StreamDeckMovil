@@ -3,6 +3,7 @@ const { N, abre } = require('./navegador');
 const U = 'http://127.0.0.1:7880/'; let bad = 0;
 const ck = (ok, w, x = '') => { console.log((ok ? '  ✓ ' : '  ✗ ') + w + (x !== '' ? '  [' + x + ']' : '')); if (!ok) bad++; };
 const tecla = (pos, action, mas = {}) => ({ pos, label: 'T' + pos, icon: '⭐', color: '#2A2F3A', ...(action ? { action } : {}), ...mas });
+const MUEVE = 'R0lGODlhKAAoAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAKAAoAAAIQwABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzgJBgQAIfkEAQoAAQAsAAAAACgAKACBAAD/AAAAAAAAAAAACEMAAQgcSLCgwYMIEypcyLChw4cQI0qcSLGixYsYM2rcyLGjx48gQ4ocSbKkyZMoU6pcybKly5cwY8qcSbOmzZs4CQYEADs=', QUIETO = 'R0lGODdhKAAoAIEAAP8AAAAAAAAAAAAAACwAAAAAKAAoAEAIQwABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzgJBgQAOw=='; // dos GIF: con dos fotogramas y con uno
 const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
 (async () => {
   const b = await abre();
@@ -14,7 +15,9 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1', Origin: 'http://127.0.0.1:7880' }, data: { version: 1, saved: Date.now(), cols: 4, rows: 2, iconos_lucide: 1, pages, ...mas } });
     await p.goto(U + '?movil=1'); await p.waitForSelector('.slot, .key'); await p.waitForTimeout(150);
   };
-  const caso = async (nombre, fn) => { try { await fn(); } catch (e) { ck(false, nombre, e.message.split('\n')[0].slice(0, 200)); } };
+  // «edicion.js 1» y «edicion.js 2»: la mitad de los casos cada una, para hacerlas a la vez.
+  const mitad = +process.argv[2] || 0; let cual = 0;
+  const caso = async (nombre, fn) => { if (mitad && cual++ % 2 !== mitad - 1) return; try { await fn(); } catch (e) { ck(false, nombre, e.message.split('\n')[0].slice(0, 200)); } };
   const abrir = i => p.evaluate(i => { closeSheet(true); openKey(cfg.pages[page].keys[i]); }, i).then(() => p.waitForTimeout(150));
   const pestaña = t => p.locator('#pages button', { hasText: t }).click();
 
@@ -203,6 +206,58 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     await poner([{ name: 'Inicio', keys: [] }]); await p.goto(U); await p.waitForSelector('.slot'); await p.click('#settingsBtn'); await p.click('[data-set="copia"]');
     await p.locator('#sheet input[type=file][accept*=json]').setInputFiles({ name: 'copia.json', mimeType: 'application/json', buffer: Buffer.from('{"pages":[{"name":"Vieja"}]}') });
     const g = await leer(); ck(g.pages[0].name === 'Vieja' && Array.isArray(g.pages[0].keys) && !errs.length && await p.locator('.slot').count() > 0, 'restaurar una copia antigua a la que le faltan datos', errs[0] || JSON.stringify(g).slice(0, 90));
+  });
+
+  await caso('copias del ordenador', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0)] }]); await p.click('#settingsBtn'); await p.click('[data-set="copia"]'); await p.waitForSelector('#copias .row'); const n = await p.locator('#copias .row').count(); await p.getByText('Ver las 6').click();
+    ck(n === 4 && await p.locator('#copias .row').count() === 6 && /2 de enero.*10:20/.test(await p.locator('#copias .row').first().innerText()), 'se ven las copias que guarda el ordenador, con su fecha', await p.locator('#copias .row').first().innerText());
+    await p.locator('#copias .mini').nth(1).click(); await p.waitForTimeout(500); let g = await leer(); const mal = g.pages[0].name === 'Inicio' && await p.locator('#copias .mini').nth(1).isEnabled(); await p.locator('#copias .mini').first().click(); await p.waitForTimeout(500); g = await leer();
+    ck(mal && g.pages[0].name === 'Recuperada' && g.cols === 4 && g.pages[0].keys[0].label === 'Vuelve', 'también desde el móvil se restaura una; si ya no está, no se toca nada', JSON.stringify(g).slice(0, 120)); await p.click('#undo'); g = await leer(); ck(g.pages[0].name === 'Inicio' && g.pages[0].keys.length === 1 && !errs.length, 'y se puede deshacer', errs[0]);
+  });
+
+  console.log('— Twitch');
+  const da = async id => { await abrir(0); await p.evaluate(id => { give(editing, ACT.get(id)); drawKeySheet(); }, id); await p.waitForTimeout(150); }, sola = async () => (await leer()).pages[0].keys[0];
+  const falta = () => p.locator('.now small').innerText();
+  await caso('título y categoría', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0)] }]); await p.request.post(U + 'api/twitch', { headers: { 'X-SDM': '1' }, data: { action: 'login', client: 'a'.repeat(30) } }); await p.waitForFunction(() => twitch.login, null, { timeout: 12000 }); await da('twitch:title');
+    const f = await falta(); await p.fill('#f-ttitle', 'Hoy: ñ & 😀'); await p.fill('#f-game', 'mi & juego'); await p.waitForSelector('#f-games .chip'); await p.locator('#f-games .chip', { hasText: 'Juego mi & juego & más' }).click(); let k = await sola();
+    ck(/título/.test(f) && k.action.title === 'Hoy: ñ & 😀' && k.action.game === '7' && k.action.name === 'Juego mi & juego & más', 'se escribe el título y se busca la categoría', JSON.stringify(k.action)); await p.fill('#f-game', 'nada'); await p.waitForSelector('text=Ninguna categoría');
+    await p.getByText('Copiar los que tiene ahora el canal').click(); await p.waitForTimeout(400); k = await sola(); ck(k.action.title === 'El de ahora' && k.action.game === '9' && await p.locator('#f-ttitle').inputValue() === 'El de ahora', 'o se copian los que tiene el canal'); await p.locator('#sheetBody .mini', { hasText: 'Quitar' }).click(); await p.fill('#f-ttitle', ''); k = await sola(); ck(!k.action.game && !k.action.name && await p.evaluate(() => missing(cfg.pages[0].keys[0].action)) !== '' && !errs.length, 'sin nada, dice lo que falta', errs[0]);
+  });
+  await caso('encuesta y predicción', async () => {
+    for (const [id, max] of [['poll', 5], ['prediction', 10]]) { await poner([{ name: 'Inicio', keys: [tecla(0)] }]); await da('twitch:' + id); await p.fill('#f-ptitle', '¿Qué hacemos?'); await p.fill('#f-op-0', 'Uno'); const f = await p.evaluate(() => missing(editing.action)); await p.fill('#f-op-1', 'Dos');
+      for (let i = 2; i < max; i++) { await p.getByText(id === 'poll' ? 'Añadir una respuesta' : 'Añadir un resultado').click(); await p.fill('#f-op-' + i, 'Op ' + i); } const tope = await p.locator('#sheetBody .btn', { hasText: 'Añadir un' }).count(); await p.locator('[aria-label^="Quitar"][aria-label$=" 1"]').first().click(); await p.locator('#sheetBody .chip', { hasText: '5 min' }).click(); const a = (await sola()).action;
+      ck(/Faltan/.test(f) && !tope && a.op === id && a.title === '¿Qué hacemos?' && a.choices.length === max - 1 && a.choices[0] === 'Dos' && a.seconds === 300 && await p.locator('#tryBtn').isEnabled() && !errs.length, id === 'poll' ? 'una encuesta, con sus respuestas (hasta cinco) y su tiempo' : 'una predicción, con sus resultados (hasta diez)', errs[0] || JSON.stringify([f, tope, a])); }
+  });
+  await caso('chat', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0)] }]); await da('twitch:say'); await p.click('#f-say'); await p.keyboard.type('Hola\u00a1 a todos', { delay: 8 }); await p.locator('#sheetBody .toggle').click(); let k = await sola(); ck(k.action.text === 'Hola¡ a todos' && k.action.announce === true, 'un mensaje para el chat, y que destaque', JSON.stringify(k.action));
+    await p.evaluate(() => { editing.label = ''; }); await da('twitch:mode'); await p.locator('#sheetBody .chip', { hasText: 'Modo lento' }).click(); await p.locator('#sheetBody .chip', { hasText: 'Solo emotes' }).click(); k = await sola(); ck(k.action.mode === 'emote_mode' && k.label === 'Solo emotes', 'los modos del chat dan nombre a la tecla', k.label);
+    await da('twitch:clear'); ck(await p.locator('#tryBtn').isDisabled(), 'borrar el chat no se puede «probar» sin querer'); await da('summary'); ck((await sola()).action.type === 'summary' && await p.locator('#tryBtn').isDisabled() && !errs.length, 'y la tecla del resumen', errs[0]);
+    await poner([{ name: 'Inicio', keys: [tecla(0, { type: 'multi', actions: [{ type: 'twitch', op: 'poll', title: '¿?', choices: ['a', 'b'] }] })] }]); await abrir(0); await p.locator('.steps button', { hasText: 'Editar' }).click(); await p.waitForTimeout(150); await p.locator('#f-op-1').click(); await p.keyboard.type('cd', { delay: 15 }); await p.getByText('Añadir una respuesta').click(); await p.fill('#f-op-2', 'z');
+    k = await sola(); ck(k.action.actions[0].choices.join() === 'a,bcd,z' && !errs.length, 'también como paso de «Varias»', errs[0] || JSON.stringify(k.action));
+  });
+  await caso('cuenta y avisos', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0)] }]); await p.request.post(U + 'api/twitch', { headers: { 'X-SDM': '1' }, data: { action: 'vieja' } }); await p.waitForFunction(() => twitch.old); await p.evaluate(() => openSettings('twitch')); const v = await p.locator('#sheetBody').getByText('Volver a conectarla').isVisible();
+    await p.getByText('Volver a conectarla').click(); await p.waitForSelector('.qr path'); await p.getByText('Cancelar').click(); await p.waitForTimeout(2600); ck(v && await p.getByText('Conectado como CanalDePrueba').isVisible(), 'si faltan permisos, lo dice; cancelar no desconecta la cuenta'); await p.getByText('Volver a conectarla').click(); await p.waitForSelector('.qr path'); await p.waitForFunction(() => twitch.login && !twitch.old && !twitch.code, null, { timeout: 14000 });
+    await p.waitForTimeout(300); ck(!await p.getByText('Volver a conectarla').count() && await p.getByText('Avisar en el panel').isVisible(), 'y al aceptar queda al día'); await p.locator('#sheetBody .row', { hasText: 'Bits' }).locator('input').click(); let g = await leer(); const uno = JSON.stringify(g.avisos_twitch); await p.locator('#sheetBody .row', { hasText: 'Bits' }).locator('input').click(); g = await leer(); ck(uno === '{"bits":false}' && !('avisos_twitch' in g) && !errs.length, 'se elige de qué avisar', errs[0] || uno);
+    await p.request.post(U + 'api/twitch', { headers: { 'X-SDM': '1' }, data: { action: 'logout' } });
+  });
+
+  console.log('— Pantalla');
+  await caso('barra y reposo', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0)] }]); await p.evaluate(() => openSettings('pantalla')); const b = n => p.locator('#s-barra .chip', { hasText: n }), r = n => p.locator('#s-reposo .chip', { hasText: n }); await b('CPU').click(); await b('Hora').click(); await b('CPU').click(); let g = await leer(); ck(JSON.stringify(g.barra_sin) === '["hora"]', 'se elige qué sale en la barra de arriba', JSON.stringify(g.barra_sin)); await b('Hora').click();
+    await r('Una foto').click(); await p.locator('#f-reposo').setInputFiles({ name: 'f.gif', mimeType: 'image/gif', buffer: Buffer.from(QUIETO, 'base64') }); await p.waitForFunction(() => cfg.reposo_foto); g = await leer(); const id = g.reposo_foto; ck(g.reposo === 'foto' && !!g.fotos[id] && !('barra_sin' in g) && !g.aspecto, 'una foto para el salvapantallas, sin tocar el fondo', Object.keys(g.fotos)); await r('carátula').click(); g = await leer(); ck(g.reposo === 'caratula', 'o la carátula');
+    await p.evaluate(id => { change(() => dropPhoto(id)); }, id); g = await leer(); ck(!g.fotos && !g.reposo_foto, 'al quitar la foto no queda nada suelto'); await r('Solo la hora').click(); await p.locator('[aria-label="Salvapantallas"]').selectOption('0'); g = await leer(); ck(!('reposo' in g) && g.salvapantallas === 0 && !await p.locator('#s-reposo').count() && !errs.length, 'con «Nunca» no se pregunta más', errs[0]);
+  });
+  await caso('fondo con movimiento', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0)] }]); await p.evaluate(() => { openLook(); lookTab = 'fondo'; drawLook(); }); const antes = await p.getByText('Con movimiento').count(); await p.locator('.fondos > button[data-fondo]').nth(3).click(); await p.locator('#sheetBody .toggle').last().click(); let g = await leer(); const uno = g.aspecto.fondo; await p.locator('.fondos > button[data-fondo]').nth(4).click(); g = await leer(); const dos = g.aspecto.fondo;
+    await p.locator('.fondos > button[data-fondo]').first().click(); g = await leer(); ck(!antes && uno.mueve === true && dos.mueve === true && dos.id !== uno.id && !g.aspecto && !errs.length, 'se pone en movimiento, sigue al cambiar de fondo y el liso no lo lleva', errs[0] || JSON.stringify([uno.mueve, dos.mueve, g.aspecto]));
+  });
+  await caso('GIF', async () => {
+    await poner([{ name: 'Inicio', keys: [tecla(0), tecla(1)] }]); const pon = async (i, b64, mas = 0) => { await abrir(i); await p.evaluate(() => { tab = 'look'; drawKeySheet(); iconTab = 'mine'; drawKeySheet(); }); await p.locator('#sheetBody input[type=file][accept="image/*"]').setInputFiles({ name: 'x.gif', mimeType: 'image/gif', buffer: Buffer.concat([Buffer.from(b64, 'base64'), Buffer.alloc(mas)]) }); await p.waitForTimeout(700); };
+    await pon(0, MUEVE); await pon(1, QUIETO); let k = (await leer()).pages[0].keys; ck(k[0].image === 'data:image/gif;base64,' + MUEVE && k[0].lleno === true && /^data:image\/(jpeg|png)/.test(k[1].image), 'un GIF que se mueve se guarda entero; uno quieto, como una imagen', k.map(x => x.image.slice(0, 20)));
+    await pon(1, MUEVE, 1.3e6); k = (await leer()).pages[0].keys; ck(!/gif/.test(k[1].image.slice(0, 20)), 'uno que pesa demasiado se queda quieto, y lo dice'); await pon(1, MUEVE, 6e5); await p.evaluate(() => { for (let i = 0; i < 60; i++) change(() => { cfg.pages[0].keys[1].label = 'n' + i; }); }); const past = await p.evaluate(() => [past.length, pastChars]); await p.evaluate(() => { for (let i = 0; i < 61; i++) undo(); }); k = (await leer()).pages[0].keys;
+    ck(past[0] > 60 && past[1] < 2e6 && !/gif/.test(k[1].image.slice(0, 20)) && !errs.length, 'deshacer sigue llegando lejos aunque haya GIF que pesan', errs[0] || JSON.stringify(past)); await p.evaluate(() => redo()); k = (await leer()).pages[0].keys; ck(/^data:image\/gif/.test(k[1].image) && k[1].image.length > 8e5, 'y rehacer lo devuelve entero');
   });
 
   console.log('— Detalles');

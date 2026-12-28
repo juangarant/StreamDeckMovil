@@ -90,6 +90,9 @@ object Twitch {
         }
     }
 
+    /** Deja de esperar a que se escriba el código. La cuenta que hubiera sigue conectada. */
+    fun cancel() { attempt++; code = null; problem = "" }
+
     fun logout() {
         attempt++; code = null; problem = ""; viewers = -1; going.clear(); modes = null
         val (id, token) = kept("client") to kept("access")

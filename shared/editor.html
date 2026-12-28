@@ -255,6 +255,7 @@ input[type=search]::-webkit-search-cancel-button { filter: grayscale(1); }
 .chip.sel { background: var(--fill); color: #fff; }
 .chip.gone { box-shadow: inset 0 0 0 2px var(--amber); background: none; color: var(--text); }
 .chip .i { width: 17px; height: 17px; }
+.many .chip { min-height: 38px; background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); } .many .chip.sel { background: var(--card2); box-shadow: none; color: var(--text); }
 .cap { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 10px; color: #fff; background: radial-gradient(75% 85% at 50% 42%, rgba(255,255,255,.2), rgba(255,255,255,0) 62%, rgba(0,0,0,.2) 118%), var(--c); box-shadow: inset 0 1px 0 rgba(255,255,255,.3); }
 .cap .i { width: 19px; height: 19px; }
 .cap.dark { color: #111; }
@@ -441,6 +442,10 @@ function toPng(img, w, h, type = "image/png", cut = [0, 0, img.width, img.height
 }
 // Lee una imagen elegida por la persona. null: no es una imagen, o el navegador no la entiende.
 const readImage = f => new Promise(ok => { const img = new Image(), u = URL.createObjectURL(f), end = r => { URL.revokeObjectURL(u); ok(r); }; img.onload = () => end(img.width ? img : null); img.onerror = () => end(null); img.src = u; });
+// Un GIF con más de un fotograma, entero. "": no lo es.
+const GIF_MAX = 1.4e6; // ~1 MB
+const readGif = f => f.type !== "image/gif" ? "" : f.arrayBuffer().then(b => { const u = new Uint8Array(b); let n = 0; for (let i = 0; i < u.length - 7 && n < 2; i++) if (u[i] === 0x21 && u[i + 1] === 0xF9 && u[i + 2] === 4 && u[i + 7] === 0) n++;
+  return n < 2 ? "" : new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => ok(""); r.readAsDataURL(new Blob([b], { type: "image/gif" })); }); }).catch(() => "");
 // Los colores de una imagen, en pequeño: para saber si es opaca y cuál es su color a ojo.
 function pixels(img, w = 24, h = 12, cut = [0, 0, img.width, img.height]) { const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(img, ...cut, 0, 0, w, h); return x.getImageData(0, 0, w, h).data; }
 const isOpaque = img => { const d = pixels(img, 48, 48); for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return false; return img.width * img.height > 9; };
@@ -546,6 +551,13 @@ const ACTS = [
   { g: "Twitch", id: "twitch:clip", n: "Crear un clip", d: "Guarda en tu canal lo que acaba de pasar.", s: "Clip", ic: "clapperboard", c: "#8E4EC6", w: "momento guardar" },
   { g: "Twitch", id: "twitch:marker", n: "Poner un marcador", d: "Señala este momento, para encontrarlo luego al editar el vídeo.", s: "Marcador", ic: "bookmark", c: "#8E4EC6", w: "momento resumen" },
   { g: "Twitch", id: "twitch:ad", n: "Poner un anuncio", d: "Solo si tu canal es afiliado o socio.", s: "Anuncio", ic: "megaphone", c: "#8E4EC6", w: "publicidad pausa" },
+  { g: "Twitch", id: "twitch:title", n: "Cambiar el título o la categoría", d: "Deja el canal listo para lo que vas a emitir.", s: "Título", ic: "type", c: "#8E4EC6", ask: true, w: "juego nombre directo" },
+  { g: "Twitch", id: "twitch:poll", n: "Lanzar una encuesta", d: "Sale en el chat y la gente vota. Solo afiliados o socios.", s: "Encuesta", ic: "list-ordered", c: "#8E4EC6", ask: true, w: "votar pregunta votación" },
+  { g: "Twitch", id: "twitch:prediction", n: "Abrir una predicción", d: "La gente apuesta puntos del canal. Solo afiliados o socios.", s: "Predicción", ic: "dice-5", c: "#8E4EC6", ask: true, w: "apuesta puntos" },
+  { g: "Twitch", id: "twitch:say", n: "Escribir en el chat", d: "Un mensaje ya preparado: tus redes, las normas…", s: "Mensaje", ic: "message-circle", c: "#8E4EC6", ask: true, w: "anuncio decir comando" },
+  { g: "Twitch", id: "twitch:mode", n: "Limitar el chat", d: "Solo emotes, solo seguidores, modo lento… Otro toque lo quita.", s: "Limitar chat", ic: "shield", c: "#8E4EC6", ask: true, w: "modo moderar suscriptores" },
+  { g: "Twitch", id: "twitch:clear", n: "Borrar el chat", d: "Quita todos los mensajes. Hay que mantenerla pulsada un momento.", s: "Borrar chat", ic: "trash-2", c: "#8E4EC6", w: "limpiar moderar" },
+  { g: "Twitch", id: "summary", n: "Resumen del directo", d: "Cuánto ha durado, cuánta gente ha habido y quién ha llegado.", s: "Resumen", ic: "clipboard", c: "#8E4EC6", main: true, w: "estadísticas final espectadores" },
   { g: "Panel", id: "folder", n: "Carpeta de teclas", d: "Se abre encima del panel, con más teclas dentro.", s: "Carpeta", ic: "folder-open", c: "#3E63DD", own: true, main: true, w: "grupo" },
   { g: "Panel", id: "multi", n: "Varias acciones seguidas", d: "Una lista de pasos que se hacen en orden, con un toque.", s: "Varias", ic: "layers", c: "#D6409F", ask: true, main: true, w: "macro secuencia pasos múltiples" },
   { g: "Panel", id: "page", n: "Ir a otra página", d: "Cambia de página en el propio móvil.", s: "Página", ic: "arrow-right", c: "#4A5160", ask: true, nostep: true },
@@ -559,16 +571,17 @@ const ACTS = [
 const ACT = new Map(ACTS.map(x => [x.id, x]));
 const actId = a => !a ? "" : a.type === "obs" ? "obs:" + a.request : a.type === "media" ? "media:" + a.key : a.type === "system" ? "system:" + (a.op || "mic") : a.type === "twitch" ? "twitch:" + a.op
   : a.type === "sound" ? (a.stop ? "sound:stop" : "sound") : a.type === "timer" ? "timer:" + (a.mode || "countdown") : a.type === "page" ? (a.to === "back" ? "page:back" : "page") : a.type;
+const CHAT_MODES = { emote_mode: "Solo emotes", follower_mode: "Solo seguidores", subscriber_mode: "Solo suscriptores", slow_mode: "Modo lento" };
 const actOf = a => ACT.get(actId(a));
 // Nombres que ha puesto el editor (también los de antes): al cambiar lo que hace la tecla, cambian solos. Los tuyos, nunca.
-const AUTO = new Set(["", ...ACTS.map(x => x.s), "Programa", "Temporizador", "Ordenador", "Pausar grab.", "Reproducir / pausar"]);
+const AUTO = new Set(["", ...ACTS.map(x => x.s), ...Object.values(CHAT_MODES), "Programa", "Temporizador", "Ordenador", "Pausar grab.", "Reproducir / pausar"]);
 // La acción recién elegida, todavía sin rellenar.
 function newAction(id) {
   const [type, what] = id.split(":"), it = ACT.get(id);
   if (type === "obs") return { type, request: what, ...(it.field ? { data: { [it.field]: "" } } : {}) };
   if (type === "media") return { type, key: what };
   if (type === "system") return { type, op: what };
-  if (type === "twitch") return what === "ad" ? { type, op: what, seconds: 60, confirm: true } : { type, op: what };
+  if (type === "twitch") return { type, op: what, ...{ ad: { seconds: 60, confirm: true }, title: { title: "" }, poll: { title: "", choices: ["", ""], seconds: 120 }, prediction: { title: "", choices: ["", ""], seconds: 120 }, say: { text: "" }, mode: { mode: "" } }[what] };
   if (type === "sound") return what ? { type, stop: true } : { type, file: "" };
   if (type === "timer") return { type, mode: what, seconds: 300, id: newId() };
   if (type === "page") { const other = cfg.pages.findIndex((p, i) => !p.folder && i !== page); return { type, to: what ? "back" : (other < 0 ? firstMain() : other) + 1 }; }
@@ -583,6 +596,8 @@ function missing(a) {
   if (a.request === "ToggleSourceFilter" && !(d.sourceName && d.filterName)) return "Falta elegir el filtro";
   if (a.type === "sound" && !a.stop && !a.file) return "Falta elegir el sonido";
   if (a.type === "system" && a.op === "folder" && !a.path) return "Falta decir qué carpeta";
+  if (a.type === "twitch") { const say = x => (x || "").trim(), two = (a.choices || []).filter(say).length > 1; return { title: say(a.title) || a.game ? "" : "Falta el título o la categoría", say: say(a.text) ? "" : "Falta el mensaje", mode: CHAT_MODES[a.mode] ? "" : "Falta elegir el modo",
+    poll: !say(a.title) ? "Falta la pregunta" : two ? "" : "Faltan las respuestas", prediction: !say(a.title) ? "Falta la pregunta" : two ? "" : "Faltan los resultados" }[a.op] || ""; }
   return { app: a.app ? "" : "Falta elegir la aplicación", url: a.url ? "" : "Falta la dirección", hotkey: a.keys ? "" : "Falta la combinación", text: a.text ? "" : "Falta el texto",
     command: a.command ? "" : "Falta el nombre", chat: a.channel ? "" : "Falta el canal", multi: (a.actions || []).length ? "" : "Faltan los pasos" }[a.type] || "";
 }
@@ -657,6 +672,9 @@ async function api(method, url, body, ms = 30000, more = {}) {
 function defaults() {
   return { version: 1, cols: 6, rows: 3, pages: [{ name: "Inicio", keys: [] }] };
 }
+// Lo que se puede ver con la pantalla en reposo, además de la hora, y lo que sale en la barra de arriba.
+const RESTS = [{ v: "", n: "Solo la hora" }, { v: "fondo", n: "Tu fondo" }, { v: "caratula", n: "La carátula de lo que suena" }, { v: "foto", n: "Una foto" }];
+const BAR = [["directo", "Directo"], ["espectadores", "Espectadores"], ["grabacion", "Grabación"], ["fps", "Fps"], ["bitrate", "Bitrate"], ["perdidos", "Fotogramas perdidos"], ["cpu", "CPU"], ["hora", "Hora"]];
 const isObj = x => !!x && typeof x === "object" && !Array.isArray(x);
 // Cada dato, con la forma que espera el editor. Lo que no se entiende se quita.
 function tidy(o, { text = [], num = [], obj = [] }) {
@@ -666,12 +684,13 @@ function tidy(o, { text = [], num = [], obj = [] }) {
 }
 function tidyAction(a, second) {
   if (!isObj(a) || (second && a.type === "folder")) return false; // una carpeta solo puede ser lo principal de la tecla
-  tidy(a, { text: ["type", "keys", "mac", "text", "key", "request", "hotkey", "id", "app", "name", "url", "path", "file", "channel", "op", "mode", "obs_text", "obs_antes"],
+  tidy(a, { text: ["type", "keys", "mac", "text", "key", "request", "hotkey", "id", "app", "name", "url", "path", "file", "channel", "op", "mode", "obs_text", "obs_antes", "title", "game"],
     num: ["page", "step", "seconds", "ms", "delay_ms", "volume"], obj: ["data", "en", "doble", "mantener", "fin"] });
   if (a.to !== "back") tidy(a, { num: ["to"] });
   if (a.data) tidy(a.data, { text: ["inputName", "sceneName", "sourceName", "filterName"] });
   for (const s of Object.keys(a.en || {})) if (isObj(a.en[s])) tidy(a.en[s], { text: ["app", "name"] }); else delete a.en[s];
   for (const n of ["doble", "mantener", "fin"]) if (a[n] && !tidyAction(a[n], true)) delete a[n];
+  if ("choices" in a) a.choices = Array.isArray(a.choices) ? a.choices.filter(x => typeof x === "string").slice(0, 10) : [];
   if ("actions" in a) a.actions = Array.isArray(a.actions) ? a.actions.filter(x => tidyAction(x, true)) : [];
   return true;
 }
@@ -679,7 +698,7 @@ function tidyAction(a, second) {
 // el editor tiene que abrirse siempre. Lo que está bien no se toca.
 function normalize(c) {
   if (!isObj(c) || !Array.isArray(c.pages) || !c.pages.length) c = defaults();
-  tidy(c, { text: ["ordenador"], num: ["cols", "rows", "saved", "brightness", "salvapantallas"], obj: ["obs", "twitch", "nombres_apps"] });
+  tidy(c, { text: ["ordenador", "reposo", "reposo_foto"], num: ["cols", "rows", "saved", "brightness", "salvapantallas"], obj: ["obs", "twitch", "nombres_apps", "avisos_twitch"] });
   const size = (v, max, def) => v ? Math.min(Math.max(Math.trunc(v), 1), max) : def; // como el móvil
   c.cols = size(c.cols, 12, 6); c.rows = size(c.rows, 8, 3);
   if (!c.obs) c.obs = { host: "localhost", port: 4455, password: "" };
@@ -687,7 +706,8 @@ function normalize(c) {
   if (c.twitch) tidy(c.twitch, { text: ["channel"] });
   if (c.nombres_apps) tidy(c.nombres_apps, { text: Object.keys(c.nombres_apps) });
   const texts = (o, n) => { if (n in o) o[n] = Array.isArray(o[n]) ? o[n].filter(x => typeof x === "string") : []; };
-  texts(c, "mis_iconos"); tidyLook(c);
+  texts(c, "mis_iconos"); texts(c, "barra_sin"); tidyLook(c);
+  if (!RESTS.some(x => x.v && x.v === c.reposo)) delete c.reposo; if (!(c.fotos || {})[c.reposo_foto]) delete c.reposo_foto;
   c.pages = c.pages.map(p => isObj(p) ? p : { name: "", keys: [] }); // sin quitarla: las teclas dicen el número de su página
   if (c.pages.every(p => p.folder)) c.pages.push({ name: "Inicio", keys: [] });
   c.pages.forEach((p, i) => {
@@ -924,8 +944,8 @@ async function status() {
     if (other) pcApps = null; // quizá es otro ordenador: tiene otras aplicaciones
     if (other || obsOn !== !!s.net || obsLive !== !!s.obs) stale = true;
     // Mientras el móvil pide el código, que un estado de antes no lo dé por no pedido.
-    const tw = s.twitch || {}, twWait = twitch.waiting && !tw.code && !tw.login && !tw.problem && Date.now() - twitch.waiting < 60000, twNew = !twWait && ["login", "code", "problem", "client"].some(x => (tw[x] || "") !== (twitch[x] || "")) || !twWait && !!twitch.waiting;
-    if (!twWait) { if (tw.login && twitch.code) toast("Cuenta de Twitch conectada"); twitch = tw; }
+    const tw = s.twitch || {}, twWait = twitch.waiting && !tw.code && !tw.login && !tw.problem && Date.now() - twitch.waiting < 60000, twNew = !twWait && ["login", "code", "problem", "client", "old"].some(x => (tw[x] || "") !== (twitch[x] || "")) || !twWait && !!twitch.waiting;
+    if (!twWait) { if (tw.login && twitch.code && !tw.code && !tw.problem && !tw.old) toast("Cuenta de Twitch conectada"); twitch = tw; }
     if (twNew && sheetMode === "settings" && section === "twitch" && document.activeElement !== $("#s-twitch")) drawSettings(true);
     obsOn = !!s.net; obsLive = !!s.obs; agentInfo = ag; agentOn = !!ag.connected;
     if (stale) { redrawSheet(); drawTip(); }
@@ -947,10 +967,10 @@ function remember(keepFuture) {
   naming(cfg, true); const snap = pack(); past.push(snap); pastChars += snap.length; if (!keepFuture) future = [];
   while (past.length > 1 && (past.length > 200 || pastChars > 25e6)) pastChars -= past.shift().length;
 }
-// En esos pasos, de cada foto de fondo solo va su nombre: pesan mucho y no cambian.
-const album = {};
-const pack = () => { if (!cfg.fotos) return JSON.stringify(cfg); const { fotos, ...c } = cfg; Object.assign(album, fotos); return JSON.stringify({ ...c, fotos: Object.keys(fotos) }); };
-const unpack = text => { const c = JSON.parse(text); if (Array.isArray(c.fotos)) c.fotos = Object.fromEntries(c.fotos.map(id => [id, album[id]])); return c; };
+// En esos pasos, de cada imagen que pesa solo va su número: no cambian, y así se guardan una sola vez.
+const album = [], albumAt = new Map();
+const pack = () => JSON.stringify(cfg, (_, v) => { if (typeof v !== "string" || v.length < 20000 || !v.startsWith("data:")) return v; if (!albumAt.has(v)) { albumAt.set(v, album.length); album.push(v); } return "\u0001" + albumAt.get(v); });
+const unpack = text => JSON.parse(text, (_, v) => typeof v === "string" && v[0] === "\u0001" ? album[+v.slice(1)] : v);
 function undo() { if (!past.length) return; future.push(pack()); const prev = past.pop(); pastChars -= prev.length; restore(prev); toast("Deshecho"); }
 function redo() { if (!future.length) return; remember(true); restore(future.pop()); toast("Rehecho"); }
 // Con sitio para verlo todo, la tecla que se estaba cambiando sigue abierta.
@@ -1124,7 +1144,7 @@ function backCss(f) { // el «background» de un fondo
 // Lo que no se entiende se quita: el editor y el panel solo reciben aspectos que saben dibujar.
 function tidyBack(f, fotos) {
   if (!isObj(f) || !hexOk(f.b)) return;
-  const num = (v, min, max, def) => Number.isFinite(v) ? Math.min(Math.max(v, min), max) : def, text = typeof f.id === "string" ? { id: f.id } : {};
+  const num = (v, min, max, def) => Number.isFinite(v) ? Math.min(Math.max(v, min), max) : def, text = { ...(typeof f.id === "string" ? { id: f.id } : {}), ...(f.mueve === true ? { mueve: true } : {}) };
   if (typeof f.foto === "string" && f.foto) return isObj(fotos) && fotos[f.foto] ? { ...text, foto: f.foto, velo: num(f.velo, 0, .8, 0), b: f.b } : undefined;
   if (!Array.isArray(f.c) || !f.c.length || f.c.length > 6 || !f.c.every(hexOk)) return;
   const luces = (Array.isArray(f.luces) ? f.luces : []).filter(l => Array.isArray(l) && l.length === 6 && hexOk(l[4]) && [0, 1, 2, 3, 5].every(i => Number.isFinite(l[i])) && l[2] > 0 && l[3] > 0).slice(0, 6);
@@ -1160,7 +1180,7 @@ function drawBack(f = backdropOf(rootOf(page))) {
   el.classList.toggle("fold", inside); if (!framed()) return;
   el.classList.toggle("claro", isLight(f));
   const main = cfg.pages.map((p, i) => i).filter(i => !isFolderPage(i)), at = rootOf(page);
-  el.replaceChildren(...(cfg.barra === false ? [] : [h("div", { class: "up" }, h("i", { class: "dot" }), "OBS conectado", h("b", {}, hhmm()))]),
+  el.replaceChildren(...(cfg.barra === false ? [] : [h("div", { class: "up" }, h("i", { class: "dot" }), "OBS conectado", (cfg.barra_sin || []).includes("hora") ? null : h("b", {}, hhmm()))]),
     h("div", { class: "down" }, icon("pencil"), h("b", {}, "Editar"), h("span", {}, main.length > 1 ? main.map(i => h("em", { class: i === at ? "sel" : "" }, cfg.pages[i].name || `Página ${i + 1}`)) : null), h("i", { class: "dot" })));
 }
 
@@ -1599,7 +1619,7 @@ function drawRail() {
   el.style.width = w * z + "px"; el.style.height = hh * z + "px";
   st.replaceChildren(el); fitText(st);
   if (name !== document.activeElement && name.value !== (k.label || "")) name.value = k.label || "";
-  $("#tryBtn").disabled = !a || !TESTS.includes(a.type) || SHOWS_ONLY.includes(a.op) || !!missing(a);
+  $("#tryBtn").disabled = !a || !TESTS.includes(a.type) || SHOWS_ONLY.includes(a.op) || a.op === "clear" || !!missing(a);
 }
 function removeKey() {
   const k = editing; if (!k) return;
@@ -1750,16 +1770,24 @@ function sizeMap(k) {
 function iconPicker(k) {
   const grid = h("div", { class: "icons" }), mine = cfg.mis_iconos || [];
   // Una foto llena la tecla; un dibujo con el fondo transparente va como icono. Se puede cambiar.
-  const put = src => { k.image = src; delete k.svg; k.icon = ""; if (/^data:image\/jpeg/.test(src)) k.lleno = true; else delete k.lleno; }, use = src => upd(() => put(src));
-  const file = h("input", { type: "file", accept: "image/*", style: "display:none", onchange: e => {
+  const put = src => { k.image = src; delete k.svg; k.icon = ""; if (/^data:image\/(jpeg|gif)/.test(src)) k.lleno = true; else delete k.lleno; }, mineToo = src => { cfg.mis_iconos = (cfg.mis_iconos || []).filter(x => x !== src); cfg.mis_iconos.unshift(src); cfg.mis_iconos.splice(40); }, use = src => upd(() => put(src));
+  const file = h("input", { type: "file", accept: "image/*", style: "display:none", onchange: async e => {
     const f = e.target.files[0]; if (!f) return;
+    // Un GIF que se mueve se guarda tal cual: al reducirlo se quedaría quieto. Pesa, así que tiene un tope.
+    const gif = await readGif(f);
+    if (gif && gif.length > GIF_MAX) toast("Ese GIF pesa demasiado (como mucho, 1 MB): se queda quieto");
+    else if (gif && JSON.stringify(cfg).length + 2 * gif.length > 14e6) toast("Ya hay demasiados GIF: este se queda quieto");
+    else if (gif) return untilPainted(readImage(f).then(img => {
+      if (!img) { toast("Ese archivo no es una imagen que se pueda usar"); return; }
+      upd(() => { put(gif); if (isOpaque(img)) k.lleno = true; else delete k.lleno; mineToo(gif); });
+    }));
     untilPainted(readImage(f).then(img => {
       if (!img) { toast("Ese archivo no es una imagen que se pueda usar"); return; }
       // Se reduce para que la configuración siga siendo ligera: 144 px un icono, 320 una foto.
       const photo = isOpaque(img), max = photo ? 320 : 144, sc = Math.min(max / Math.min(img.width, img.height), 640 / Math.max(img.width, img.height), 1), at = photo ? sc : Math.min(144 / img.width, 144 / img.height, 1);
       const png = toPng(img, Math.max(1, Math.round(img.width * at)), Math.max(1, Math.round(img.height * at)), photo ? "image/jpeg" : "image/png");
       if (!png) { toast("El navegador no ha podido leer esa imagen"); return; }
-      upd(() => { put(png); cfg.mis_iconos = (cfg.mis_iconos || []).filter(x => x !== png); cfg.mis_iconos.unshift(png); cfg.mis_iconos.splice(40); });
+      upd(() => { put(png); mineToo(png); });
     }));
   } });
   const nada = h("button", { class: !k.icon && !k.image ? "sel" : "", title: "Sin icono", "aria-label": "Sin icono", onclick: () => upd(() => { k.icon = ""; delete k.svg; delete k.image; }) }, icon("ban"));
@@ -1780,7 +1808,7 @@ function iconPicker(k) {
       : iconTab === "emoji" ? h("input", { id: "f-icon", class: "field", type: "text", placeholder: "O escribe otro emoji", "aria-label": "Otro emoji", value: EMOJIS.includes(k.icon) ? "" : (k.icon || ""), maxlength: 8,
         oninput: e => typed(() => { k.icon = e.target.value.trim(); if (k.icon) { delete k.svg; delete k.image; } }, "icon") }) : null),
     grid, file, iconTab === "mine" && k.image && !k.svg ? toggle("Que llene toda la tecla", "Para fotos. Sin esto, va pequeña, como un icono.", !!k.lleno, on => upd(() => { if (on) k.lleno = true; else delete k.lleno; })) : null,
-    iconTab === "mine" ? h("p", { class: "note" }, "Tus imágenes (PNG, JPG…), para usarlas en cualquier tecla: las fotos la llenan entera y los dibujos con el fondo transparente van como icono.",
+    iconTab === "mine" ? h("p", { class: "note" }, "Tus imágenes (PNG, JPG, GIF…), para usarlas en cualquier tecla: las fotos la llenan entera y los dibujos con el fondo transparente van como icono. Los GIF se mueven.",
       APP ? " Para elegir una que tengas en el ordenador, abre allí este editor: http://192.168.77.1" : null) : null);
 }
 
@@ -1814,7 +1842,7 @@ function pane(a, w, ks) {
   return h("span", { class: "pan", style: `width:${w}px;height:${hh}px;background:${backCss(a.fondo)};--r:${s.r};gap:${g}px;padding:${g}px;grid:1fr 1fr / repeat(3, 1fr)` }, ks.map(k => face({ ...k, action: null }, kw, kh, u, s, a.fondo ? a.fondo.b : BG)));
 }
 function themeView() {
-  const room = $("#sheetBody").clientWidth - 2 * (parseFloat(getComputedStyle($("#sheetBody")).paddingLeft) || 0), n = Math.max(2, Math.floor((room + 10) / 170)), w = Math.floor((room - 10 * (n - 1)) / n), ks = samples(), now = cfg.aspecto || {};
+  const room = $("#sheetBody").clientWidth - 2 * (parseFloat(getComputedStyle($("#sheetBody")).paddingLeft) || 0), n = Math.max(2, Math.floor((room + 10) / 170)), w = Math.floor((room - 10 * (n - 1)) / n), ks = samples(), now = clone(cfg.aspecto || {}); if (now.fondo) delete now.fondo.mueve;
   const own = cfg.pages.some(p => p.fondo);
   return [h("div", { class: "temas", style: `grid-template-columns:repeat(${n}, ${w}px)` }, THEMES.map(t => h("button", { class: "tema" + (!own && same(t.a, now) ? " sel" : ""), "data-tema": t.n,
       style: t.a.letra ? `font-family:SDM-${t.a.letra}` : null, onclick: () => { dress(a => { for (const x of Object.keys(a)) delete a[x]; Object.assign(a, clone(t.a)); for (const p of cfg.pages) delete p.fondo; }); if (own) toast("Puesto en todas las páginas", ["Deshacer", undo]); } }, pane(t.a, w, ks), t.n))),
@@ -1822,7 +1850,8 @@ function themeView() {
 }
 function backView() {
   const root = cfg.pages[rootOf(page)], many = cfg.pages.filter(p => !p.folder).length > 1, here = many && (onlyHere ?? !!root.fondo), now = (here || root.fondo ? root.fondo : (cfg.aspecto || {}).fondo) || null, fotos = cfg.fotos || {};
-  const put = (f, tag) => dress(a => { if (here) { if (f) root.fondo = clone(f); else delete root.fondo; } else { for (const p of cfg.pages) delete p.fondo; a.fondo = f ? clone(f) : ""; } }, tag);
+  const moving = !!now && now.mueve === true, walk = (f, on) => { const { mueve, ...r } = f; return on && canMove(r) ? { ...r, mueve: true } : r; };
+  const put = (f, tag, on = moving) => dress(a => { const g = f && clone(walk(f, on)); if (here) { if (g) root.fondo = g; else delete root.fondo; } else { for (const p of cfg.pages) delete p.fondo; a.fondo = g || ""; } }, tag);
   const sw = (f, on, name) => h("button", { class: on ? "sel" : "", title: name, "aria-label": "Fondo " + name, "data-fondo": f.id || f.foto, style: `background:${backCss(f)}`, onclick: () => put(f.id === "liso" && !here ? null : f) });
   const file = h("input", { type: "file", id: "f-foto", accept: "image/*", "aria-label": "Elegir una foto", onchange: e => { const f = e.target.files[0]; if (f) untilPainted(readImage(f).then(img => { if (!img) return toast("Ese archivo no es una imagen que se pueda usar"); raw = { img, id: "", at: img.width / img.height > 851 / 393 ? .5 : .35 }; cropPhoto(put); })); } });
   const flat = { id: "liso", c: [BG], b: BG }, own = now && now.id === "color", liso = here ? !!now && now.id === "liso" : !now;
@@ -1839,11 +1868,13 @@ function backView() {
     out.splice(1, 0, h("div", { style: "margin:8px 0 -4px" }, slider("Oscurecer", Math.round(now.velo * 100), 80, v => { if (!framed()) return; $("#screen").style.background = backCss(veil(v)); backNow = ""; }, v => put(veil(v))),
       raw && raw.id === now.foto ? slider("Encuadre", Math.round(raw.at * 100), 100, null, v => { raw.at = v / 100; cropPhoto(put, now.velo); }) : null));
   }
+  if (canMove(now)) out.push(h("div", { style: "margin-top:12px" }, toggle("Con movimiento", now.foto ? "La foto se acerca y se aleja muy despacio. Se ve en el panel; aquí está quieta." : "Se mueve muy despacio. Se ve en el panel; aquí está quieto.", moving, on => put(now, undefined, on))));
   if (here && root.fondo) out.push(h("div", { class: "btns" }, button("Que sea como las demás", () => { onlyHere = null; put(null); })));
   out.push(note(APP ? "Para poner una foto que tengas en el ordenador, abre allí este editor: http://192.168.77.1" : "Las fotos se recortan a la forma de la pantalla y se guardan en el móvil."));
   return out;
 }
 // Una foto como fondo. Su nombre termina con su color a ojo; con el velo encima, es «b».
+const canMove = f => !!f && !!(f.foto || f.trama || (f.luces || []).length); // algo que se pueda mover
 const photoBack = (id, velo) => { const c = "#" + id.slice(-6); return { foto: id, velo, b: mix(hexOk(c) ? c : "#6b7280", BLACK, velo) }; };
 // Se recorta a la forma de la pantalla, por donde diga el encuadre, y se guarda con otro nombre: el móvil sabe así que ha cambiado.
 function cropPhoto(put, velo = .25) {
@@ -1852,10 +1883,11 @@ function cropPhoto(put, velo = .25) {
   const d = pixels(img, 24, 11, cut), sum = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (const j of [0, 1, 2]) sum[j] += d[i + j];
   const id = raw.id = newId() + "-" + sum.map(v => Math.round(v / (d.length / 4)).toString(16).padStart(2, "0")).join(""), all = cfg.fotos || {};
   const tag = "foto" + ++gives; change(() => { cfg.fotos = { ...all, [id]: data }; }, tag); put(photoBack(id, velo), tag);
-  change(() => { const used = f => cfg.pages.some(p => p.fondo && p.fondo.foto === f) || ((cfg.aspecto || {}).fondo || {}).foto === f, spare = Object.keys(cfg.fotos).filter(f => !used(f));
-    if (old && spare.includes(old)) delete cfg.fotos[old]; for (const f of spare.slice(0, Math.max(0, Object.keys(cfg.fotos).length - 6))) delete cfg.fotos[f]; }, tag); drawLook(true); // como mucho, seis
+  change(() => { const used = f => cfg.pages.some(p => p.fondo && p.fondo.foto === f) || ((cfg.aspecto || {}).fondo || {}).foto === f || cfg.reposo_foto === f, spare = Object.keys(cfg.fotos).filter(f => !used(f));
+    if (old && spare.includes(old)) delete cfg.fotos[old]; for (const f of spare.slice(0, Math.max(0, Object.keys(cfg.fotos).length - 6))) delete cfg.fotos[f]; }, tag); if (sheetMode === "look") drawLook(true); else if (sheetMode === "settings") drawSettings(true); // como mucho, seis
 }
 function dropPhoto(id) {
+  if (cfg.reposo_foto === id) delete cfg.reposo_foto;
   delete cfg.fotos[id]; if (!Object.keys(cfg.fotos).length) delete cfg.fotos;
   for (const p of cfg.pages) if (p.fondo && p.fondo.foto === id) delete p.fondo;
   if (cfg.aspecto && cfg.aspecto.fondo && cfg.aspecto.fondo.foto === id) { delete cfg.aspecto.fondo; if (!Object.keys(cfg.aspecto).length) delete cfg.aspecto; }
@@ -1987,6 +2019,7 @@ const describeAction = a => {
   if (a.type === "url") return a.url ? "Abrir " + a.url.replace(/^https?:\/\//, "") : it.n;
   if (a.type === "system" && a.op === "folder") return a.path ? "Abrir " + a.path : it.n;
   if (a.type === "page" && a.to !== "back") return `Ir a «${(cfg.pages[a.to - 1] || {}).name || "Página " + a.to}»`;
+  if (a.type === "twitch") { const v = a.op === "mode" ? CHAT_MODES[a.mode] : a.op === "say" ? a.text : a.title || a.name; return v ? `${it ? it.s : "Twitch"} «${v.slice(0, 28)}»` : it ? it.n : "Twitch"; }
   if (a.type === "wait") return "Esperar";
   return it ? it.n : a.type;
 };
@@ -2171,9 +2204,8 @@ function actionDetail(k) {
   if (a.type === "multi") return multiDetail(k);
   if (a.type === "text") return field("Texto", h("textarea", { id: "f-text", class: "field", placeholder: "Un saludo,\nJuan", oninput: e => typed(() => { k.action.text = e.target.value; }, "text") }, a.text || ""));
   if (a.type === "url") return h("div", {}, field("Dirección", text("f-url", { type: "url", placeholder: "twitch.tv/tu_canal" }, v => { v = v.trim(); k.action.url = v && !/^[a-z]+:/i.test(v) ? "https://" + v : v; }, a.url)), agentOn ? null : pcNeeded());
-  if (a.type === "twitch") return h("div", {}, a.op === "ad" ? [h("h3", {}, "Cuánto dura"), chips([30, 60, 90, 120, 180].map(n => ({ n: n < 60 ? n + " s" : n % 60 ? "1 min 30 s" : n / 60 + " min", v: n })), x => x.v === (a.seconds || 60), x => upd(() => { k.action.seconds = x.v; })),
-      note("Se mantiene pulsada un momento, para no ponerlo sin querer. Twitch decide si puede salir y cuánto hay que esperar hasta el siguiente.")] : note("Funciona mientras estás en directo."),
-    twitch.login ? null : warn("Falta conectar tu cuenta de Twitch. ", h("button", { style: "font-weight:650;text-decoration:underline", onclick: () => openSettings("twitch") }, "Conectarla")));
+  if (a.type === "twitch") return h("div", {}, twitchDetail(k, a, text), twitch.login && !twitch.old ? null : warn(twitch.login ? "Esta tecla necesita un permiso nuevo de Twitch. " : "Falta conectar tu cuenta de Twitch. ",
+    h("button", { style: "font-weight:650;text-decoration:underline", onclick: () => openSettings("twitch") }, twitch.login ? "Volver a conectarla" : "Conectarla")));
   if (a.type === "command") return field("Programa", text("f-cmd", { placeholder: system === "Darwin" ? "Spotify" : "spotify" }, v => { k.action.command = v; }, a.command),
     system === "Darwin" ? "El nombre de la app, como lo buscarías en Spotlight (⌘ Espacio)." : system === "Linux" ? "Lo que escribirías en el cuadro Alt+F2: spotify, firefox…" : "Lo que escribirías en Ejecutar (Win+R): notepad, calc, spotify:…");
   if (a.type === "system") return h("div", {}, a.op === "folder" ? field("Carpeta", text("f-folder", { placeholder: agentInfo.os === "windows" ? "C:\\Users\\tu\\Vídeos" : agentInfo.os === "mac" ? "/Users/tu/Movies" : "/home/tu/Vídeos" }, v => { k.action.path = v; }, a.path), "La dirección completa de la carpeta.") : a.op === "output" ? outputDetail(k, a) : PC_NOTES[a.op] ? note(PC_NOTES[a.op]) : null, a.op === "lock" || agentOn ? null : pcNeeded());
@@ -2194,6 +2226,41 @@ function actionDetail(k) {
     h("div", { class: "btns", style: "margin-top:0" }, button(n ? `Abrirla (${n} tecla${n === 1 ? "" : "s"})` : "Abrirla y llenarla", () => openFolderEditor(k), { ic: "folder-open", cls: "btn primary" })),
     note("En el móvil se abre al tocarla y se cierra tocando fuera. Enseña en pequeño lo que tiene dentro, salvo que le pongas un icono.")); }
   return null;
+}
+
+// Las teclas de Twitch.
+let games = { q: "", list: null, busy: false, error: "" }, gamesTimer = null;
+const lasts = n => n < 60 ? n + " s" : n % 60 ? Math.floor(n / 60) + " min 30 s" : n / 60 + " min";
+function twitchDetail(k, a, text) {
+  const write = { autocapitalize: "sentences", spellcheck: "true" }, howLong = (list, def) => chips(list.map(n => ({ n: lasts(n), v: n })), x => x.v === (a.seconds || def), x => upd(() => { k.action.seconds = x.v; }));
+  if (a.op === "ad") return [h("h3", {}, "Cuánto dura"), howLong([30, 60, 90, 120, 180], 60), note("Se mantiene pulsada un momento, para no ponerlo sin querer. Twitch decide si puede salir y cuánto hay que esperar hasta el siguiente.")];
+  if (a.op === "title") {
+    const now = async () => { const r = await api("GET", "/api/twitch/canal").catch(() => ({ error: "el móvil no responde" })); if (r.error) return toast(r.error[0].toUpperCase() + r.error.slice(1)); if (editing) upd(() => { k.action.title = r.title || ""; if (r.game) { k.action.game = r.game; k.action.name = r.name; } }); };
+    const find = async q => { if (games.q !== q) return; const r = await api("GET", "/api/twitch/canal?q=" + encodeURIComponent(q)).catch(() => ({ error: "el móvil no responde" })); if (games.q !== q) return; Object.assign(games, { busy: false, list: (r.games || []).map(g => ({ id: g.id, name: g.name, n: g.name })), error: r.error || "" }); show(); };
+    const out = h("div", { id: "f-games", style: "margin-top:10px" }), show = () => { const el = document.getElementById("f-games") || out; el.replaceChildren(...(!games.q ? [] : games.busy ? [note("Buscando…")] : games.error ? [warn(games.error[0].toUpperCase() + games.error.slice(1) + ".")]
+      : games.list.length ? [chips(games.list, x => x.id === k.action.game, x => { games = { q: "", list: null, busy: false, error: "" }; upd(() => { k.action.game = x.id; k.action.name = x.name; }); })] : [note("Ninguna categoría se llama así.")])); };
+    const parts = [field("Título", text("f-ttitle", { ...write, placeholder: "Déjalo vacío para no cambiarlo", maxlength: 140 }, v => { k.action.title = v; }, a.title)),
+      h("h3", {}, "Categoría"), a.game ? h("div", { class: "row" }, h("b", { class: "grow" }, a.name || "Elegida"), button("Quitar", () => upd(() => { delete k.action.game; delete k.action.name; }), { cls: "mini" })) : null,
+      h("input", { id: "f-game", class: "field", type: "search", placeholder: a.game ? "Buscar otra" : "Buscar: Minecraft, Just Chatting…", "aria-label": "Buscar una categoría", autocomplete: "off", spellcheck: "false", value: games.q, disabled: !twitch.login,
+        oninput: e => { const q = e.target.value.trim(); games = { q, list: null, busy: !!q, error: "" }; show(); clearTimeout(gamesTimer); if (q) gamesTimer = setTimeout(() => find(q), 450); } }), out,
+      h("div", { class: "btns" }, button("Copiar los que tiene ahora el canal", now, { ic: "copy", off: !twitch.login }))];
+    show(); return parts;
+  }
+  if (a.op === "poll" || a.op === "prediction") {
+    const poll = a.op === "poll", max = poll ? 5 : 10, list = a.choices || [], set = (i, v) => { const c = [...(k.action.choices || [])]; c[i] = v; k.action.choices = c; };
+    return [field("Pregunta", text("f-ptitle", { ...write, placeholder: poll ? "¿A qué jugamos ahora?" : "¿Ganamos esta partida?", maxlength: poll ? 60 : 45 }, v => { k.action.title = v; }, a.title)),
+      h("h3", {}, poll ? "Respuestas" : "Resultados"), h("div", { class: "opts" }, list.map((c, i) => h("div", { class: "with", style: "margin-bottom:8px" }, text("f-op-" + i, { ...write, placeholder: poll ? `Respuesta ${i + 1}` : ["Sí", "No"][i] || `Resultado ${i + 1}`, "aria-label": `${poll ? "Respuesta" : "Resultado"} ${i + 1}`, maxlength: 25 }, v => set(i, v), c),
+        list.length > 2 ? h("button", { class: "tool", title: "Quitar", "aria-label": `Quitar ${poll ? "la respuesta" : "el resultado"} ${i + 1}`, onclick: () => upd(() => { k.action.choices = k.action.choices.filter((_, n) => n !== i); }) }, icon("x")) : null))),
+      list.length < max ? button(poll ? "Añadir una respuesta" : "Añadir un resultado", () => upd(() => { k.action.choices = [...k.action.choices, ""]; }), { ic: "plus" }) : null,
+      h("h3", {}, poll ? "Cuánto dura" : "Cuánto tiempo se puede apostar"), howLong([60, 120, 180, 300, 600], 120),
+      note(poll ? "Mientras se vota, la tecla enseña el tiempo que queda: tócala para ver cómo va o terminarla antes. Al acabar, dice qué ha ganado." : "Cuando se sepa el resultado, toca la misma tecla y elige qué ha salido: se reparten los puntos. También se puede cancelar y devolverlos.")];
+  }
+  if (a.op === "say") return [field("Mensaje", h("textarea", { id: "f-say", class: "field", maxlength: 500, placeholder: "¡Sígueme también en Instagram! @…", oninput: e => typed(() => { k.action.text = e.target.value; }, "say") }, a.text || "")),
+    toggle("Que destaque", "Sale como un anuncio del canal, en un recuadro de color.", !!a.announce, on => upd(() => { if (on) k.action.announce = true; else delete k.action.announce; }))];
+  if (a.op === "mode") return [h("h3", {}, "Qué se permite"), chips(Object.entries(CHAT_MODES).map(([v, n]) => ({ n, v })), x => x.v === a.mode, x => upd(() => { const was = CHAT_MODES[k.action.mode]; k.action.mode = x.v; if (!editingStep) nameIt(k, x.n, was); })),
+    note("Un toque lo pone y otro lo quita. La tecla se queda encendida mientras está puesto.")];
+  if (a.op === "clear") return note("Se mantiene pulsada un momento, para no borrarlo sin querer.");
+  return note("Funciona mientras estás en directo.");
 }
 
 // Varias acciones: una lista de pasos que se hacen en orden.
@@ -2422,12 +2489,15 @@ function qrSvg(text) {
   return `<svg viewBox="0 0 ${size + 8} ${size + 8}" shape-rendering="crispEdges"><path d="${d}"/></svg>`;
 }
 function openSettings(which) {
-  shut(true); if (typeof which === "string") section = which;
+  shut(true); copies = null; if (typeof which === "string") section = which;
   openSheetUI("settings"); drawSettings();
 }
 // «alert»: hay algo que hacer en ese apartado.
 const SECTIONS = {
   pantalla: { n: "Pantalla", ic: "layout-grid", draw() {
+    const rest = cfg.reposo || "", fotos = cfg.fotos || {}, hides = v => (cfg.barra_sin || []).includes(v), look = f => { cfg.reposo = "foto"; cfg.reposo_foto = f; };
+    const shot = h("input", { type: "file", id: "f-reposo", accept: "image/*", "aria-label": "Elegir una foto", onchange: e => { const f = e.target.files[0]; if (f) untilPainted(readImage(f).then(img => { if (!img) return toast("Ese archivo no es una imagen que se pueda usar");
+      raw = { img, id: "", at: img.width / img.height > 851 / 393 ? .5 : .35 }; cropPhoto((f, tag) => change(() => look(f.foto), tag)); })); } });
     const br = cfg.brightness > 0 ? cfg.brightness : 0, ss = cfg.salvapantallas ?? 10, total = cfg.pages.reduce((n, q) => n + q.keys.length, 0);
     const size = (label, v, min, max, set) => h("div", { class: "row" }, h("span", { class: "grow" }, label), stepper(v, v > min && (() => { set(v - 1); drawSettings(true); }), v < max && (() => { set(v + 1); drawSettings(true); })));
     const val = h("span", { class: "val", style: "min-width:52px;text-align:right" }, br ? Math.round(br * 100) + " %" : "Normal");
@@ -2437,10 +2507,16 @@ const SECTIONS = {
         h("div", { class: "row" }, "Brillo", h("input", { type: "range", class: "slide", style: `--v:${br * 100}%`, "aria-label": "Brillo", min: 0, max: 100, value: Math.round(br * 100),
           oninput: e => { const v = +e.target.value; e.target.style.setProperty("--v", v + "%"); val.textContent = v ? Math.max(5, v) + " %" : "Normal"; },
           onchange: e => { const v = +e.target.value; change(() => { if (v === 0) delete cfg.brightness; else cfg.brightness = Math.max(.05, v / 100); }, "bright"); drawSettings(true); } }), val),
-        h("div", { class: "row" }, h("span", { class: "grow" }, "Salvapantallas", h("small", {}, "Se oscurece y enseña la hora si no tocas nada. Nunca en directo ni grabando.")),
-          h("select", { class: "field", "aria-label": "Salvapantallas", onchange: e => change(() => { cfg.salvapantallas = +e.target.value; }) }, [[0, "Nunca"], [2, "2 min"], [5, "5 min"], [10, "10 min"], [30, "30 min"]].map(([v, n]) => h("option", { value: v, selected: ss === v }, n)))),
-        toggle("Datos de OBS arriba", "Directo, grabación, fps, fotogramas perdidos, bitrate y CPU.", cfg.barra !== false, on => change(() => { if (on) delete cfg.barra; else cfg.barra = false; })),
+        h("div", { class: "row" }, h("span", { class: "grow" }, "Salvapantallas", h("small", {}, "Se oscurece si no tocas nada. Nunca en directo ni grabando.")),
+          h("select", { class: "field", "aria-label": "Salvapantallas", onchange: e => { change(() => { cfg.salvapantallas = +e.target.value; }); drawSettings(true); } }, [[0, "Nunca"], [2, "2 min"], [5, "5 min"], [10, "10 min"], [30, "30 min"]].map(([v, n]) => h("option", { value: v, selected: ss === v }, n)))),
+        ss > 0 ? h("div", { id: "s-reposo", style: "margin:2px 0 14px" }, chips(RESTS, x => x.v === rest, x => { change(() => { if (x.v) cfg.reposo = x.v; else delete cfg.reposo; if (x.v === "foto" && !cfg.reposo_foto && Object.keys(fotos).length) cfg.reposo_foto = Object.keys(fotos)[0]; }); drawSettings(true); }),
+          rest === "foto" ? h("div", { class: "fondos" }, h("label", { class: "new" }, icon("image"), "Foto", shot), Object.keys(fotos).map(id => h("div", {}, h("button", { class: cfg.reposo_foto === id ? "sel" : "", "aria-label": "Usar esta foto", style: `background:${backCss(photoBack(id, 0))}`, onclick: () => { change(() => look(id)); drawSettings(true); } })))) : null,
+          rest ? note({ fondo: "El fondo de la página en la que estés, con la hora encima.", caratula: agentOn ? "Con la hora al lado. Si no suena nada, sale solo la hora." : "Necesita SDM Escritorio abierto en el ordenador. Si no suena nada, sale solo la hora.", foto: "Con la hora encima." }[rest]) : null) : null,
+        toggle("Datos de OBS arriba", "Directo, grabación, fps, fotogramas perdidos, bitrate y CPU.", cfg.barra !== false, on => { change(() => { if (on) delete cfg.barra; else cfg.barra = false; }); drawSettings(true); }),
+        cfg.barra === false ? null : h("div", { id: "s-barra", class: "many", style: "margin:2px 0 14px" }, chips(BAR.map(([v, n]) => ({ v, n, ic: hides(v) ? "eye-off" : "eye" })), x => !hides(x.v), x => { change(() => { const s = (cfg.barra_sin || []).filter(y => y !== x.v); if (!hides(x.v)) s.push(x.v); if (s.length) cfg.barra_sin = s; else delete cfg.barra_sin; }); drawSettings(true); }),
+          note("Toca los que no quieras ver. Si uno va mal, sale igualmente hasta que se arregle.")),
         toggle("Avisos en directo", "La pantalla parpadea si se pierden fotogramas, si la conexión no da o si llevas 10 segundos con el micro silenciado.", cfg.avisos !== false, on => change(() => { if (on) delete cfg.avisos; else cfg.avisos = false; })),
+        toggle("Resumen al terminar el directo", "Duración, espectadores, cómo ha ido la emisión y quién ha llegado.", cfg.resumen !== false, on => change(() => { if (on) delete cfg.resumen; else cfg.resumen = false; })),
         cfg.pages.filter(q => !q.folder).length > 1 ? toggle("Cambiar de página con dos dedos", "Sin esto, las teclas responden un poco antes. Las pestañas de abajo siguen ahí.", cfg.gesto_paginas !== false, on => change(() => { if (on) delete cfg.gesto_paginas; else cfg.gesto_paginas = false; })) : null)];
   } },
   obs: { n: "OBS", ic: "radio", draw() {
@@ -2457,18 +2533,25 @@ const SECTIONS = {
         h("div", { class: "with", style: "margin-top:10px;align-items:flex-end" }, h("div", { class: "grow" }, field("Equipo", h("input", { id: "s-host", class: "field", type: "text", value: o.host || "localhost", oninput: e => change(() => { o.host = e.target.value; }, "oh") }))),
           h("div", { style: "width:120px" }, field("Puerto", h("input", { id: "s-port", class: "field", type: "number", value: o.port || 4455, oninput: e => change(() => { o.port = +e.target.value || 4455; }, "op") })))))];
   } },
-  twitch: { n: "Twitch", ic: "message-square", alert: () => !!twitch.problem, draw() {
+  twitch: { n: "Twitch", ic: "message-square", alert: () => !!twitch.problem || !!twitch.old, draw() {
     const t = twitch, go = client => { api("POST", "/api/twitch", { action: "login", client }).catch(() => {}); twitch = { ...t, client, waiting: Date.now(), problem: "", code: "" }; drawSettings(true); };
-    if (t.login) return [h("div", { class: "good" }, icon("check"), `Conectado como ${t.login}`), note("Ya puedes usar las teclas de clip, marcador y anuncio. En directo, arriba salen tus espectadores, y el móvil deja el wifi encendido."),
+    const quit = () => { api("POST", "/api/twitch", { action: t.login ? "cancel" : "logout" }).catch(() => {}); twitch = { ...(t.login ? t : {}), client: t.client, code: "", waiting: 0 }; drawSettings(true); }, says = cfg.avisos_twitch || {};
+    const tell = (id, n, what) => toggle(n, what, says[id] !== false, on => { change(() => { const s = cfg.avisos_twitch = { ...cfg.avisos_twitch }; if (on) delete s[id]; else s[id] = false; if (!Object.keys(s).length) delete cfg.avisos_twitch; }); drawSettings(true); });
+    if (t.login && !t.code) return [h("div", { class: "good" }, icon("check"), `Conectado como ${t.login}`), t.problem ? warn(t.problem[0].toUpperCase() + t.problem.slice(1) + ".") : null,
+      t.old ? h("div", {}, warn("Las encuestas, el chat, el título y los avisos de quién llega necesitan permisos que esta cuenta aún no ha dado. Lo demás sigue funcionando."), h("div", { class: "btns" }, button("Volver a conectarla", () => go(t.client), { cls: "btn primary" })))
+        : note("Ya puedes usar las teclas de Twitch. En directo, arriba salen tus espectadores, y el móvil deja el wifi encendido."),
+      h("h3", {}, "Avisar en el panel cuando haya"), tell("seguidor", "Seguidores nuevos"), tell("suscripcion", "Suscripciones", "También las que se regalan."), tell("bits", "Bits"), tell("raid", "Raids"),
+      note("Salen arriba unos segundos, sin sonido y sin tapar las teclas que estás tocando. Solo se ven en el móvil, no en el directo."),
+      h("div", { class: "btns" }, button("Probar los avisos", async () => { const r = await api("POST", "/api/twitch", { action: "avisos" }).catch(() => ({})); toast(r.ok ? APP ? "Cierra el editor: salen en el panel" : "Míralos en el móvil" : "El móvil no responde"); }, { ic: "bell" })), h("h3", {}, "Cuenta"),
       h("div", { class: "btns" }, button("Desconectar la cuenta", e => { // dos toques: que no se quite sin querer
         const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = `Toca otra vez para desconectar a ${t.login}`; setTimeout(() => { delete b.dataset.sure; b.textContent = "Desconectar la cuenta"; }, 4000); return; }
         api("POST", "/api/twitch", { action: "logout" }).catch(() => {}); twitch = { client: t.client }; drawSettings(true); }))];
-    const cancel = h("div", { class: "btns" }, button("Cancelar", () => { api("POST", "/api/twitch", { action: "logout" }).catch(() => {}); twitch = { client: t.client }; drawSettings(true); }));
+    const cancel = h("div", { class: "btns" }, button("Cancelar", quit));
     if (t.code) return [h("div", { class: "byqr" }, t.link ? h("div", { class: "qr", role: "img", "aria-label": "Código QR para entrar en Twitch", html: qrSvg(t.link) }) : null, h("div", {},
       h("p", {}, t.link ? "Escanéalo con el móvil de quien emite, inicia sesión en Twitch y acepta." : `En otro móvil, entra en ${t.url}, inicia sesión y escribe ${t.code}.`),
       note("Al aceptar, aquí saldrá el nombre de la cuenta en unos segundos."), cancel,
       t.link ? h("details", {}, h("summary", {}, "¿No funciona el QR?"), note(`Entra en ${t.url} y escribe ${t.code}.`)) : null))];
-    const busy = !!t.waiting, bad = t.problem ? warn(t.problem[0].toUpperCase() + t.problem.slice(1) + ".") : null, what = h("p", {}, "Para crear clips, poner marcadores y anuncios y ver los espectadores.");
+    const busy = !!t.waiting, bad = t.problem ? warn(t.problem[0].toUpperCase() + t.problem.slice(1) + ".") : null, what = h("p", {}, "Para crear clips, lanzar encuestas, escribir en el chat, cambiar el título, ver los espectadores y saber quién llega.");
     const id = h("input", { id: "s-twitch", class: "field", type: "text", placeholder: "Pégalo aquí", autocomplete: "off", spellcheck: "false", value: t.client || "" });
     const setup = [note("Twitch pide dar de alta la app una vez. Puede hacerlo cualquiera, no hace falta que sea la cuenta que emite. Es gratis, pero esa cuenta tiene que tener activada la verificación en dos pasos."),
       h("ol", { style: "margin:8px 0 0;padding-left:22px;line-height:1.55" }, h("li", {}, "En el ordenador, entra en ", h("b", {}, "dev.twitch.tv/console/apps"), " y pulsa «Registrar tu aplicación»."), h("li", {}, "Nombre: el que quieras, sin la palabra Twitch. URL de redireccionamiento: ", h("b", {}, "http://localhost"), ". Categoría: la que quieras."),
@@ -2508,7 +2591,8 @@ const SECTIONS = {
     return out;
   } },
   copia: { n: "Copia de seguridad", ic: "save", draw() {
-    if (APP) return [h("p", {}, "La copia se guarda en el ordenador. Con el móvil enchufado, abre allí ", h("b", {}, "http://192.168.77.1"), " y vuelve a este apartado."), note("Lleva todas tus páginas, teclas, iconos y ajustes.")];
+    const saved = copiesPart();
+    if (APP) return [...saved, h("h3", {}, "En un archivo"), note("Para guardar una copia donde quieras, abre en el ordenador http://192.168.77.1 y vuelve a este apartado.")];
     const restore = h("input", { type: "file", accept: "application/json,.json", style: "display:none", onchange: async e => {
       const f = e.target.files[0]; if (!f) return;
       try {
@@ -2517,7 +2601,7 @@ const SECTIONS = {
         change(() => { adopt(obj); page = firstMain(); }); closeSheet(true); toast("Copia restaurada", ["Deshacer", undo]);
       } catch (err) { toast("No se ha podido leer: " + err.message); }
     } });
-    return [h("p", {}, "Un archivo con todas tus páginas, teclas, iconos y ajustes."), h("div", { class: "btns" }, button("Descargar una copia", () => {
+    return [...saved, h("h3", {}, "En un archivo"), note("Con todas tus páginas, teclas, iconos y ajustes."), h("div", { class: "btns" }, button("Descargar una copia", () => {
         const u = URL.createObjectURL(new Blob([JSON.stringify(cfg, null, 1)], { type: "application/json" }));
         const el = h("a", { href: u, download: "sdm-configuracion-" + new Date().toISOString().slice(0, 10) + ".json" });
         document.body.append(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 3000);
@@ -2532,11 +2616,37 @@ const SECTIONS = {
       note("Al encenderse, SDM se abre solo. También puedes hacerlo desde el panel: mantén pulsado «Editar» 10 segundos.")];
   } },
 };
+// Las copias que guarda sola la app del ordenador.
+let copies = null, copiesAll = false;
+async function loadCopies() {
+  if (copies && copies.busy) return; copies = { busy: true };
+  const r = await api("GET", "/api/pc/copias").catch(() => ({ error: "el móvil no responde" })); copies = r.error ? { error: r.error } : { list: r.copias || [] };
+  if (sheetMode === "settings" && section === "copia") redrawSheet();
+}
+const copyDate = n => { const [d, t] = n.split(" "), [y, m, day] = d.split("-").map(Number), at = new Date(y, m - 1, day), days = Math.round((new Date().setHours(0, 0, 0, 0) - at) / 864e5);
+  return (days === 0 ? "Hoy" : days === 1 ? "Ayer" : at.toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long", ...(y === new Date().getFullYear() ? {} : { year: "numeric" }) }).replace(/^./, c => c.toUpperCase())) + ", " + t.slice(0, 5).replace("-", ":"); };
+async function restoreCopy(n, b) {
+  b.disabled = true; b.textContent = "Leyendo…";
+  const obj = await api("GET", "/api/pc/copia?n=" + encodeURIComponent(n), undefined, 60000).catch(() => ({ error: "el móvil no responde" }));
+  if (obj.error || !Array.isArray(obj.pages) || !obj.pages.length) { toast("No se ha podido leer: " + (obj.error || "no es una copia de SDM")); return redrawSheet(); }
+  change(() => { adopt(obj); page = firstMain(); }); closeSheet(true); toast("Copia restaurada", ["Deshacer", undo]);
+}
+function copiesPart() {
+  const head = h("p", {}, "Cada vez que cambias algo, SDM Escritorio guarda solo una copia en el ordenador.");
+  if (!agentOn) { copies = null; return [head, note("Ahora no está conectado: ábrelo en el ordenador para ver las copias.")]; }
+  if (!agentInfo.copias) return [head, warn("Tu SDM Escritorio es de antes de que hiciera copias: actualízalo desde su icono en el ordenador.")];
+  if (!copies) loadCopies();
+  if (copies.busy) return [head, note("Mirando qué copias hay…")];
+  if (copies.error) return [head, warn("No se pueden ver las copias: " + copies.error + "."), h("div", { class: "btns" }, button("Volver a mirar", () => { copies = null; drawSettings(true); }))];
+  const list = copiesAll ? copies.list : copies.list.slice(0, 4), rest = copies.list.length - list.length;
+  return [head, list.length ? h("div", { id: "copias", style: "margin-top:8px" }, list.map(c => h("div", { class: "row" }, h("span", { class: "grow" }, copyDate(c.name), h("small", {}, c.size < 1e6 ? Math.max(1, Math.round(c.size / 1000)) + " KB" : (c.size / 1e6).toLocaleString("es", { maximumFractionDigits: 1 }) + " MB")), h("button", { class: "mini", onclick: e => restoreCopy(c.name, e.currentTarget) }, "Restaurar")))) : note("Todavía no hay ninguna: la primera se hace en cuanto cambies algo."),
+    rest > 0 ? h("div", { class: "btns" }, button(`Ver las ${copies.list.length}`, () => { copiesAll = true; drawSettings(true); })) : null, note("Se guardan las 10 últimas y una por día del último mes. Los archivos de sonido se quedan en el móvil.")];
+}
 let obsMore = false, showPass = false;
 function drawSettings(keep) {
   const rail = $("#rail"); rail.dataset.of = "settings";
   rail.replaceChildren(h("nav", { class: "nav", "aria-label": "Apartados de los ajustes" }, Object.entries(SECTIONS).map(([id, s]) => h("button", { class: id === section ? "sel" : "", "data-set": id, "aria-current": id === section ? "page" : null,
-    onclick: () => { section = id; drawSettings(); } }, icon(s.ic), s.n, s.alert && s.alert() ? h("u", { title: "Hay algo que hacer aquí" }) : null))));
+    onclick: () => { section = id; copies = null; drawSettings(); } }, icon(s.ic), s.n, s.alert && s.alert() ? h("u", { title: "Hay algo que hacer aquí" }) : null))));
   drawBar(SECTIONS[section].n, false); paint(keep, SECTIONS[section].draw());
 }
 $("#settingsBtn").onclick = () => openSettings();

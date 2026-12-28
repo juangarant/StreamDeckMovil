@@ -39,9 +39,9 @@ fi
 rep=$(grep -oE '^(async )?function [A-Za-z0-9_]+' "$RAIZ/shared/editor.html" | sed 's/.* //' | sort | uniq -d); [ -z "$rep" ] || { echo "  ✗ nombres repetidos en el editor: $rep"; mal=1; }
 export SEMILLA=${GITHUB_RUN_NUMBER:-1} # cada vez, un recorrido distinto
 for n in $NAVEGADORES; do
-  E="editor edicion dos azar recorrido-movil recorrido-ordenador"; for e in $E; do ip netns add "sdm-$e" 2>/dev/null; lanza $e ip netns exec "sdm-$e" bash -c "navegador $e $n"; done
+  E="editor edicion-1 edicion-2 dos azar recorrido-movil recorrido-ordenador"; for e in $E; do ip netns add "sdm-$e" 2>/dev/null; lanza $e ip netns exec "sdm-$e" bash -c "navegador $e $n"; done
   [ "$n" != chromium ] || { recoge obs "OBS"; recoge directo "En directo: mezclador, emergencia, textos y avisos"; }
-  recoge editor "Editor en $n"; recoge edicion "Editor en $n: editar sin perder nada"; recoge dos "Editor en $n: dos a la vez"; recoge azar "Editor en $n: usado al azar"
+  recoge editor "Editor en $n"; recoge edicion-1 "Editor en $n: editar sin perder nada"; recoge edicion-2 "Editor en $n: editar sin perder nada (y 2)"; recoge dos "Editor en $n: dos a la vez"; recoge azar "Editor en $n: usado al azar"
   recoge recorrido-movil "Editor en $n: recorrido en la pantalla del móvil"; recoge recorrido-ordenador "Editor en $n: recorrido en la del ordenador"; for e in $E; do ip netns del "sdm-$e"; done
 done
 fin() { [ $mal = 0 ] && echo "TODO CORRECTO" || echo "HAY FALLOS"; exit $mal; }

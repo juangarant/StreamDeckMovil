@@ -189,6 +189,22 @@ sh(f"dumpsys gfxinfo {PKG} reset")
 for _ in range(5): key(5); time.sleep(0.6); tap(60, H // 2); time.sleep(0.6)
 g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez al abrir y cerrar una carpeta:", " · ".join(l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th|90th|99th", l))[:300]); check(pid() == P0, "y sigue abierta", (P0, pid()))
 
+print("— Avisos, reposo y movimiento")
+top = lambda: "MainActivity" if "MainActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'") else "otra"
+LUCES = {"id": "x", "c": ["#0a0f2c", "#1b1440"], "a": 160, "luces": [[.2, .2, .5, .7, "#3E63DD", .8], [.8, .7, .5, .7, "#D6409F", .7]], "trama": ["estrellas", "#ffffff", .5], "b": "#10122f"}
+GIF = "data:image/gif;base64,R0lGODlhKAAoAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAKAAoAAAIQwABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzgJBgQAIfkEAQoAAQAsAAAAACgAKACBAAD/AAAAAAAAAAAACEMAAQgcSLCgwYMIEypcyLChw4cQI0qcSLGixYsYM2rcyLGjx48gQ4ocSbKkyZMoU6pcybKly5cwY8qcSbOmzZs4CQYEADs="
+conf = lambda **m: (http_("PUT", "/api/config", json.dumps({**rich, **m})), time.sleep(2))
+conf(aspecto={"fondo": LUCES}); m = moved(0, H); check(min(m) == 0, "con un fondo quieto no se mueve nada", m); conf(aspecto={"fondo": {**LUCES, "mueve": True}}); m = moved(0, H); shot("fondo-mueve.png"); check(min(m) > H * .3, "un fondo con movimiento se mueve", m)
+sh(f"dumpsys gfxinfo {PKG} reset"); time.sleep(4); g = sh(f"dumpsys gfxinfo {PKG}"); n = int(re.search(r"Total frames rendered: (\d+)", g)[1]); print("  · fluidez con el fondo en movimiento:", " · ".join(l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th|90th|99th", l))[:300]); check(n < 150, "y no dibuja más de lo necesario (en 4 s)", n)
+conf(aspecto={"fondo": {"foto": "f", "velo": 0, "b": "#c95927", "mueve": True}}, fotos={"f": FOTO}); check(pid() == P0, "también una foto")
+conf(pages=[{"name": "GIF", "keys": [k(0, "", "", "#2A2F3A", {"type": "clock"}), {**k(2, "GIF", "", "#2A2F3A", {"type": "media", "key": "next"}), "image": GIF, "lleno": True}]}]); s = set()
+for _ in range(14): s.add(tuple(v > 128 for v in pixel(pixels(), W * 5 / 12, H * .12)))
+shot("gif.png"); check(len(s) == 2 and pid() == P0, "un GIF se mueve en su tecla", s)
+conf(); http_("POST", "/api/twitch", json.dumps({"action": "avisos"})); time.sleep(1.2); shot("aviso-twitch.png"); a = pixels(); time.sleep(22); b = pixels(); shot("aviso-twitch-fin.png"); y = int(H * .1); check(any(pixel(a, x, y) != pixel(b, x, y) for x in range(W // 4, 3 * W // 4, 6)), "los avisos de quién llega salen arriba y se van solos")
+conf(pages=[{"name": "Resumen", "keys": [k(0, "Resumen", "🏆", "#8E4EC6", {"type": "summary"})]}]); key(0); time.sleep(1.5); shot("resumen.png"); x = sh("uiautomator dump /sdcard/v.xml >/dev/null; cat /sdcard/v.xml"); check("directo" in x.lower() and pid() == P0, "la tecla del resumen lo abre", re.findall(r'text="([^"]+)"', x)[:4]); sh("input keyevent 4"); time.sleep(1); check(top() == "MainActivity", "y «Atrás» lo cierra")
+x, y = W * 5 // 12, H // 2; sh(f"input swipe {x} {y} {x} {y} 250"); time.sleep(1.5); a = top(); sh(f"input swipe {x} {y} {x} {y} 1000"); time.sleep(3); b = top(); check((a, b) == ("MainActivity", "otra"), "mantener un hueco vacío abre el editor; tocarlo, no", (a, b)); sh("input keyevent 4"); time.sleep(2)
+conf(barra_sin=["hora", "cpu", "fps"], reposo="fondo", aspecto={"fondo": LUCES}, salvapantallas=1); time.sleep(75); shot("reposo-fondo.png"); m = margin(); check(len(set(m)) > 4 and pid() == P0, "en reposo, con el fondo y la hora", m[::12]); m = moved(0, H); check(min(m) == 0, "y sin gastar", m); tap(W // 2, H // 2); time.sleep(1); shot("reposo-despierta.png"); conf()
+
 # Con Twitch de verdad: a un ID inventado tiene que contestar que no lo conoce. Solo informa: que Twitch falle no es culpa de la app.
 sh("svc wifi enable"); time.sleep(8); http_("POST", "/api/twitch", json.dumps({"action": "login", "client": "a1" * 15})); t = {}
 for _ in range(60):

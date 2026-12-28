@@ -19,7 +19,7 @@ Qué hace el Stream Deck de Elgato (software 7.x y su plugin de OBS) y cómo lo 
 | Biblioteca de iconos e iconos propios | ✅ | Lucide (148) con buscador y «Mis iconos». Una foto puede llenar toda la tecla |
 | Cambiar el fondo y el aspecto del panel | ✅ | «Personalizar»: 14 temas de un toque; fondos (también con una foto tuya, o uno por página); estilo, forma, colores y separación de las teclas, y seis letras |
 | Brillo, salvapantallas | ✅ | En el propio móvil |
-| Exportar/importar perfiles | ✅ | Editor desde el ordenador (`http://192.168.77.1`) → Copia de seguridad |
+| Exportar/importar perfiles | ✅ | Editor desde el ordenador (`http://192.168.77.1`) → Copia de seguridad. SDM Escritorio, además, guarda copias solo |
 | Chat de Twitch | ✅ (solo lectura) | Por el wifi del móvil |
 | Abrir programas y webs | ✅ | Con SDM Escritorio (la app opcional del ordenador) |
 | Perfiles inteligentes (cambian según la app activa) | ✅ | Con SDM Escritorio |
@@ -28,7 +28,9 @@ Qué hace el Stream Deck de Elgato (software 7.x y su plugin de OBS) y cómo lo 
 | Qué está sonando, con su carátula | ✅ | Con SDM Escritorio. En Mac, solo Spotify y Música |
 | Procesador, memoria y temperatura | ✅ | Con SDM Escritorio. Windows no da la temperatura |
 | Elegir la salida de sonido | ✅ | Con SDM Escritorio |
-| Twitch: clip, marcador, anuncio y espectadores | ✅ | Con tu cuenta, por el wifi del móvil |
+| Twitch: clip, marcador, anuncio, título y categoría, encuestas, predicciones, chat y espectadores | ✅ | Con tu cuenta, por el wifi del móvil |
+| Avisos de seguidores, suscripciones, bits y raids; resumen del directo | ✅ (extra) | En la pantalla del móvil |
+| Teclas con GIF y fondos con movimiento | ✅ | En el editor |
 | Botón de emergencia | ✅ (extra) | Micros cerrados, sonidos parados y escena de pausa con un toque; otro lo deja como estaba |
 | Contadores y cuenta atrás en la pantalla del directo | ✅ (extra) | En un texto de OBS; la cuenta atrás puede cambiar de escena al acabar |
 | Avisos en directo | ✅ (extra) | Fotogramas perdidos, conexión que no da y micro silenciado |

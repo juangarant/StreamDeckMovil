@@ -105,18 +105,26 @@ fun editor(port: Int) {
             out.put(org.json.JSONArray(listOf(hex(t.fill), hex(t.ink), hex(t.icon), hex(t.glow), hex(s.folder), hex(Skin.plainCap(base)), s.radius, s.gap, s.side, s.foot, s.names, s.font, if (s.holes) 1 else 0, if (s.backdrop?.light == true) 1 else 0))) }
         val b = out.toString().toByteArray(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; start() }
     var cfg = """{"version":1,"saved":1,"cols":5,"rows":3,"iconos_lucide":1,"pages":[{"name":"Inicio","keys":[]},{"name":"Dos","keys":[]}]}"""
-    var n = 0; var tw = JSONObject()
+    var n = 0; var tw = JSONObject(); var turn = 0
     EditorServer(Ctx(d), object : EditorServer.Api {
-        override fun config() = cfg; override fun saved() = JSONObject(cfg).optLong("saved"); override fun saveConfig(json: JSONObject): String? { cfg = json.toString(); try { distinto(json)?.let { println("  ✗ PANEL DISTINTO: $it en ${cfg.take(700)}") } } catch (e: Exception) { println("(rara: $e en ${cfg.take(700)})") }; return null }
-        override fun status() = JSONObject("""{"connected":true,"phone":true,"hid":true,"net":true,"obs":true,"system":"Darwin","detected":"mac","app_version":170,"update":{"latest":170,"state":""},"agent":{"connected":true,"os":"mac","version":"0.1.0","build":14}}""").put("saved", saved()).put("twitch", tw)
+        override fun config() = cfg; override fun saved() = JSONObject(cfg).optLong("saved"); override fun saveConfig(json: JSONObject): String? { cfg = json.toString(); try { distinto(json)?.let { println("  ✗ PANEL DISTINTO: $it en ${cfg.take(700)}") } } catch (e: Error) { println("  ✗ PANEL DISTINTO: $e ${e.stackTrace.take(6)}") } catch (e: Exception) { println("(rara: $e en ${cfg.take(700)})") }; return null }
+        override fun status() = JSONObject("""{"connected":true,"phone":true,"hid":true,"net":true,"obs":true,"system":"Darwin","detected":"mac","app_version":170,"update":{"latest":170,"state":""},"agent":{"connected":true,"os":"mac","version":"0.1.0","build":14,"copias":true}}""").put("saved", saved()).put("twitch", tw)
         override fun test(a: JSONObject): String? { println("PRUEBA $a"); return null }
         override fun obs() = JSONObject("""{"scenes":["A"],"inputs":["Mic"],"texts":["Rotulo"],"filters":{}}"""); override fun setCounter(id: String, value: Int) {}
         override fun update(json: JSONObject) {}; override fun wifi() = JSONObject("""{"networks":[],"saved":["x"]}""")
         // Twitch da un código y, al momento, alguien lo acepta.
-        override fun twitch(json: JSONObject) { if (json.optString("action") == "login") { tw = JSONObject().put("client", json.optString("client")).put("code", "ABCDEFGH").put("url", "twitch.tv/activate").put("link", "https://www.twitch.tv/activate?public=true&device-code=ABCDEFGH"); kotlin.concurrent.thread { Thread.sleep(5000); if (tw.has("code")) tw = JSONObject().put("client", tw.optString("client")).put("login", "CanalDePrueba") } } else tw = JSONObject().put("client", tw.optString("client")) }
+        override fun twitchAsk(q: String) = if (q.isEmpty()) JSONObject().put("title", "El de ahora").put("game", "9").put("name", "Just Chatting") else if (q == "nada") JSONObject().put("games", org.json.JSONArray()) else JSONObject().put("games", org.json.JSONArray(listOf(JSONObject().put("id", "7").put("name", "Juego $q & más"))))
+        override fun backup(name: String) = if (name == "2026-01-02 10-20-30") JSONObject("""{"cols":4,"rows":2,"pages":[{"name":"Recuperada","keys":[{"pos":1,"label":"Vuelve"}]}]}""") else JSONObject().put("error", "esa copia ya no está en el ordenador")
+        override fun twitch(json: JSONObject) { println("TWITCH ${json.optString("action")}"); val mine = ++turn
+            // Una cuenta conectada con una versión anterior: vuelve a pedir el código, sin dejar de estar conectada.
+            if (json.optString("action") == "vieja") { tw = JSONObject().put("client", "a".repeat(30)).put("login", "CanalDePrueba").put("old", true); return }
+            if (json.optString("action") == "avisos") return
+            if (json.optString("action") == "cancel") { tw.remove("code"); tw.remove("link"); return }
+            if (json.optString("action") == "login") { tw = JSONObject().put("client", json.optString("client")).put("login", tw.optString("login")).put("old", tw.optBoolean("old")).put("code", "ABCDEFGH").put("url", "twitch.tv/activate").put("link", "https://www.twitch.tv/activate?public=true&device-code=ABCDEFGH"); kotlin.concurrent.thread { Thread.sleep(5000); if (mine == turn && tw.has("code")) tw = JSONObject().put("client", tw.optString("client")).put("login", "CanalDePrueba") } } else tw = JSONObject().put("client", tw.optString("client")) }
         override fun soundsChanged() { println("SONIDOS ${++n}") }
         // Como contesta SDM Escritorio en un Mac: sus aplicaciones y cuál es cada una de las teclas (null: no está).
         override fun pc(what: String): JSONObject {
+            if (what == "backups") return JSONObject().put("ok", true).put("copias", org.json.JSONArray((0..5).map { JSONObject().put("name", if (it == 0) "2026-01-02 10-20-30" else "2025-12-0$it 08-00-00").put("size", 12345) }))
             if (what == "outputs") return JSONObject().put("ok", true).put("outputs", org.json.JSONArray(listOf("Altavoces del MacBook Pro", "Cascos", "Tele").mapIndexed { i, n -> JSONObject().put("id", "s$i").put("name", n).put("on", i == 0) }))
             val here = listOf("Calculadora", "Firefox", "Safari").map { JSONObject().put("id", "/Applications/$it.app").put("name", it) }; val same = JSONObject()
             val keys = Local(Ctx(d)).appKeys(JSONObject(cfg)); for (i in 0 until keys.length()) { val id = keys.getJSONObject(i).getString("app"); same.put(id, here.firstOrNull { it.getString("id") == id || it.getString("name") in keys.getJSONObject(i).getString("name") } ?: JSONObject.NULL) }
