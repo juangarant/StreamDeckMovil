@@ -36,36 +36,45 @@ def dumps():
                 w = at(struct.unpack("<Q", d[sr + p:sr + p + 8])[0])
                 if w and not w.startswith(("ld-linux", "libc.so")): seen.append(w)
         print("  pila:", " < ".join(seen[:70]))
+def stacks():  # qué está haciendo cada hilo del emulador
+    pid = subprocess.run("pgrep -f qemu-system | head -1", shell=True, capture_output=True, text=True).stdout.strip()
+    if not pid: print("ya no hay emulador"); return
+    o = subprocess.run(f"sudo timeout 60 gdb -p {pid} -batch -ex 'set pagination off' -ex 'thread apply all bt 22' 2>/dev/null", shell=True, capture_output=True, text=True).stdout; open("pilas.txt", "w").write(o); same = {}
+    for t in o.split("\nThread ")[1:]:
+        name = t.split('"')[1] if '"' in t.split("\n")[0] else "?"; f = []
+        for l in t.split("\n")[1:]:
+            if l.startswith("#"): w = l.split(" in ", 1)[-1] if " in " in l else l.split(None, 1)[-1]; f.append((w.split(" (")[0] if not w.startswith("??") else "?" + (l.rsplit("/", 1)[-1] if " from " in l else ""))[:90])
+        same.setdefault(" < ".join(f), []).append(name)
+    print("--- hilos"); [print(len(n), ",".join(sorted(set(n)))[:120], "::", k[:1500]) for k, n in sorted(same.items(), key=lambda x: -len(x[0]))]
 def lost(where_):
-    say("SE HA APAGADO:", where_); time.sleep(3); print("dispositivos:", adb("devices").replace("\n", " "))
-    print(subprocess.run("ps aux | grep -i [q]emu | cut -c1-200; free -m; sudo dmesg | tail -n 25", shell=True, capture_output=True, text=True).stdout)
-    try: dumps()
-    except Exception as e: print("volcado:", repr(e))
-    print("--- emulador\n" + open("emulador.log", errors="replace").read()[-2500:]); print("--- logcat"); print(subprocess.run("tail -n 60 logcat.txt | cut -c1-260", shell=True, capture_output=True, text=True).stdout); sys.exit(1)
+    say("SIN RESPUESTA:", where_); stacks(); time.sleep(25); print("dispositivos:", adb("devices", timeout=10).replace("\n", " "), "· contesta:", sh("echo si", timeout=10))
+    print(subprocess.run("ps aux | grep -i [q]emu | cut -c1-160; free -m | head -2; sudo dmesg | tail -n 4", shell=True, capture_output=True, text=True).stdout)
+    print("--- emulador\n" + open("emulador.log", errors="replace").read()[-900:]); print("--- logcat"); print(subprocess.run("tail -n 25 logcat.txt | cut -c1-200", shell=True, capture_output=True, text=True).stdout); sys.exit(1)
 def look(what, n=1, wait=1):
     for i in range(n):
-        d = adb("exec-out", "screencap", "-p", raw=True, timeout=40)
-        if d[:4] != b"\x89PNG":
-            time.sleep(1.5); d = adb("exec-out", "screencap", "-p", raw=True, timeout=40)
-            if d[:4] != b"\x89PNG": lost(f"{what} ({i})")
+        d = adb("exec-out", "screencap", "-p", raw=True, timeout=12)
+        if d[:4] != b"\x89PNG": lost(f"{what} ({i})")
         open(f"{what}.png", "wb").write(d); time.sleep(wait)
-    say("bien:", what)
+    if n > 0 and not what.startswith("bucle"): say("bien:", what)
 adb("logcat", "-c"); subprocess.Popen("adb logcat -b all -v time > logcat.txt", shell=True)
 sh("wm size 1080x2340; wm density 420; settings put system accelerometer_rotation 0; settings put system user_rotation 1; svc power stayon true; settings put global animator_duration_scale 0"); adb("forward", "tcp:17880", "tcp:7880")
 say(sh("getprop ro.build.fingerprint"), sh("dumpsys SurfaceFlinger | grep -i GLES"), sh("dumpsys webviewupdate | grep -i current")); say(adb("install", "-r", APK, timeout=120)); sh(f"am start -W -n {PKG}/.MainActivity"); time.sleep(6)
 colors = ["#C0392B", "#8E44AD", "#2C3E50", "#16A085", "#6C5CE7", "#D35400"]
 cfg = {"version": 1, "saved": 5, "cols": 5, "rows": 3, "iconos_lucide": 1, "salvapantallas": 0, "pages": [{"name": "Página A", "keys": [{"pos": i, "label": f"Tecla {i}", "icon": "🎮", "color": colors[i % 6], "action": {"type": "counter", "step": 1}} for i in range(12)]}, {"name": "Página B", "keys": []}]}
 say("PUT", http_("PUT", "/api/config", json.dumps(cfg))[0]); time.sleep(3); look("panel")
-if V == "config": say("PUT", http_("PUT", "/api/config", json.dumps({**cfg, "aspecto": NEON}))[0]); look("panel-neon", 12)
-else:
-    sh("input tap 200 1050"); time.sleep(6); look("editor", 2)
-    if V == "editor": say("PUT", http_("PUT", "/api/config", json.dumps({**cfg, "aspecto": NEON}))[0]); look("editor-neon", 14)
-    else:
-        sh("input tap 1874 76"); time.sleep(2.5); look("personalizar")
-        if V == "mira": look("personalizar", 16)
-        if V == "arbol":
-            for i in range(6): say(sh("uiautomator dump /sdcard/v.xml")[:120]); look(f"arbol-{i}")
-        if V.startswith("toca"):
-            for n, x, y in (("sakura", 1508, 658), ("neon", 2038, 658), ("aurora", 2038, 1008), ("algodon", 1508, 1008), ("clasico", 1508, 300)): sh(f"input tap {x} {y}"); time.sleep(1); look(n, 4)
-        if V.startswith("neon"): sh("input tap 2038 658"); time.sleep(1); look("neon", 12)
+TEMAS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "temas.json")))
+def loop(what, secs):
+    e = time.time() + secs; i = 0
+    while time.time() < e:
+        for n, t in TEMAS.items():
+            i += 1; c = {**cfg, "saved": 5 + i, "aspecto": t} if t else {**cfg, "saved": 5 + i}; c["pages"] = [{**cfg["pages"][0], "keys": [{**k, "label": f"{n} {k['pos']}"} for k in cfg["pages"][0]["keys"]]}, cfg["pages"][1]]
+            try: http_("PUT", "/api/config", json.dumps(c))
+            except Exception as x: lost(f"{what} {n} (vuelta {i}): {x!r}")
+            time.sleep(0.7); look(f"{what} {n} (vuelta {i})".replace(" ", "-"), 1, 0)
+            if time.time() > e: break
+    say("bien:", what, i, "cambios")
+if V != "panel":
+    if V == "tiembla": sh("settings put global animator_duration_scale 1")
+    sh("input tap 200 1050"); time.sleep(6); look("editor", 2); loop("bucle-editor", 80)
+else: loop("bucle-panel", 80)
 say("TODO BIEN", V)
