@@ -19,6 +19,7 @@ mod active;
 mod apps;
 #[cfg(feature = "audio")]
 mod audio;
+mod copias;
 mod editor;
 mod install;
 #[cfg(relevo)]

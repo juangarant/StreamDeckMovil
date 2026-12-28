@@ -124,13 +124,48 @@ fun editor(port: Int) {
         }
     }).start(); println("listo"); Thread.sleep(600_000)
 }
+/** Quién llega al directo, con un EventSub de mentira: saludo, señales de vida, repetidos, cambio de conexión y cortes. */
+class Avisador { val srv = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")); val socks = java.util.concurrent.CopyOnWriteArrayList<Socket>(); val paths = java.util.concurrent.CopyOnWriteArrayList<String>(); var n = 0; @Volatile var got = 0
+    init { kotlin.concurrent.thread(isDaemon = true) { while (true) { val s = srv.accept(); val i = s.getInputStream(); val h = StringBuilder(); while (!h.endsWith("\r\n\r\n")) h.append(i.read().toChar()); paths.add(h.lines().first()); s.getOutputStream().write("HTTP/1.1 101 Switching Protocols\r\n\r\n".toByteArray()); socks.add(s); msg(s, "session_welcome", """{"session":{"id":"ses${socks.size}","status":"connected","keepalive_timeout_seconds":1}}"""); kotlin.concurrent.thread(isDaemon = true) { try { while (i.read() >= 0) got++ } catch (_: Exception) {} } } } }
+    fun msg(s: Socket, type: String, payload: String, sub: String = "", id: String = "m${++n}") { val d = """{"metadata":{"message_id":"$id","message_type":"$type","message_timestamp":"2026-01-01T00:00:00Z","subscription_type":"$sub"},"payload":$payload}""".toByteArray(); val o = java.io.ByteArrayOutputStream(); o.write(0x81); if (d.size < 126) o.write(d.size) else { o.write(126); o.write(d.size shr 8); o.write(d.size and 255) }; o.write(d); s.getOutputStream().apply { write(o.toByteArray()); flush() } }
+    fun event(sub: String, e: String, s: Socket = socks.last(), id: String = "m${++n}") = msg(s, "notification", """{"subscription":{"type":"$sub"},"event":$e}""", sub, id)
+}
+val avisador = Avisador(); val llegan = java.util.concurrent.CopyOnWriteArrayList<Llegada>()
+fun llegadas() {
+    fun until(s: Int, f: () -> Boolean): Boolean { val t = System.nanoTime(); while (!f() && System.nanoTime() - t < s * 1e9) Thread.sleep(20); return f() }; val a = avisador; fun said() = llegan.map { it.name + ": " + it.text }
+    check(until(8) { a.socks.size == 1 }, "se pone a escuchar quién llega"); Thread.sleep(400)
+    a.event("channel.follow", """{"user_id":"1","user_login":"ana","user_name":"Ana"}""", id = "igual"); a.event("channel.follow", """{"user_id":"1","user_name":"Ana"}""", id = "igual"); a.event("channel.subscribe", """{"user_name":"Bea","tier":"2000","is_gift":false}"""); a.event("channel.subscribe", """{"user_name":"Uno","tier":"1000","is_gift":true}"""); a.event("channel.subscription.gift", """{"user_name":null,"is_anonymous":true,"total":5,"tier":"1000"}"""); a.event("channel.subscription.message", """{"user_name":"Eva","tier":"1000","cumulative_months":7,"message":{"text":"x"}}"""); a.event("channel.cheer", """{"user_name":"Leo","is_anonymous":false,"bits":1500}"""); a.event("channel.raid", """{"from_broadcaster_user_name":"Otra","viewers":34}"""); a.event("channel.nuevo", "{}")
+    check(until(5) { llegan.size >= 6 } && said() == listOf("Ana: te sigue", "Bea: suscripción de nivel 2 nueva", "Anónimo: regala 5 suscripciones", "Eva: suscripción: 7 meses", "Leo: 1.500 bits", "Otra: raid con 34 personas"), "seguidores, suscripciones, bits y raids, una vez cada uno", said())
+    val old = a.socks.last(); a.msg(old, "session_reconnect", """{"session":{"id":"ses1","status":"reconnecting","reconnect_url":"ws://127.0.0.1:${a.srv.localPort}/otra?x=1"}}"""); check(until(5) { a.socks.size == 2 } && "GET /otra?x=1 " in a.paths.last(), "si Twitch pide cambiar de conexión, abre la otra", a.paths.last()); a.event("channel.follow", """{"user_name":"Mar"}""", old); a.event("channel.follow", """{"user_name":"Sol"}"""); check(until(5) { said().containsAll(listOf("Mar: te sigue", "Sol: te sigue")) }, "sin perder a nadie por el camino", said())
+    repeat(4) { Thread.sleep(600); a.msg(a.socks.last(), "session_keepalive", "{}") }; check(a.socks.size == 2, "con señales de vida, sigue"); a.socks.last().close(); check(until(8) { a.socks.size == 3 }, "si se corta, vuelve sola"); Thread.sleep(300); a.event("channel.follow", """{"user_name":"Paz"}"""); check(until(5) { said().last() == "Paz: te sigue" }, "y sigue avisando", said().last())
+    check(until(16) { a.socks.size == 4 }, "y si se queda muda (sin señales), también"); check(a.got == 0, "a Twitch no se le manda nada por ahí (cerraría la conexión)", a.got)
+}
+/** Lo que se enseña arriba en el panel, y el balance al terminar: con un reloj de mentira. */
+fun balance() {
+    val c = Cola(); fun s(n: String) = Llegada("seguidor", n, 1, "te sigue")
+    fun tx(t: Long) = c.now(t)?.let { it.title + " " + it.text }
+    c.add(s("Ana"), 0); check(tx(10) == "Ana te sigue" && tx(5900) == "Ana te sigue" && tx(6100) == null, "un aviso, unos segundos"); c.add(s("Uno"), 10_000); tx(10_000); for (n in listOf("Dos", "Tres", "Cuatro")) c.add(s(n), 10_100); c.add(Llegada("bits", "Leo", 100, "100 bits"), 10_200); c.add(Llegada("bits", "Leo", 100, "100 bits"), 10_200)
+    check(tx(11_000) == "Uno te sigue" && tx(13_700) == "Dos y 2 más te siguen" && tx(17_300) == "Leo 100 bits" && tx(20_900) == "Leo 100 bits" && tx(27_000) == null, "si llegan de golpe, se juntan y van más deprisa; los bits, no")
+    c.add(s("Vieja"), 30_000); check(tx(200_000) == null, "lo de hace un rato ya no se enseña")
+    val f = File(File(System.getProperty("java.io.tmpdir")), "sdm-res-${System.nanoTime()}"); var r = Resumen(f); val t0 = 1_800_000_000_000L; fun bar(on: Boolean) = Obs.Bar(if (on) Obs.Timer("", 0, 0, false) else null, null, 60.0, 1.0, 12, 0.04, 6000, 0.0)
+    check(r.view(true) == null, "sin directos, no hay balance"); fun run(from: Int, to: Int, v: Int): Boolean { var end = false; for (i in from until to) end = r.step(t0 + i * 1000L, bar(true), i * 1000L, v) || end; return end }
+    run(0, 600, 10); r.add(s("Ana"), t0 + 300_000); r.add(Llegada("suscripcion", "Bea", 5, "regala 5 suscripciones"), t0 + 400_000); r.add(Llegada("raid", "Otra", 34, "raid con 34 personas"), t0 + 500_000); r.clip()
+    // Un corte del cable de un minuto y la app que se reinicia: es el mismo directo.
+    var cut = false; for (i in 600 until 660) cut = r.step(t0 + i * 1000L, null, 0, -1) || cut; r.step(t0 + 661_000, bar(true), 661_000, 30); r = Resumen(f); val back = run(690, 3900, 30)
+    check(!cut && !back && r.running && r.view(true)!!.let { it.length == "1 h 4 min" && it.start == t0 }, "un corte o un reinicio no parten el directo en dos", r.view(true)?.length)
+    var ends = 0; for (i in 3900 until 4000) if (r.step(t0 + i * 1000L, bar(false), 0, -1)) ends++; val v = r.view(true)!!; val m = v.data.toMap()
+    check(ends == 1 && !v.live && m["Seguidores nuevos"] == "1" && m["Suscripciones"] == "5" && m["Raids recibidos"] == "1" && m["Clips"] == "1" && m["Máximo a la vez"] == "30" && m["Bitrate medio"] == "6.000 kbps" && m["Fotogramas perdidos"] == "Menos del 0,1 %" && "Bits" !in m, "al terminar, el balance (una vez)", m); check(v.people.size == 3 && v.people[0].let { it.at == "5 min" && it.name == "Ana" }, "y quién ha llegado, con su minuto")
+    check(Resumen(f).view(false)!!.length == "1 h 4 min", "se puede volver a ver después de reiniciar"); r.step(t0 + 9_000_000, bar(true), 5000, 3); check(r.view(true)!!.let { it.live && it.people.isEmpty() && it.length == "0 min" }, "otro directo empieza de cero"); var few = false; for (i in 0 until 60) few = r.step(t0 + 9_010_000 + i * 1000L, bar(false), 0, -1) || few; check(!few, "una prueba de unos segundos no saca balance"); f.delete()
+}
 /** La cuenta de Twitch, con un Twitch de mentira que contesta como el de verdad (y que caduca los permisos). */
 fun twitch() {
     val id = "abcdefghijklmnopqrstuvwxyz1234"; val asked = java.util.concurrent.CopyOnWriteArrayList<String>(); var polls = 0; var good = "t1"; var refresh = "r1"; var live = true; var slow = false
+    var slowMode = false; var poll = JSONObject(); var pred = JSONObject(); var polled = 0; var noFollows = false
+    fun put(x: com.sun.net.httpserver.HttpExchange, st: Int, out: String) { x.responseHeaders.add("Content-Type", "application/json"); x.sendResponseHeaders(st, if (out.isEmpty()) -1 else out.toByteArray().size.toLong()); if (out.isNotEmpty()) x.responseBody.write(out.toByteArray()); x.close() }
     val web = com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); web.executor = java.util.concurrent.Executors.newCachedThreadPool()
     web.createContext("/") { x ->
         val body = String(x.requestBody.readBytes()); val f = body.split("&").associate { it.substringBefore("=") to java.net.URLDecoder.decode(it.substringAfter("=", ""), "UTF-8") }; val p = x.requestURI.path
-        asked.add("${x.requestMethod} ${x.requestURI} $body"); if (slow) Thread.sleep(300)
+        val met = x.requestHeaders.getFirst("X-Metodo") ?: x.requestMethod; asked.add("$met ${x.requestURI} $body"); if (slow) Thread.sleep(300)
         val auth = x.requestHeaders.getFirst("Authorization") == "Bearer $good" && x.requestHeaders.getFirst("Client-Id") == id
         val (st, out) = when {
             p.startsWith("/oauth2") && f["client_id"] != id -> 400 to """{"status":400,"message":"invalid client"}"""
@@ -142,16 +177,27 @@ fun twitch() {
             p == "/helix/users" -> 200 to """{"data":[{"id":"77","login":"canal","display_name":"Canal"}]}"""
             p == "/helix/streams" -> 200 to if (live) """{"data":[{"user_id":"77","viewer_count":1234}]}""" else """{"data":[]}"""
             p == "/helix/channels/commercial" -> if (JSONObject(body).getInt("length") == 90) 200 to """{"data":[{"length":90,"message":"","retry_after":480}]}""" else 400 to """{"status":400,"message":"cooldown"}"""
+            p == "/helix/channels" -> if (met == "PATCH") 204 to "" else 200 to """{"data":[{"broadcaster_id":"77","title":"Hoy, sustos","game_id":"9","game_name":"Terror"}]}"""
+            p == "/helix/search/categories" -> 200 to """{"data":[{"id":"509658","name":"Just Chatting","box_art_url":"x"},{"id":"1","name":"${x.requestURI.query.substringAfter("query=")}"}]}"""
+            p == "/helix/chat/messages" -> 200 to if ("spam" in body) """{"data":[{"message_id":"","is_sent":false,"drop_reason":{"code":"msg_duplicate","message":"Your message is identical"}}]}""" else """{"data":[{"message_id":"m","is_sent":true}]}"""
+            p == "/helix/chat/announcements" || p == "/helix/moderation/chat" -> 204 to ""
+            p == "/helix/chat/settings" -> { if (met == "PATCH") slowMode = JSONObject(body).getBoolean("slow_mode"); 200 to """{"data":[{"broadcaster_id":"77","slow_mode":$slowMode,"slow_mode_wait_time":30,"emote_mode":false}]}""" }
+            p == "/helix/polls" -> { if (met == "POST") { if (poll.optString("status") == "ACTIVE") return@createContext put(x, 400, """{"status":400,"message":"another poll is already active"}"""); poll = JSONObject(body).put("id", "p${++polled}").put("status", "ACTIVE").put("started_at", java.time.Instant.now().toString()).also { it.getJSONArray("choices").getJSONObject(0).put("id", "c1").put("votes", 3); it.getJSONArray("choices").getJSONObject(1).put("id", "c2").put("votes", 5) } } else if (met == "PATCH") poll.put("status", JSONObject(body).getString("status")); 200 to JSONObject().put("data", JSONArray().apply { if (poll.has("id")) put(poll) }).toString() }
+            p == "/helix/predictions" -> { if (met == "POST") pred = JSONObject(body).put("id", "q").put("status", "ACTIVE").put("created_at", java.time.Instant.now().toString()).also { it.getJSONArray("outcomes").getJSONObject(0).put("id", "o1").put("channel_points", 900); it.getJSONArray("outcomes").getJSONObject(1).put("id", "o2").put("channel_points", 20) } else if (met == "PATCH") pred.put("status", JSONObject(body).getString("status")); 200 to JSONObject().put("data", JSONArray().apply { if (pred.has("id")) put(pred) }).toString() }
+            p == "/helix/eventsub/subscriptions" -> if (noFollows && "channel.follow" in body) 403 to """{"error":"Forbidden","status":403,"message":"subscription missing proper authorization"}""" else 202 to """{"data":[{"id":"s"}]}"""
             !live -> 404 to """{"error":"Not Found","status":404,"message":""}"""
             else -> 202 to """{"data":[{"id":"Clip"}]}"""
         }
-        x.responseHeaders.add("Content-Type", "application/json"); x.sendResponseHeaders(st, if (out.isEmpty()) -1 else out.toByteArray().size.toLong()); if (out.isNotEmpty()) x.responseBody.write(out.toByteArray()); x.close()
+        put(x, st, out)
     }
     web.start(); android.net.Network.github = "http://127.0.0.1:${web.address.port}"
     fun until(s: Int, f: () -> Boolean): Boolean { val t = System.nanoTime(); while (!f() && System.nanoTime() - t < s * 1e9) Thread.sleep(20); return f() }
     fun press(op: String, s: Int = 0): String? = try { Twitch.run(JSONObject().put("type", "twitch").put("op", op).put("seconds", s)); null } catch (e: Exception) { e.message }
     fun wifi() = android.net.wifi.WifiManager.on
+    fun go(a: String): String? = try { Twitch.run(JSONObject(a)); null } catch (e: Exception) { e.message }
+    fun st(op: String, more: String = "") = Twitch.state(JSONObject("""{"op":"$op"$more}"""))
     val d = File(System.getProperty("java.io.tmpdir"), "sdm-tw").apply { mkdirs() }; val W = android.net.wifi.WifiManager()
+    balance(); TwitchAvisos.url = "ws://127.0.0.1:${avisador.srv.localPort}/ws"; TwitchAvisos.onArrival = { llegan.add(it) }
     Twitch.start(object : Ctx(d) { override fun getSystemServiceName(c: Class<*>) = c.name; override fun getSystemService(n: String): Any = if (n == "wifi") W else android.net.ConnectivityManager() })
     check(press("clip")?.contains("conecta tu cuenta") == true && asked.isEmpty() && !wifi(), "sin cuenta, dice qué hacer y no enciende nada", press("clip"))
     Twitch.login("https://malo"); check(Twitch.status().optString("problem").contains("Client ID") && asked.isEmpty(), "algo que no es un ID no se manda")
@@ -159,13 +205,29 @@ fun twitch() {
     Twitch.login(" $id "); check(until(8) { Twitch.status().has("code") }, "da el código para entrar", Twitch.status())
     check(until(12) { Twitch.status().optString("login") == "Canal" } && !Twitch.status().has("code"), "y al aceptarlo en Twitch, entra", Twitch.status()); check("t1" !in Twitch.status().toString() && "r1" !in Twitch.status().toString(), "sin enseñar nunca el permiso")
     check(asked.any { it.startsWith("POST /oauth2/device") && "clips%3Aedit" in it }, "pide solo los permisos que usa", asked.first { "device" in it }); check(until(9) { !wifi() }, "y apaga el wifi")
-    check(press("clip") == null && "POST /helix/clips?broadcaster_id=77 " in asked && Twitch.state("clip")?.label == "Clip guardado", "clip"); check(press("marker") == null && asked.last() == """POST /helix/streams/markers {"user_id":"77"}""", "marcador", asked.last())
-    check(press("ad", 90) == null && Twitch.state("ad")?.label == "Anuncio: 90 s", "anuncio", asked.last()); check(press("ad", 30)?.contains("cooldown") == true, "si Twitch no deja, dice por qué", press("ad", 30))
+    check(press("clip") == null && "POST /helix/clips?broadcaster_id=77 " in asked && st("clip")?.label == "Clip guardado", "clip"); check(press("marker") == null && asked.last() == """POST /helix/streams/markers {"user_id":"77"}""", "marcador", asked.last())
+    check(press("ad", 90) == null && st("ad")?.label == "Anuncio: 90 s", "anuncio", asked.last()); check(press("ad", 30)?.contains("cooldown") == true, "si Twitch no deja, dice por qué", press("ad", 30))
     good = "otro"; slow = true; val two = (1..2).map { java.util.concurrent.CompletableFuture.supplyAsync { press("clip") } }.map { it.get() }
     check(two.all { it == null } && asked.count { "refresh_token&" in it } == 1, "permiso caducado, con dos teclas a la vez: lo renueva una vez y siguen", two); slow = false
+    // El título, el chat, las encuestas y las predicciones: no hace falta estar en directo.
+    check(!Twitch.status().getBoolean("old") && listOf("moderator%3Aread%3Afollowers", "channel%3Aread%3Asubscriptions", "bits%3Aread", "channel%3Amanage%3Apolls", "channel%3Amanage%3Apredictions", "user%3Awrite%3Achat", "moderator%3Amanage%3Aannouncements", "moderator%3Amanage%3Achat_settings", "moderator%3Amanage%3Achat_messages").all { s -> asked.any { "/oauth2/device" in it && s in it } }, "pide de una vez todos los permisos que usan las teclas")
+    val tit = """{"op":"title","title":"Noche de miedo","game":"9"}"""; check(go(tit) == null && asked.last().let { it.startsWith("PATCH /helix/channels?broadcaster_id=77") && "Noche de miedo" in it && "\"game_id\":\"9\"" in it } && Twitch.state(JSONObject(tit))?.label == "Cambiado" && st("title", ""","title":"Otra"""") == null, "título y categoría, y solo lo dice su tecla", asked.last())
+    check(go("""{"op":"title"}""")?.contains("no tiene título") == true, "una tecla sin título, lo dice"); check(go("""{"op":"title","game":"9"}""") == null && "title" !in asked.last().substringAfter(" {"), "solo la categoría: el título no se toca", asked.last())
+    check(Twitch.ask("").let { it.getString("title") == "Hoy, sustos" && it.getString("game") == "9" && it.getString("name") == "Terror" } && Twitch.ask("mine craft&x").getJSONArray("games").getJSONObject(1).getString("name") == "mine craft&x", "el editor busca categorías y sabe lo que hay puesto", Twitch.ask(""))
+    check(go("""{"op":"say","text":"¡Hola!"}""") == null && "¡Hola!" in asked.last() && "/chat/messages" in asked.last() && go("""{"op":"say","text":"Aviso","announce":true}""") == null && "/chat/announcements?broadcaster_id=77&moderator_id=77" in asked.last(), "escribe en el chat, normal y destacado", asked.last())
+    check(go("""{"op":"say","text":"spam"}""")?.contains("no ha publicado") == true, "si Twitch se lo calla, lo dice", go("""{"op":"say","text":"spam"}"""))
+    val slowKey = ""","mode":"slow_mode""""; check(go("""{"op":"mode"$slowKey}""") == null && slowMode && st("mode", slowKey)?.on == true && st("mode", ""","mode":"emote_mode"""") == null && go("""{"op":"mode"$slowKey}""") == null && !slowMode && st("mode", slowKey) == null, "modos del chat: pone y quita, y la tecla se enciende"); check(go("""{"op":"clear"}""") == null && asked.last().startsWith("DELETE /helix/moderation/chat?"), "borrar el chat", asked.last())
+    val enc = """{"op":"poll","title":"¿Qué jugamos?","choices":["Terror","Carreras"," "],"seconds":120}"""; check(go(enc) == null && JSONObject(asked.last().substringAfter("polls ")).let { it.getInt("duration") == 120 && it.getJSONArray("choices").length() == 2 } && st("poll")?.label in listOf("2:00", "1:59") && Twitch.active("poll")!!.options[1].let { it.name == "Carreras" && it.votes == 5L }, "encuesta: la lanza y la tecla cuenta lo que queda", st("poll"))
+    check(until(12) { asked.count { it.startsWith("GET /helix/polls") } >= 2 } && wifi(), "mientras dura, sigue los votos (con el wifi)")
+    fun fin(g: Twitch.Going, w: String? = null): String? { val q = java.util.concurrent.ArrayBlockingQueue<String>(1); Twitch.finish(g, w) { q.offer(it ?: "") }; return q.poll(9, java.util.concurrent.TimeUnit.SECONDS) }
+    check(fin(Twitch.active("poll")!!) == "" && "TERMINATED" in asked.last() && Twitch.active("poll") == null && st("poll")?.label == "Gana: Carreras", "terminarla antes de tiempo, y dice quién gana", st("poll"))
+    poll = JSONObject("""{"id":"fuera","title":"Desde la web","status":"ACTIVE","duration":300,"started_at":"${java.time.Instant.now().minusSeconds(60)}","choices":[{"id":"a","title":"A","votes":1}]}"""); check(go(enc)?.contains("ya hay una encuesta") == true && Twitch.active("poll")?.title == "Desde la web" && st("poll")?.label in listOf("4:00", "3:59"), "si ya hay otra, empezada en Twitch, la enseña", st("poll")); poll.put("status", "COMPLETED"); check(until(12) { Twitch.active("poll") == null }, "y al acabar sola, se entera")
+    val pre = """{"op":"prediction","title":"¿Gano?","choices":["Sí","No"],"seconds":60}"""; check(go(pre) == null && Twitch.active("prediction")!!.options[0].votes == 900L, "predicción", asked.last()); pred.put("status", "LOCKED"); check(until(12) { st("prediction")?.label == "Elige ganador" }, "al cerrarse las apuestas, pide el ganador", st("prediction"))
+    check(fin(Twitch.active("prediction")!!, "o2") == "" && "\"winning_outcome_id\":\"o2\"" in asked.last() && "RESOLVED" in asked.last() && st("prediction")?.label == "Pagada", "lo elige", asked.last()); go(pre); check(fin(Twitch.active("prediction")!!) == "" && "CANCELED" in asked.last() && st("prediction")?.label == "Cancelada", "o devuelve los puntos", asked.last())
+    check(go("""{"op":"poll","title":"Sola","choices":["Una"]}""")?.contains("dos respuestas") == true, "una encuesta a medias no se manda")
     live = false; check(press("clip")?.contains("no estás en directo") == true, "sin directo, lo dice", press("clip")); live = true
     val bar = { on: Boolean -> Obs.Bar(if (on) Obs.Timer("", 0, 0, false) else null, null, 60.0, 1.0, 0, 0.0, 6000, 0.0) }
-    Obs.bar = bar(true); check(until(8) { Twitch.viewers == 1234 } && wifi(), "en directo: espectadores, y el wifi encendido", Twitch.viewers); Thread.sleep(6500); check(wifi(), "y sigue encendido")
+    Obs.bar = bar(true); check(until(8) { Twitch.viewers == 1234 } && wifi(), "en directo: espectadores, y el wifi encendido", Twitch.viewers); Thread.sleep(6500); check(wifi(), "y sigue encendido"); llegadas()
     val t = System.nanoTime(); press("clip"); check((System.nanoTime() - t) / 1_000_000 < 300, "así el clip sale al momento (ms)", (System.nanoTime() - t) / 1_000_000)
     refresh = "nada"; good = "nada"; check(press("clip")?.contains("vuelve a conectar") == true && !Twitch.ready, "si Twitch quita el permiso, pide entrar otra vez", Twitch.status()); check(until(14) { !wifi() } && Twitch.viewers == -1, "y se apaga el wifi")
     good = "t9"; refresh = "r9"; polls = 0; Twitch.login(id); check(until(12) { Twitch.ready }, "y vuelve a entrar"); Twitch.logout(); Twitch.login("x".repeat(30)); check(until(8) { "no reconoce" in Twitch.status().optString("problem") } && Twitch.status().optString("client") == id, "un ID equivocado no borra el bueno, ni desconectar la cuenta", Twitch.status()); polls = 0; Twitch.login(id); until(12) { Twitch.ready }; Twitch.logout(); check(until(6) { asked.last().startsWith("POST /oauth2/revoke") } && !Twitch.ready && Twitch.status().optString("login") == "", "al desconectarla, también lo anula en Twitch", asked.last())
@@ -350,6 +412,11 @@ fun junto() {
     check((AgentLink.request(JSONObject().put("t", "apps"))?.optJSONArray("apps")?.length() ?: 0) > 0, "lista de aplicaciones")
     AgentLink.setFollow(PcData.wanted(JSONObject("""{"pages":[{"keys":[{"action":{"type":"system","op":"cpu"}},{"action":{"type":"system","op":"lock"}}]}]}"""))); for (i in 0 until 80) { if (PcData.state("cpu") != null) break; Thread.sleep(50) }
     check(PcData.state("cpu")?.icon?.endsWith(" %") == true && PcData.state("song") == null, "la tecla del procesador enseña su uso", PcData.state("cpu")); AgentLink.setFollow(emptySet())
+    // Copias de seguridad: una al conectar, otra al cambiar algo (ninguna si no ha cambiado nada) y se leen enteras, aunque sean grandes.
+    fun copies() = AgentLink.request(JSONObject().put("t", "backups"))?.optJSONArray("copias")?.let { l -> (0 until l.length()).map { l.getJSONObject(it).getString("name") } } ?: emptyList()
+    val one = copies(); Thread.sleep(1100); AgentLink.backup(); Thread.sleep(700); val idem = copies(); cfg.put("fotos", JSONObject().put("f", "data:image/png;base64," + "A".repeat(1_400_000))); Thread.sleep(400); AgentLink.backup(); Thread.sleep(1500); val two = copies()
+    check(AgentLink.knows("copias") && one.size == 1 && idem == one && two.size == 2 && two[1] == one[0], "copias de seguridad en el ordenador: al conectar y al cambiar algo", two)
+    check(two.isNotEmpty() && AgentLink.backupRead(two[0]).toString() == cfg.toString() && !AgentLink.backupRead(one[0]).has("fotos") && try { AgentLink.backupRead("../sdm"); false } catch (e: Exception) { "no existe" in e.message!! }, "y se recuperan enteras (la grande, de ${cfg.toString().length / 1024} KB)"); cfg.remove("fotos")
     // Teclas creadas en otro ordenador. «SDM Prueba» está instalada en este Linux (la pone pruebas.sh) y al abrirse crea un archivo.
     val seen = File("junto/abierta"); fun press(a: String): Boolean { seen.delete(); local.run(JSONObject(a), cfg, "down", "0:7"); repeat(60) { if (seen.exists()) return true; Thread.sleep(50) }; return false }
     check(press("""{"type":"app","app":"/Applications/SDM Prueba.app","name":"SDM Prueba"}"""), "una tecla creada en un Mac abre aquí la misma aplicación")

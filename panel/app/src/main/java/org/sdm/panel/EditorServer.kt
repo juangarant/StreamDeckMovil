@@ -30,10 +30,14 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         fun soundsChanged() {}
         /** {"action":"check"} busca versión nueva; {"action":"install"} la instala. */
         fun update(json: JSONObject)
-        /** Pregunta a SDM Escritorio (la app del ordenador): «apps» o «recent». */
+        /** Pregunta a SDM Escritorio (la app del ordenador): «apps», «recent», «outputs» o «backups». */
         fun pc(what: String): JSONObject
         /** {"action":"login","client":…} empieza a entrar en Twitch; {"action":"logout"} olvida la cuenta. */
         fun twitch(json: JSONObject) {}
+        /** Categorías de Twitch que se llaman así o, con «», el título y la categoría que tiene ahora el canal. */
+        fun twitchAsk(q: String): JSONObject = JSONObject()
+        /** Una copia de seguridad guardada en el ordenador: la configuración, o {"error":…}. */
+        fun backup(name: String): JSONObject = JSONObject()
         /** Redes wifi cercanas y guardadas (tarda unos segundos). */
         fun wifi(): JSONObject
     }
@@ -177,6 +181,9 @@ class EditorServer(private val ctx: Context, private val api: Api) {
             method == "GET" && path == "/api/pc/apps" -> reply(sock, 200, api.pc("apps").toString().toByteArray())
             method == "GET" && path == "/api/pc/outputs" -> reply(sock, 200, api.pc("outputs").toString().toByteArray())
             method == "GET" && path == "/api/pc/recent" -> reply(sock, 200, api.pc("recent").toString().toByteArray())
+            method == "GET" && path == "/api/pc/copias" -> reply(sock, 200, api.pc("backups").toString().toByteArray())
+            method == "GET" && path == "/api/pc/copia" -> reply(sock, 200, api.backup(query(req[1], "n")).toString().toByteArray())
+            method == "GET" && path == "/api/twitch/canal" -> reply(sock, 200, api.twitchAsk(query(req[1], "q").trim()).toString().toByteArray())
             method == "GET" && path == "/api/wifi" -> reply(sock, 200, api.wifi().toString().toByteArray())
             method == "POST" && path == "/api/update" -> {
                 api.update(JSONObject(String(body, Charsets.UTF_8).ifBlank { "{}" }))
@@ -204,6 +211,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
             else -> reply(sock, 404, json("error", "no existe"))
         }
     }
+
+    private fun query(url: String, k: String) = java.net.URLDecoder.decode(url.substringAfter("?", "").split("&").firstOrNull { it.startsWith("$k=") }?.substringAfter("=").orEmpty(), "UTF-8")
 
     private val saving = Any()
 

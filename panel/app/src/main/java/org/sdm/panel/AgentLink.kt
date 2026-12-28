@@ -30,6 +30,9 @@ object AgentLink {
         private set
     @Volatile var build = 0
         private set
+    /** Lo que esta versión de la app sabe hacer además de lo de siempre («copias»). */
+    @Volatile private var can: Set<String> = emptySet()
+    fun knows(what: String) = connected && what in can
     /** App que el ordenador tiene delante (para los perfiles automáticos): id y nombre. */
     var onActive: ((String, String) -> Unit)? = null
 
@@ -131,6 +134,7 @@ object AgentLink {
                 try { current?.close() } catch (_: Exception) {}
                 current = s; writer = w
                 os = hi.optString("os"); version = hi.optString("version"); build = hi.optInt("build")
+                can = hi.optJSONArray("can")?.let { l -> (0 until l.length()).map { l.optString(it) }.toSet() } ?: emptySet()
                 connected = true
             }
             HostDetect.confirm(os)
@@ -139,6 +143,7 @@ object AgentLink {
             send(watchMessage())
             if (follow.isNotEmpty()) send(followMessage())
             thread(isDaemon = true) { sendSounds() }
+            backup()
             val inp = java.io.BufferedInputStream(s.getInputStream(), 32 * 1024)
             val buf = java.io.ByteArrayOutputStream()
             while (true) {
@@ -195,6 +200,24 @@ object AgentLink {
         if (!connected) return
         val l = try { sounds?.invoke() } catch (_: Exception) { null } ?: return
         send(JSONObject().put("t", "sounds").put("files", l))
+    }
+
+    /** Hay algo que guardar en el ordenador: la app pide la configuración y hace una copia, si no la tiene ya. */
+    fun backup() {
+        if (knows("copias")) send(JSONObject().put("t", "backup").put("name", java.text.SimpleDateFormat("yyyy-MM-dd HH-mm-ss", java.util.Locale.ROOT).format(java.util.Date())))
+    }
+
+    /** Una de esas copias, entera (viene a trozos). */
+    fun backupRead(name: String): JSONObject {
+        val out = java.io.ByteArrayOutputStream()
+        while (true) {
+            val r = must(JSONObject().put("t", "backup_read").put("name", name).put("at", out.size()), 8000)
+            val b = android.util.Base64.decode(r.optString("data"), android.util.Base64.DEFAULT)
+            out.write(b)
+            if (out.size() >= r.optLong("size")) break
+            if (b.isEmpty() || out.size() > 30 * 1024 * 1024) throw IllegalStateException("la copia está incompleta")
+        }
+        return JSONObject(out.toString("UTF-8"))
     }
 
     /**

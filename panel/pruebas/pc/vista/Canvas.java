@@ -15,6 +15,7 @@ public class Canvas { public boolean isHardwareAccelerated() { return false; }
     public void restoreToCount(int n) {}
     public void drawRect(float a, float b, float c, float d, Paint p) {}
     public void drawRect(RectF r, Paint p) {}
+    public void drawRoundRect(float a, float b, float c, float d, float x, float y, Paint p) {}
     public void drawRoundRect(RectF r, float x, float y, Paint p) {}
     public void drawCircle(float x, float y, float r, Paint p) {}
     public void drawLine(float a, float b, float c, float d, Paint p) {}

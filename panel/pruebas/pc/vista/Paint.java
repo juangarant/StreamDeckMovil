@@ -16,6 +16,8 @@ public class Paint {
     public void setAlpha(int a) {}
     public void setStrokeWidth(float w) { size = w; }
     public float getStrokeWidth() { return size; }
+    public void setShadowLayer(float r, float x, float y, int c) {}
+    public void clearShadowLayer() {}
     public void setTextSize(float s) { size = s; }
     public float getTextSize() { return size; }
     public float measureText(String s) { return s.length() * size * 0.55f; }

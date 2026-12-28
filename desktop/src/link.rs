@@ -173,7 +173,7 @@ fn session(s: TcpStream) {
     if let Ok(mut g) = OUT.lock() {
         *g = Some(s);
     }
-    send(&json!({ "t": "hello", "app": "sdm-escritorio", "version": crate::VERSION, "build": crate::update::build(), "os": crate::system::OS }));
+    send(&json!({ "t": "hello", "app": "sdm-escritorio", "version": crate::VERSION, "build": crate::update::build(), "os": crate::system::OS, "can": ["copias"] }));
     let mut r = BufReader::new(reader);
     let mut line = Vec::new();
     loop {
@@ -284,6 +284,10 @@ fn handle(v: Value) {
             let on = |k: &str| v[k].as_bool().unwrap_or(false);
             crate::live::follow(crate::live::Want { stats: on("stats"), media: on("media"), output: on("output") });
         }
+        // La configuración del móvil ha cambiado (o acaba de conectarse): se guarda una copia.
+        "backup" => {
+            std::thread::spawn(move || crate::copias::make(v["name"].as_str().unwrap_or("")));
+        }
         "stop_sounds" => {
             #[cfg(feature = "audio")]
             crate::audio::stop();
@@ -301,7 +305,7 @@ fn handle(v: Value) {
                 }
             });
         }
-        "apps" | "open" | "url" | "folder" | "sound" | "mic" | "recent" | "outputs" | "output" => {
+        "apps" | "open" | "url" | "folder" | "sound" | "mic" | "recent" | "outputs" | "output" | "backups" | "backup_read" => {
             std::thread::spawn(move || {
                 let body = match t.as_str() {
                     "apps" => crate::apps::list(v["keys"].as_array().map(Vec::as_slice).unwrap_or(&[])),
@@ -313,6 +317,8 @@ fn handle(v: Value) {
                         Ok(m) => json!({ "ok": true, "muted": m }),
                         Err(e) => json!({ "error": e }),
                     },
+                    "backups" => crate::copias::list(),
+                    "backup_read" => crate::copias::read(v["name"].as_str().unwrap_or(""), v["at"].as_u64().unwrap_or(0)),
                     "outputs" => crate::output::list(),
                     "output" => match crate::output::switch(v["outs"].as_array().map(Vec::as_slice).unwrap_or(&[])) {
                         Ok(name) => json!({ "ok": true, "name": name }),

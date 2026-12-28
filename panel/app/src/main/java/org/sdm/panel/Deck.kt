@@ -31,6 +31,8 @@ class Key(
     val tintable: Boolean = false,
     /** Su imagen (una foto) llena toda la tecla. */
     val full: Boolean = false,
+    /** Su imagen se mueve (un GIF). null: no, o este Android no sabe moverla y se ve quieta. */
+    val motion: android.graphics.drawable.Drawable? = null,
 ) {
     companion object { const val BACK = -2 }
 }
@@ -66,7 +68,8 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String,
                     val pos = k.optInt("pos", j)
                     if (pos < 0 || pos >= cols * rows) continue
                     val action = k.optJSONObject("action")
-                    val image = image(k.optString("image", ""))
+                    val src = k.optString("image", "")
+                    val image = image(src)
                     val goto = if (action != null && action.optString("type") == "page") {
                         if (action.optString("to") == "back") Key.BACK else action.optInt("to", 1) - 1
                     } else null
@@ -85,6 +88,7 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String,
                             action = action,
                             tintable = k.optString("svg").isNotEmpty(),
                             full = image != null && k.optBoolean("lleno"),
+                            motion = if (image != null && src.startsWith("data:image/gif")) motion(src) else null,
                         )
                     )
                 }
@@ -94,6 +98,18 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String,
             if (pages.none { !it.isFolder }) pages.add(Page("Inicio", emptyList(), false))
             val bright = o.optDouble("brightness", -1.0).toFloat()
             return Deck(cols, rows, pages, o.toString(), if (bright in 0.05f..1f) bright else -1f, Skin(o.optJSONObject("aspecto"), o.optJSONObject("fotos")))
+        }
+
+        /** Un GIF, en movimiento (Android 9 en adelante). Más pequeño de lo que viene, si es más grande que una tecla. */
+        private fun motion(s: String): android.graphics.drawable.Drawable? {
+            if (android.os.Build.VERSION.SDK_INT < 28) return null
+            return try {
+                val b = java.nio.ByteBuffer.wrap(Base64.decode(s.substring(s.indexOf("base64,") + 7), Base64.DEFAULT))
+                android.graphics.ImageDecoder.decodeDrawable(android.graphics.ImageDecoder.createSource(b)) { d, info, _ ->
+                    val m = 420f / maxOf(info.size.width, info.size.height)
+                    if (m < 1f) d.setTargetSize((info.size.width * m).toInt().coerceAtLeast(1), (info.size.height * m).toInt().coerceAtLeast(1))
+                }.takeIf { it is android.graphics.drawable.Animatable }
+            } catch (_: Throwable) { null } // un GIF raro: queda su primer fotograma
         }
 
         fun image(s: String): Bitmap? {

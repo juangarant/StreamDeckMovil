@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 use std::fs::File;
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -128,25 +128,10 @@ fn url_encode(s: &str) -> String {
 
 /// Descarga el sonido del móvil (http://192.168.77.1:7880/sonidos/…).
 fn download(name: &str, dest: &Path) -> Result<(), String> {
-    let mut s = crate::net::dial(7880, Duration::from_secs(2)).map_err(|e| format!("no llego al móvil: {e}"))?;
-    let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
-    write!(s, "GET /sonidos/{} HTTP/1.1\r\nHost: 192.168.77.1:7880\r\nConnection: close\r\n\r\n", url_encode(name)).map_err(|e| e.to_string())?;
-    let mut buf = Vec::new();
-    s.take(MAX_SOUND).read_to_end(&mut buf).map_err(|e| e.to_string())?;
-    let split = buf.windows(4).position(|w| w == b"\r\n\r\n").ok_or("respuesta del móvil no válida")?;
-    let head = String::from_utf8_lossy(&buf[..split]).to_ascii_lowercase();
-    if !head.starts_with("http/1.1 200") && !head.starts_with("http/1.0 200") {
-        return Err("el móvil no tiene ese sonido".into());
-    }
-    let body = &buf[split + 4..];
-    // Si el cable se suelta a mitad, el archivo llega cortado: no se guarda.
-    let want = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok());
-    if want.is_some_and(|w| w != body.len()) {
-        return Err("la copia se ha cortado".into());
-    }
+    let body = crate::net::get(&format!("/sonidos/{}", url_encode(name)), MAX_SOUND)?;
     static N: AtomicU32 = AtomicU32::new(0);
     let tmp = dest.with_file_name(format!("descarga-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-    let r = File::create(&tmp).and_then(|mut f| f.write_all(body)).and_then(|_| std::fs::rename(&tmp, dest));
+    let r = File::create(&tmp).and_then(|mut f| f.write_all(&body)).and_then(|_| std::fs::rename(&tmp, dest));
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }

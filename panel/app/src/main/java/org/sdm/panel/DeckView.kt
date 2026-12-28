@@ -49,7 +49,7 @@ class DeckView(ctx: Context) : View(ctx) {
             field = v
             looks.clear(); used.clear(); tabsReady = false; behind = null; inside = null
             wear(v.skin)
-            for ((pi, pg) in v.pages.withIndex()) for (k in pg.keys) looks[k] = Look("$pi:${k.pos}", k, v, baseOf(pi))
+            for ((pi, pg) in v.pages.withIndex()) for (k in pg.keys) { looks[k] = Look("$pi:${k.pos}", k, v, baseOf(pi)); k.motion?.let { it.callback = this; if (still) return@let; (it as? android.graphics.drawable.Animatable)?.start() } }
             // Las teclas que se estén pulsando siguen pulsadas: al levantar el dedo se avisa de que se sueltan.
             if (page !in v.pages.indices || v.pages[page].isFolder) page = mainPages().firstOrNull() ?: 0
             history.removeAll { it !in v.pages.indices || v.pages[it].isFolder }
@@ -459,9 +459,22 @@ class DeckView(ctx: Context) : View(ctx) {
     private fun drawBackdrop(canvas: Canvas, b: Backdrop?, t: Float) {
         val bmp = b?.let { bitmapOf(it) }
         if (t == 1f) shown = bmp
-        if (bmp == null) { canvas.drawColor(alpha(b?.base ?: Skin.BG, t)); return }
-        bmpPaint.alpha = (t * 255).toInt(); canvas.drawBitmap(bmp, null, screen, bmpPaint); bmpPaint.alpha = 255
+        val secs = if (b == null || !b.moves || still) 0f else ((SystemClock.uptimeMillis() - born) / 1000.0 % 86_400).toFloat()
+        if (bmp == null) canvas.drawColor(alpha(b?.base ?: Skin.BG, t))
+        else { b.place(screen, secs, spread); bmpPaint.alpha = (t * 255).toInt(); canvas.drawBitmap(bmp, null, spread, bmpPaint); bmpPaint.alpha = 255 }
+        if (b == null || !b.moves) return
+        val save = if (t < 1f) canvas.saveLayerAlpha(screen, (t * 255).toInt()) else canvas.save()
+        canvas.translate(screen.left, screen.top); b.live(canvas, screen.width(), screen.height(), secs)
+        canvas.restoreToCount(save)
+        if (!still) drifting = true
     }
+    private val spread = RectF()
+    private val born = SystemClock.uptimeMillis()
+    /** Android tiene quitadas las animaciones: los fondos y los GIF, quietos. */
+    private val still = !ValueAnimator.areAnimatorsEnabled()
+    /** Se ve un fondo con movimiento: va tan despacio que con 24 fotogramas por segundo sobra. */
+    private var drifting = false
+    override fun verifyDrawable(who: android.graphics.drawable.Drawable) = true
 
     /** Los colores de la barra y del pie. Con un fondo elegido, los grises pasan a blanco; si es claro, todo se oscurece. */
     private fun chrome(c: Int): Int {
@@ -507,12 +520,73 @@ class DeckView(ctx: Context) : View(ctx) {
     private var animSlow = false
 
     override fun onDraw(canvas: Canvas) {
-        animating = false; animSlow = false
+        animating = false; animSlow = false; drifting = false
+        if (sleeping) { drawSleep(canvas); return }
         drawAll(canvas)
+        drawHole(canvas)
         drawAlert(canvas)
-        if (sleeping) drawSleep(canvas)
-        if (sleeping) return
-        if (animating) postInvalidateOnAnimation() else if (animSlow) postInvalidateDelayed(33)
+        drawArrival(canvas)
+        if (animating) postInvalidateOnAnimation() else if (animSlow) postInvalidateDelayed(33) else if (drifting) postInvalidateDelayed(41)
+    }
+
+    /** Quién acaba de llegar al directo: una tarjeta arriba, unos segundos. No tapa los toques. */
+    val arrivals = Cola()
+    fun arrive(a: Llegada) { arrivals.add(a, SystemClock.uptimeMillis()); invalidate() }
+    private var card: Cola.Tarjeta? = null
+    private var cardAt = 0L
+
+    private fun drawArrival(canvas: Canvas) {
+        val now = SystemClock.uptimeMillis()
+        val c = arrivals.now(now)
+        if (c !== card) { card = c; cardAt = now; if (c != null) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+        if (c == null) return
+        val t = if (still) 1f else ((now - cardAt) / 260f).coerceAtMost(1f); val ease = 1f - (1f - t) * (1f - t) * (1f - t)
+        if (t < 1f) animating = true else postInvalidateDelayed(250) // lo justo para enterarse de que toca quitarla
+        val room = width - 2 * (cornerInset + 40 * dp)
+        text.typeface = bold[0]; text.textSize = 19 * dp
+        val title = cut(c.title, room * 0.6f); val tw = text.measureText(title)
+        text.typeface = plain[0]; text.textSize = 17 * dp
+        val more = cut(c.text, room - tw - 78 * dp); val mw = text.measureText(more)
+        val w = 62 * dp + tw + 9 * dp + mw; val h = 48 * dp
+        val top = (if (alert != null && now - alertAt < ALERT_MS) 60 else 10) * dp - (1f - ease) * (h + 20 * dp)
+        dst.set((width - w) / 2, top, (width + w) / 2, top + h)
+        fill.color = 0x66000000; canvas.drawRoundRect(dst.left, dst.top + 3 * dp, dst.right, dst.bottom + 3 * dp, h / 2, h / 2, fill)
+        fill.color = CARD; canvas.drawRoundRect(dst, h / 2, h / 2, fill)
+        val x = dst.left; val cy = dst.centerY(); val col = when (c.kind) { "seguidor" -> 0xFFE5538A.toInt(); "suscripcion" -> 0xFF9A6BFF.toInt(); "bits" -> 0xFF2FB5A8.toInt(); else -> 0xFFE8853A.toInt() }
+        fill.color = col; canvas.drawCircle(x + h / 2, cy, h / 2 - 5 * dp, fill)
+        canvas.save(); canvas.translate(x + h / 2 - 11 * dp, cy - 11 * dp); canvas.scale(22 * dp / 24, 22 * dp / 24)
+        fill.color = Color.WHITE; canvas.drawPath(glyphs.getValue(if (c.kind in glyphs) c.kind else "raid"), fill); canvas.restore()
+        write(canvas, title, x + 56 * dp, cy + 6.6f * dp, bold, 19 * dp, Color.WHITE, Paint.Align.LEFT)
+        write(canvas, more, x + 65 * dp + tw, cy + 6.2f * dp, plain, 17 * dp, 0xFFC9D0DF.toInt(), Paint.Align.LEFT)
+    }
+    /** Un corazón, una estrella, un diamante y dos personas, en un cuadro de 24. */
+    private val glyphs by lazy {
+        mapOf(
+            "seguidor" to Path().apply { moveTo(12f, 20.5f); cubicTo(5f, 15.2f, 2.6f, 12f, 2.6f, 8.6f); cubicTo(2.6f, 5.6f, 4.8f, 3.6f, 7.4f, 3.6f); cubicTo(9.3f, 3.6f, 11f, 4.6f, 12f, 6.3f); cubicTo(13f, 4.6f, 14.7f, 3.6f, 16.6f, 3.6f); cubicTo(19.2f, 3.6f, 21.4f, 5.6f, 21.4f, 8.6f); cubicTo(21.4f, 12f, 19f, 15.2f, 12f, 20.5f); close() },
+            "suscripcion" to Path().apply { for (i in 0 until 10) { val a = Math.PI * i / 5 - Math.PI / 2; val q = if (i % 2 == 0) 10.6 else 4.9; val px = (12 + q * Math.cos(a)).toFloat(); val py = (12.6 + q * Math.sin(a)).toFloat(); if (i == 0) moveTo(px, py) else lineTo(px, py) }; close() },
+            "bits" to Path().apply { moveTo(12f, 1.8f); lineTo(20f, 13f); lineTo(12f, 22.2f); lineTo(4f, 13f); close() },
+            "raid" to Path().apply { for (px in floatArrayOf(8f, 16.4f)) { addOval(RectF(px - 3.4f, 4.4f, px + 3.4f, 11.2f), Path.Direction.CW); addRoundRect(RectF(px - 5.4f, 12.8f, px + 5.4f, 25f), 5.4f, 5.4f, Path.Direction.CW) } },
+        )
+    }
+
+    // Mantener pulsado un hueco vacío: se abre el editor. El borde se va llenando, como en las teclas que se confirman.
+    private val hole = RectF()
+    private var holeAt = 0L
+    private var holeX = 0f; private var holeY = 0f
+    private val holeRun = Runnable { holeAt = 0; swallow = true; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); invalidate(); onEdit?.invoke() }
+    private fun holeStart(x: Float, y: Float) {
+        if (closing || onEdit == null) return
+        for (pos in 0 until deck.cols * deck.rows) { rectOf(pos, 1, 1, hole); if (hole.contains(x, y)) { holeAt = SystemClock.uptimeMillis(); holeX = x; holeY = y; postDelayed(holeRun, HOLD); invalidate(); return } }
+    }
+    private fun holeEnd() { if (holeAt != 0L) { holeAt = 0; removeCallbacks(holeRun); invalidate() } }
+    private fun drawHole(canvas: Canvas) {
+        if (holeAt == 0L) return
+        animating = true
+        val t = ((SystemClock.uptimeMillis() - holeAt - 130f) / (HOLD - 130f)).coerceIn(0f, 1f); if (t == 0f) return
+        canvas.save(); canvas.translate(hole.left, hole.top)
+        pm.setPath(mold(hole.width(), hole.height()).outline, true); seg.reset(); pm.getSegment(0f, pm.length * t, seg, true)
+        ring.color = if (luma(baseOf(open ?: page)) > 150) Skin.INK else Color.WHITE; ring.strokeWidth = 4 * dp; canvas.drawPath(seg, ring)
+        canvas.restore()
     }
 
     private val clockFmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
@@ -552,11 +626,50 @@ class DeckView(ctx: Context) : View(ctx) {
         write(canvas, s, width / 2f, 40 * dp, bold, 17 * dp, Color.WHITE)
     }
 
-    /** Salvapantallas: casi negro, con la hora en grande. */
+    /** Qué se ve en reposo: "" (la hora), "fondo", "caratula" o "foto" ([restPhoto]). */
+    var rest = ""
+    var restPhoto: Backdrop? = null
+    /** ¿Se ve una imagen? Entonces la pantalla no se apaga tanto. */
+    val restful get() = when (rest) { "fondo" -> backdropOf(page) != null; "foto" -> restPhoto != null; "caratula" -> cover != null; else -> false }
+
+    /** Salvapantallas: la hora en grande, sobre negro o sobre lo que se haya elegido. */
     private fun drawSleep(canvas: Canvas) {
-        canvas.drawColor(Color.argb(242, 0, 0, 0))
+        canvas.drawColor(Color.BLACK)
+        val art = cover
+        if (rest == "caratula" && art != null) { drawSong(canvas, art); return }
+        val b = if (rest == "fondo") backdropOf(page) else if (rest == "foto") restPhoto else null
+        if (b != null) {
+            val bmp = bitmapOf(b)
+            if (bmp != null) canvas.drawBitmap(bmp, null, screen, bmpPaint) else canvas.drawColor(b.base)
+            if (b.moves) { canvas.save(); canvas.translate(screen.left, screen.top); b.live(canvas, screen.width(), screen.height(), 0f); canvas.restore() }
+            if (rest == "fondo") canvas.drawColor(0x59000000)
+            // Abajo a la izquierda, para no tapar la foto; con sombra, para leerse sobre cualquiera.
+            text.setShadowLayer(9 * dp, 0f, 2 * dp, 0xB3000000.toInt())
+            write(canvas, clock(), gap + cornerInset + 8 * dp, height - 26 * dp, bold, height * 0.2f, 0xF2FFFFFF.toInt(), Paint.Align.LEFT)
+            text.clearShadowLayer()
+            return
+        }
         write(canvas, clock(), width / 2f, height * 0.6f, plain, height * 0.3f, 0x73FFFFFF)
         write(canvas, "Toca para despertar", width / 2f, height * 0.85f, plain, 14 * dp, 0x4DFFFFFF)
+    }
+
+    /** Lo que suena: su carátula y, al lado, la hora, el título y quién la canta. */
+    private fun drawSong(canvas: Canvas, art: Bitmap) {
+        // Detrás, la misma carátula, enorme y muy apagada: la pantalla toma sus colores.
+        val sc = maxOf(screen.width() / art.width, screen.height() / art.height); val aw = art.width * sc / 2; val ah = art.height * sc / 2
+        dst.set(screen.centerX() - aw, screen.centerY() - ah, screen.centerX() + aw, screen.centerY() + ah)
+        canvas.drawBitmap(art, null, dst, bmpPaint); canvas.drawColor(0xD9000000.toInt())
+        val side = height * 0.62f; val x = width * 0.12f; val y = (height - side) / 2
+        val k = minOf(side / art.width, side / art.height); val w = art.width * k; val h = art.height * k
+        dst.set(x + (side - w) / 2, y + (side - h) / 2, x + (side + w) / 2, y + (side + h) / 2)
+        seg.reset(); seg.addRoundRect(dst, 14 * dp, 14 * dp, Path.Direction.CW)
+        canvas.save(); canvas.clipPath(seg); canvas.drawBitmap(art, null, dst, bmpPaint); canvas.restore()
+        val tx = x + side + 32 * dp; val room = width - tx - cornerInset - 16 * dp; val song = PcData.song
+        write(canvas, clock(), tx, y + side * 0.42f, plain, side * 0.42f, 0xE6FFFFFF.toInt(), Paint.Align.LEFT)
+        text.typeface = bold[0]; text.textSize = 24 * dp
+        song?.let { write(canvas, cut(it.title, room), tx, y + side * 0.7f, bold, 24 * dp, Color.WHITE, Paint.Align.LEFT)
+            text.typeface = plain[0]; text.textSize = 18 * dp
+            write(canvas, cut(it.artist, room), tx, y + side * 0.7f + 28 * dp, plain, 18 * dp, 0xB3FFFFFF.toInt(), Paint.Align.LEFT) }
     }
 
     private val pill = RectF()
@@ -566,6 +679,10 @@ class DeckView(ctx: Context) : View(ctx) {
     private var barItems: List<BarItem> = emptyList()
     private var barClock = ""
     private val es = java.util.Locale("es", "ES")
+
+    /** Lo que se ha elegido no ver en la barra: directo, espectadores, grabacion, fps, bitrate, perdidos, cpu, hora. Lo que va mal sale siempre. */
+    var barHide: Set<String> = emptySet()
+        set(v) { if (field != v) { field = v; barItems = emptyList(); invalidate() } }
 
     /** Prepara lo que dice la barra; solo pide redibujar si ha cambiado algo (antes, 4 veces por segundo siempre). */
     fun updateBar() {
@@ -577,16 +694,17 @@ class DeckView(ctx: Context) : View(ctx) {
         else {
             alert?.let { l.add(BarItem(it, 0xFFB45309.toInt(), true)) }
             // Primero lo que está en marcha, en su píldora de color; después, los datos en gris (en amarillo o rojo, si algo va mal).
-            b.live?.let { l.add(BarItem("En directo  " + it.label(now), 0xFFE5322D.toInt(), true)) }
-            if (Twitch.viewers >= 0) item(String.format(es, "%,d", Twitch.viewers) + if (Twitch.viewers == 1) " espectador" else " espectadores", 0xFFB79CFF.toInt())
-            b.rec?.let { l.add(BarItem((if (it.paused) "Grabación en pausa  " else "Grabando  ") + it.label(now), if (it.paused) 0xFF5B6478.toInt() else 0xFFB3261E.toInt(), true)) }
+            fun see(k: String) = k !in barHide
+            if (see("directo")) b.live?.let { l.add(BarItem("En directo  " + it.label(now), 0xFFE5322D.toInt(), true)) }
+            if (see("espectadores") && Twitch.viewers >= 0) item(String.format(es, "%,d", Twitch.viewers) + if (Twitch.viewers == 1) " espectador" else " espectadores", 0xFFB79CFF.toInt())
+            if (see("grabacion")) b.rec?.let { l.add(BarItem((if (it.paused) "Grabación en pausa  " else "Grabando  ") + it.label(now), if (it.paused) 0xFF5B6478.toInt() else 0xFFB3261E.toInt(), true)) }
             if (b.live == null && b.rec == null) item("OBS conectado", GREEN, true)
-            item("${Math.round(b.fps)} fps", if (b.fps > 0 && b.fps < 25) AMBER else GRAY)
-            if (b.live != null) item(String.format(es, "%,d kbps", b.kbps), if (b.congestion > 0.5) AMBER else GRAY)
-            item(if (b.dropped == 0L) "Perdidos 0" else "Perdidos ${b.dropped} (${String.format(es, "%.1f", b.droppedPct)} %)", when { b.dropped == 0L -> GRAY; b.droppedPct < 1 -> AMBER; else -> RED })
-            item("CPU ${Math.round(b.cpu)} %", if (b.cpu > 80) AMBER else GRAY)
+            (b.fps > 0 && b.fps < 25).let { bad -> if (see("fps") || bad) item("${Math.round(b.fps)} fps", if (bad) AMBER else GRAY) }
+            (b.congestion > 0.5).let { bad -> if (b.live != null && (see("bitrate") || bad)) item(String.format(es, "%,d kbps", b.kbps), if (bad) AMBER else GRAY) }
+            if (see("perdidos") || (b.dropped > 0 && b.droppedPct >= 1)) item(if (b.dropped == 0L) "Perdidos 0" else "Perdidos ${b.dropped} (${String.format(es, "%.1f", b.droppedPct)} %)", when { b.dropped == 0L -> GRAY; b.droppedPct < 1 -> AMBER; else -> RED })
+            if (see("cpu") || b.cpu > 80) item("CPU ${Math.round(b.cpu)} %", if (b.cpu > 80) AMBER else GRAY)
         }
-        val clock = clock()
+        val clock = if ("hora" in barHide) "" else clock()
         if (l == barItems && clock == barClock) return
         barItems = l; barClock = clock
         invalidate()
@@ -745,7 +863,7 @@ class DeckView(ctx: Context) : View(ctx) {
             val s = 1f - (if (relief) 0.035f else 0.06f) * t; canvas.scale(s, s, r.centerX(), r.centerY())
         }
         val name = nameOf(k, look, st)
-        if (photo != null) { drawThumb(canvas, photo, m, thumb != null || name.lines.isNotEmpty()); if (look.song && paused) drawPause(canvas, m) }
+        if (photo != null) { drawThumb(canvas, photo, m, if (thumb == null) k.motion else null, thumb != null || name.lines.isNotEmpty()); if (look.song && paused) drawPause(canvas, m) }
         else drawCap(canvas, look, m, on, t)
         dst.set(r); dst.inset(dp / 2, dp / 2)
         when (skin.style) {
@@ -840,15 +958,21 @@ class DeckView(ctx: Context) : View(ctx) {
     }
 
     /** Miniatura de la escena (o la foto de la tecla), recortada a su forma y con sombra abajo para el nombre. */
-    private fun drawThumb(canvas: Canvas, b: Bitmap, m: Mold, shade: Boolean) {
+    private fun drawThumb(canvas: Canvas, b: Bitmap, m: Mold, motion: android.graphics.drawable.Drawable?, shade: Boolean) {
         canvas.save()
         canvas.clipPath(m.outline)
         val sc = maxOf(r.width() / b.width, r.height() / b.height)
         val w = b.width * sc; val h = b.height * sc
         dst.set(r.centerX() - w / 2, r.centerY() - h / 2, r.centerX() + w / 2, r.centerY() + h / 2)
-        canvas.drawBitmap(b, null, dst, bmpPaint)
+        drawImage(canvas, b, motion, bmpPaint)
         if (shade) canvas.drawRect(r, m.shade)
         canvas.restore()
+    }
+
+    /** Una imagen en [dst]; si es un GIF, moviéndose. */
+    private fun drawImage(canvas: Canvas, b: Bitmap, motion: android.graphics.drawable.Drawable?, p: Paint) {
+        if (motion == null) { canvas.drawBitmap(b, null, dst, p); return }
+        motion.setBounds(dst.left.toInt(), dst.top.toInt(), ceil(dst.right).toInt(), ceil(dst.bottom).toInt()); motion.draw(canvas)
     }
 
     /** La música está en pausa: la carátula se apaga y lleva las dos barras. */
@@ -943,7 +1067,7 @@ class DeckView(ctx: Context) : View(ctx) {
             dst.set(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
             val dye = if (over && k.tintable) look.dyeOn else look.dye
             tintPaint.colorFilter = dye
-            canvas.drawBitmap(k.image, null, dst, if (dye == null) bmpPaint else tintPaint)
+            drawImage(canvas, k.image, k.motion, if (dye == null) bmpPaint else tintPaint)
         } else if (k.icon.isNotEmpty()) write(canvas, k.icon, cx, cy + ar * 0.35f, plain, ar, tone)
         else if (k.folderPage != null) drawFolderIcon(canvas, look.minis, cx, cy, minOf(r.width() * 0.62f, free * 0.78f), if (skin.style == Style.PLAIN && !pale) alpha(ink, 0.14f) else 0x47FFFFFF)
         else { // solo el nombre: en el centro
@@ -1090,6 +1214,7 @@ class DeckView(ctx: Context) : View(ctx) {
 
     /** Suelta las teclas pulsadas; las que aún no se habían enviado se anulan sin enviar nada. */
     private fun releaseAll() {
+        holeEnd()
         confirmAt.clear()
         for (l in logic.values) l.holdRun?.let { removeCallbacks(it) }
         val now = SystemClock.uptimeMillis()
@@ -1136,7 +1261,8 @@ class DeckView(ctx: Context) : View(ctx) {
                 press(e, 0)
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                // Con un segundo dedo ya no es un toque en «Editar».
+                // Con un segundo dedo ya no es un toque en «Editar», ni se está manteniendo un hueco.
+                holeEnd()
                 if (editTouch) { editTouch = false; removeCallbacks(editLong) }
                 if (e.pointerCount == 2 && tapWait() > 0 && slides.values.none { it.moved }) {
                     // Segundo dedo: empieza el gesto de cambiar de página; este dedo no pulsa teclas.
@@ -1150,6 +1276,7 @@ class DeckView(ctx: Context) : View(ctx) {
                 }
             }
             MotionEvent.ACTION_MOVE -> {
+                if (holeAt != 0L && maxOf(abs(e.x - holeX), abs(e.y - holeY)) > 14 * dp) holeEnd()
                 if (slides.isNotEmpty()) slideMove(e)
                 if (gesture && !gestureDone && e.pointerCount >= 2) {
                     val dx = avgX(e) - gx
@@ -1168,6 +1295,7 @@ class DeckView(ctx: Context) : View(ctx) {
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                holeEnd()
                 if (editTouch && e.actionMasked == MotionEvent.ACTION_UP) {
                     editTouch = false
                     removeCallbacks(editLong)
@@ -1231,7 +1359,7 @@ class DeckView(ctx: Context) : View(ctx) {
     }
 
     private fun press(e: MotionEvent, i: Int) {
-        val (p, k) = hit(e.getX(i), e.getY(i)) ?: return
+        val (p, k) = hit(e.getX(i), e.getY(i)) ?: run { if (i == 0 && e.pointerCount == 1) holeStart(e.getX(i), e.getY(i)); return }
         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         val fp = k.folderPage
         if (fp != null) { openFolder(fp, k); return }

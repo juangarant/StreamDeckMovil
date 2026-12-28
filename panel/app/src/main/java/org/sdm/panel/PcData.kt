@@ -29,6 +29,7 @@ object PcData {
     /** Qué hay que pedirle al ordenador para este panel. */
     fun wanted(cfg: JSONObject): Set<String> {
         val out = HashSet<String>()
+        if (cfg.optString("reposo") == "caratula" && cfg.optInt("salvapantallas", 10) > 0) out.add("media")
         val pages = cfg.optJSONArray("pages") ?: return out
         for (i in 0 until pages.length()) {
             val keys = pages.optJSONObject(i)?.optJSONArray("keys") ?: continue

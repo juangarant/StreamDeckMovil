@@ -46,6 +46,12 @@ class MainActivity : Activity() {
         AgentLink.onData = { main.post { showSong(); refreshStates() } }
         AgentLink.start()
         Twitch.start(this)
+        summary = Resumen(java.io.File(filesDir, "directo.json"))
+        Twitch.onClip = { summary.clip() }
+        TwitchAvisos.onArrival = { a ->
+            summary.add(a, System.currentTimeMillis())
+            main.post { if (wants(a.kind)) view.arrive(a) }
+        }
         updateWatch()
         editor = EditorServer(this, editorApi())
         editor.start()
@@ -87,6 +93,7 @@ class MainActivity : Activity() {
             when {
                 a == null -> false
                 a.optBoolean("confirm") -> true
+                a.optString("type") == "twitch" && a.optString("op") == "clear" -> true
                 a.optString("type") != "obs" -> false
                 else -> when (a.optString("request")) {
                     "ToggleStream", "StopStream" -> true
@@ -215,6 +222,7 @@ class MainActivity : Activity() {
             refreshStates()
             showDot()
             if (++ticks % (if (HidOut.ready && ticks > 60) 15 else 5) == 0) { HidOut.check(this@MainActivity); readPower(); checkCable() }
+            checkSummary()
             checkSleep()
             if (view.sleeping) view.tickClock()
             if (ticks % (6 * 3600) == 0) SelfUpdate.check(this@MainActivity)
@@ -248,6 +256,24 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------------------------------------------------------------- resumen del directo y avisos de Twitch
+    private lateinit var summary: Resumen
+
+    private fun checkSummary() {
+        val b = Obs.bar
+        val ended = summary.step(System.currentTimeMillis(), b, b?.live?.let { it.baseMs + SystemClock.elapsedRealtime() - it.at } ?: 0, Twitch.viewers)
+        if (ended && cfg().optBoolean("resumen", true) && !isFinishing && !isDestroyed) { wake(); Balance.show(this, summary) }
+    }
+
+    /** ¿Hay que enseñar este aviso? (Ajustes → Twitch) */
+    private fun wants(kind: String) = cfg().optJSONObject("avisos_twitch")?.optBoolean(kind, true) != false
+
+    /** «Probar aviso»: uno de cada, con nombres inventados. */
+    private fun sampleArrivals() = main.post {
+        wake()
+        for (a in listOf(Llegada("seguidor", "Lucía", 1, "te sigue"), Llegada("suscripcion", "Marcos", 1, "suscripción: 3 meses"), Llegada("bits", "Noa", 500, "500 bits"), Llegada("raid", "Otro canal", 25, "raid con 25 personas"))) if (wants(a.kind)) view.arrive(a)
+    }
+
     // ---------------------------------------------------------------- salvapantallas
     private var lastTouch = SystemClock.elapsedRealtime()
 
@@ -258,7 +284,7 @@ class MainActivity : Activity() {
         if (SystemClock.elapsedRealtime() - lastTouch < mins * 60_000L) return
         view.sleeping = true
         val lp = window.attributes
-        lp.screenBrightness = 0.01f
+        lp.screenBrightness = if (view.restful) (deck?.brightness?.takeIf { it > 0 } ?: 1f).coerceAtMost(0.25f) else 0.01f // con una imagen, lo justo para verla
         window.attributes = lp
     }
 
@@ -307,6 +333,12 @@ class MainActivity : Activity() {
             if (phase == "down") main.post { Chat.show(this, a.optString("channel").ifEmpty { cfg().optJSONObject("twitch")?.optString("channel").orEmpty() }) }
             return
         }
+        if (a.optString("type") == "summary") { if (phase == "down") main.post { Balance.show(this, summary) }; return }
+        // Con una encuesta o una predicción en marcha, su tecla enseña cómo va.
+        if (a.optString("type") == "twitch") Twitch.active(a.optString("op"))?.let { g ->
+            if (phase == "down") main.post { Balance.vote(this, g) { err -> main.post { refreshStates(); if (err != null) android.widget.Toast.makeText(this, err, android.widget.Toast.LENGTH_LONG).show() } } }
+            return
+        }
         local.run(a, cfg(), phase, "$p:${k.pos}") { err ->
             main.post {
                 refreshStates()
@@ -329,8 +361,11 @@ class MainActivity : Activity() {
         Obs.poke() // las teclas nuevas de OBS enseñan ya su estado
         updateWatch()
         thread(isDaemon = true) { AgentLink.sendSounds() }
+        main.removeCallbacks(backupSoon); main.postDelayed(backupSoon, 30_000) // al dejar de tocar cosas, no a cada cambio
         main.post { view.deck = d; if (moved) autoPage.reset(); applyBrightness(d); applyBar(); refreshStates() }
     }
+
+    private val backupSoon = Runnable { thread(isDaemon = true) { AgentLink.backup() } }
 
     private fun editorApi() = object : EditorServer.Api {
         override fun config() = deck?.raw ?: "{}"
@@ -347,7 +382,7 @@ class MainActivity : Activity() {
                 .put("system", when (os) { "mac" -> "Darwin"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "" })
                 .put("detected", HostDetect.host)
                 .put("obs", Obs.connected).put("net", HidOut.netUp)
-                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("build", AgentLink.build))
+                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("copias", AgentLink.knows("copias")).put("build", AgentLink.build))
                 .put("twitch", Twitch.status())
                 .put("update", JSONObject().put("latest", SelfUpdate.latest).put("state", SelfUpdate.state))
                 .put("app_version", appVersion()).put("app_name", packageManager.getPackageInfo(packageName, 0).versionName ?: "")
@@ -372,7 +407,8 @@ class MainActivity : Activity() {
                     ". Comprueba que OBS está abierto con el servidor WebSocket activado (Herramientas → Ajustes del servidor WebSocket).").put("standalone", true)
             }
         }
-        override fun twitch(json: JSONObject) { if (json.optString("action") == "login") Twitch.login(json.optString("client")) else Twitch.logout() }
+        override fun twitch(json: JSONObject) { when (json.optString("action")) { "login" -> Twitch.login(json.optString("client")); "avisos" -> sampleArrivals(); else -> Twitch.logout() } }
+        override fun twitchAsk(q: String) = Twitch.ask(q)
         override fun soundsChanged() { AgentLink.sendSounds() }
         override fun setCounter(id: String, value: Int) { local.setCounter(id, value); main.post { refreshStates() } }
         override fun update(json: JSONObject) {
@@ -386,10 +422,12 @@ class MainActivity : Activity() {
         }
         override fun pc(what: String): JSONObject {
             if (!AgentLink.connected) return JSONObject().put("error", "SDM Escritorio no está conectado")
+            if (what == "backups" && !AgentLink.knows("copias")) return JSONObject().put("error", "actualiza SDM Escritorio en el ordenador")
             val m = JSONObject().put("t", what)
             if (what == "apps") m.put("keys", local.appKeys(cfg())) // para saber cuál es cada una en este ordenador
             return AgentLink.request(m, 12_000) ?: JSONObject().put("error", "SDM Escritorio no responde")
         }
+        override fun backup(name: String): JSONObject = try { AgentLink.backupRead(name) } catch (e: Exception) { JSONObject().put("error", e.message ?: "no se ha podido leer la copia") }
         override fun wifi(): JSONObject = try { SelfUpdate.scan(this@MainActivity) } catch (e: Exception) { JSONObject().put("error", e.message ?: "error") }
     }
 
@@ -615,6 +653,9 @@ class MainActivity : Activity() {
     private fun applyBar() {
         view.showBar = cfg().optBoolean("barra", true)
         view.swipePages = cfg().optBoolean("gesto_paginas", true)
+        view.barHide = cfg().optJSONArray("barra_sin")?.let { l -> (0 until l.length()).map { l.optString(it) }.toSet() } ?: emptySet()
+        view.rest = cfg().optString("reposo")
+        view.restPhoto = cfg().optString("reposo_foto").takeIf { it.isNotEmpty() }?.let { Backdrop.of(JSONObject().put("foto", it).put("b", "#000000"), cfg().optJSONObject("fotos")) }
     }
 
     private fun applyBrightness(d: Deck) {
@@ -644,7 +685,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         main.removeCallbacks(ticker)
         main.removeCallbacks(fastTick)
-        main.removeCallbacks(usbCheck)
+        main.removeCallbacks(usbCheck); main.removeCallbacks(backupSoon)
         try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
         editor.stop()
         super.onDestroy()

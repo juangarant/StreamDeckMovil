@@ -97,7 +97,7 @@ class Skin(o: JSONObject?, photos: JSONObject? = null) {
 /**
  * Un fondo: un degradado («c», con el ángulo «a»), sus luces («luces»: x, y, ancho, alto, color, fuerza) y un dibujo («trama»);
  * o una foto («foto» es su nombre en las «fotos» de la configuración), oscurecida lo que diga «velo». «b» es su color a ojo, que
- * calcula el editor.
+ * calcula el editor. Con «mueve», las luces van a la deriva, el dibujo flota y las fotos se acercan y se alejan muy despacio.
  */
 class Backdrop private constructor(private val o: JSONObject, private val photo: String) {
     val base = Skin.color(o.optString("b"), Skin.BG)
@@ -105,10 +105,11 @@ class Backdrop private constructor(private val o: JSONObject, private val photo:
     val light = Skin.luma(base) > 150
     /** Para reconocerlo aunque la configuración se haya vuelto a leer. */
     val id = o.toString()
+    val moves = o.optBoolean("mueve")
 
     /** Ya dibujado, para una pantalla de [w] × [h]. Las fotos y los degradados, algo más pequeños: no se nota y pesan la tercera parte. */
     fun bitmap(w: Int, h: Int): Bitmap {
-        val s = if (o.has("trama")) 1f else 0.6f
+        val s = if (o.has("trama") && !moves) 1f else 0.6f
         val b = Bitmap.createBitmap((w * s).toInt().coerceAtLeast(1), (h * s).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         paint(Canvas(b), b.width.toFloat(), b.height.toFloat())
         return b
@@ -139,36 +140,78 @@ class Backdrop private constructor(private val o: JSONObject, private val photo:
             p.shader = LinearGradient(w / 2 - dx * l, h / 2 - dy * l, w / 2 + dx * l, h / 2 + dy * l, cs.toIntArray(), FloatArray(cs.size) { it / (cs.size - 1f) }, Shader.TileMode.CLAMP)
             c.drawRect(0f, 0f, w, h, p)
         }
-        for (g in o.optJSONArray("luces").list { it as? JSONArray }) {
-            if (g == null || g.length() < 6) continue
-            val col = Skin.color(g.optString(4), Color.WHITE); val f = g.optDouble(5, 0.0).toFloat(); val rx = g.optDouble(2, 0.0).toFloat() * w; val ry = g.optDouble(3, 0.0).toFloat() * h
-            if (rx < 1f || ry < 1f) continue
-            p.shader = RadialGradient(0f, 0f, 1f, FALL.map { Skin.alpha(col, f * it) }.toIntArray(), STEPS, Shader.TileMode.CLAMP)
-                .apply { setLocalMatrix(Matrix().apply { setScale(rx, ry); postTranslate(g.optDouble(0, 0.0).toFloat() * w, g.optDouble(1, 0.0).toFloat() * h) }) }
-            c.drawRect(0f, 0f, w, h, p)
-        }
         p.shader = null
-        o.optJSONArray("trama")?.let { pattern(c, p, w, h, it.optString(0), Skin.color(it.optString(1), Color.WHITE), it.optDouble(2, 0.3).toFloat()) }
+        if (!moves) { lights(c, w, h, 0f); pattern(c, w, h, 0f) } // con movimiento, eso va aparte: [live]
     }
 
-    /** El dibujo de encima, sobre un papel de 1170 × 540 que llena la pantalla. El azar es siempre el mismo: sale igual en el editor. */
-    private fun pattern(c: Canvas, p: Paint, w: Float, h: Float, kind: String, col: Int, f: Float) {
-        val s = maxOf(w / 1170f, h / 540f); var seed = 7L
+    /** Lo que se mueve, encima del dibujo ya hecho. [t]: segundos. */
+    fun live(c: Canvas, w: Float, h: Float, t: Float) { if (photo.isEmpty()) { lights(c, w, h, t); pattern(c, w, h, t) } }
+    /** Dónde va el dibujo hecho: una foto con movimiento ocupa un poco más que la pantalla, y va cambiando. */
+    fun place(screen: RectF, t: Float, out: RectF) {
+        out.set(screen)
+        if (!moves || photo.isEmpty()) return
+        val z = 0.045f - 0.035f * cos(t * TURN / 48f); val dx = screen.width() * z; val dy = screen.height() * z; val x = dx * 0.7f * sin(t * TURN / 71f)
+        out.set(screen.left - dx + x, screen.top - dy, screen.right + dx + x, screen.bottom + dy)
+    }
+
+    private class Light(val x: Float, val y: Float, val rx: Float, val ry: Float, val paint: Paint)
+    private val lights by lazy {
+        o.optJSONArray("luces").list { it as? JSONArray }.mapNotNull { g ->
+            if (g == null || g.length() < 6 || g.optDouble(2, 0.0) <= 0 || g.optDouble(3, 0.0) <= 0) return@mapNotNull null
+            val col = Skin.color(g.optString(4), Color.WHITE); val f = g.optDouble(5, 0.0).toFloat()
+            Light(g.optDouble(0, 0.0).toFloat(), g.optDouble(1, 0.0).toFloat(), g.optDouble(2, 0.0).toFloat(), g.optDouble(3, 0.0).toFloat(),
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply { shader = RadialGradient(0f, 0f, 1f, FALL.map { Skin.alpha(col, f * it) }.toIntArray(), STEPS, Shader.TileMode.CLAMP) })
+        }
+    }
+    /** Cada luz da vueltas a su aire, sin alejarse mucho de su sitio. */
+    private fun lights(c: Canvas, w: Float, h: Float, t: Float) {
+        for ((i, l) in lights.withIndex()) {
+            val a = t * TURN / (26f + 7f * i)
+            c.save(); c.translate((l.x + 0.09f * sin(a)) * w, (l.y + 0.11f * sin(a * 0.7f)) * h); c.scale(l.rx * w, l.ry * h)
+            c.drawRect(-1f, -1f, 1f, 1f, l.paint)
+            c.restore()
+        }
+    }
+
+    private class Dot(val x: Float, val y: Float, val r: Float, val turn: Float, val a: Float)
+    private val trama = o.optJSONArray("trama")
+    private val kind = trama?.optString(0).orEmpty()
+    private val ink = Skin.color(trama?.optString(1), Color.WHITE)
+    private val force = trama?.optDouble(2, 0.3)?.toFloat() ?: 0f
+    /** Las estrellas y los pétalos. El azar es siempre el mismo: salen igual en el editor. */
+    private val dots by lazy {
+        var seed = 7L
         fun rnd(): Float { seed = seed * 16807 % 2147483647; return (seed / 2147483647.0).toFloat() }
+        when (kind) {
+            "estrellas" -> List(130) { val x = rnd() * 1170; val y = rnd() * 540; val r = rnd(); Dot(x, y, 0.7f + r * r * r * 2f, 0f, 0.25f + 0.75f * rnd()) }
+            "petalos" -> List(38) { val x = rnd() * 1170; val y = rnd() * 540; val r = 6f + rnd() * 9f; val a = rnd() * 180f; Dot(x, y, r, a, 0.25f + 0.75f * rnd()) }
+            else -> emptyList()
+        }
+    }
+    private val pen = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /** El dibujo de encima, sobre un papel de 1170 × 540 que llena la pantalla. Con el tiempo: las estrellas parpadean, los pétalos caen y lo demás pasa despacio. */
+    private fun pattern(c: Canvas, w: Float, h: Float, t: Float) {
+        if (kind.isEmpty()) return
+        val s = maxOf(w / 1170f, h / 540f); val p = pen
         c.save(); c.translate((w - 1170 * s) / 2, (h - 540 * s) / 2); c.scale(s, s)
         when (kind) {
-            "estrellas" -> for (i in 0 until 130) { val x = rnd() * 1170; val y = rnd() * 540; val r = rnd(); p.color = Skin.alpha(col, f * (0.25f + 0.75f * rnd())); c.drawCircle(x, y, 0.7f + r * r * r * 2f, p) }
-            "lunares" -> { p.color = Skin.alpha(col, f); for (j in 0..9) for (i in 0..19) c.drawCircle(i * 62f + (if (j % 2 == 1) 31f else 0f), 8f + j * 58f, 8f, p) }
-            "cuadros" -> { p.color = Skin.alpha(col, f); for (i in 0..26) c.drawRect(i * 45f, 0f, i * 45f + 1.3f, 540f, p); for (j in 0..12) c.drawRect(0f, j * 45f, 1170f, j * 45f + 1.3f, p) }
-            "petalos" -> for (i in 0 until 38) {
-                val x = rnd() * 1170; val y = rnd() * 540; val r = 6f + rnd() * 9f; val a = rnd() * 180f; p.color = Skin.alpha(col, f * (0.25f + 0.75f * rnd()))
-                c.save(); c.translate(x, y); c.rotate(a); c.drawOval(-r, -r * 0.52f, r, r * 0.52f, p); c.restore()
+            "estrellas" -> for ((i, d) in dots.withIndex()) {
+                p.color = Skin.alpha(ink, force * d.a * (if (t == 0f) 1f else 0.62f + 0.38f * cos(t * TURN / (3f + i % 7)))); c.drawCircle((d.x + t * 1.5f) % 1170f, d.y, d.r, p)
+            }
+            "lunares" -> { p.color = Skin.alpha(ink, force); val m = t * 5f % 62f; val n = t * 9.35f % 116f; for (j in -2..9) for (i in -1..19) c.drawCircle(i * 62f + (if (j and 1 == 1) 31f else 0f) + m, 8f + j * 58f + n, 8f, p) }
+            "cuadros" -> { p.color = Skin.alpha(ink, force); val m = t * 5f % 45f; for (i in -1..26) c.drawRect(i * 45f + m, 0f, i * 45f + m + 1.3f, 540f, p); for (j in -1..12) c.drawRect(0f, j * 45f + m, 1170f, j * 45f + m + 1.3f, p) }
+            "petalos" -> for ((i, d) in dots.withIndex()) {
+                p.color = Skin.alpha(ink, force * d.a)
+                val fall = t * (9f + d.r) // los grandes caen antes, y todos se balancean
+                c.save(); c.translate((d.x + fall * 0.35f + 14f * sin(t * 0.5f + i) - 14f * sin(i.toFloat()) + 20f).mod(1210f) - 20f, (d.y + fall + 20f).mod(580f) - 20f); c.rotate(d.turn + t * (if (i % 2 == 0) 9f else -7f)); c.drawOval(-d.r, -d.r * 0.52f, d.r, d.r * 0.52f, p); c.restore()
             }
         }
         c.restore()
     }
 
     companion object {
+        private const val TURN = 6.2831855f
         /** Cómo se apaga una luz del centro al borde: poco a poco, sin que se le vea el final. */
         private val STEPS = floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)
         private val FALL = floatArrayOf(1f, 0.72f, 0.36f, 0.1f, 0f)

@@ -67,6 +67,28 @@ pub fn dial(port: u16, timeout: Duration) -> io::Result<TcpStream> {
     Ok(s)
 }
 
+/// Pide algo al servidor del móvil (http://192.168.77.1:7880). Solo vale si llega entero.
+pub fn get(path: &str, max: u64) -> Result<Vec<u8>, String> {
+    use std::io::{Read, Write};
+    let mut s = dial(7880, Duration::from_secs(2)).map_err(|e| format!("no llego al móvil: {e}"))?;
+    let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
+    write!(s, "GET {path} HTTP/1.1\r\nHost: 192.168.77.1:7880\r\nConnection: close\r\n\r\n").map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    s.take(max).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    let split = buf.windows(4).position(|w| w == b"\r\n\r\n").ok_or("respuesta del móvil no válida")?;
+    let head = String::from_utf8_lossy(&buf[..split]).to_ascii_lowercase();
+    if !head.starts_with("http/1.1 200") && !head.starts_with("http/1.0 200") {
+        return Err("el móvil no lo tiene".into());
+    }
+    let body = buf.split_off(split + 4);
+    // Si el cable se suelta a mitad, llega cortado: no vale.
+    let want = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok());
+    if want.is_some_and(|w| w != body.len()) {
+        return Err("la copia se ha cortado".into());
+    }
+    Ok(body)
+}
+
 /// Corta una conexión y despierta al hilo que la estuviera leyendo. En Windows no basta con cerrarla: la lectura a medias
 /// seguía esperando a que el otro lado dijera algo (al despertar el ordenador, de 2 a 8 s para volver a conectar; medido).
 pub fn cut(s: &TcpStream) {

@@ -332,14 +332,7 @@ object Obs {
         s.tcpNoDelay = true
         val c = Conn(s)
         try {
-            // Petición de apertura del WebSocket.
-            val key = Base64.encodeToString(ByteArray(16).also { SecureRandom().nextBytes(it) }, Base64.NO_WRAP)
-            c.out.write(("GET / HTTP/1.1\r\nHost: $host:$port\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-                "Sec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: obswebsocket.json\r\n\r\n").toByteArray())
-            c.out.flush()
-            val status = c.readLine()
-            while (c.readLine().isNotEmpty()) { }
-            if (!status.contains(" 101")) throw IllegalStateException("OBS respondió: $status")
+            c.handshake("$host:$port", "/", "obswebsocket.json")
             // Saludo de OBS (op 0) y presentación (op 1), con contraseña si la pide.
             val hello = JSONObject(c.recv()).getJSONObject("d")
             val ident = JSONObject().put("rpcVersion", 1).put("eventSubscriptions", subs)
@@ -367,83 +360,10 @@ object Obs {
     private fun sha256(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray())
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
 
-    /** Una conexión WebSocket mínima (texto, con máscara, ping/pong y fragmentos). */
-    private class Conn(val sock: Socket) {
-        private val random = SecureRandom()
-        val inp: InputStream = java.io.BufferedInputStream(sock.getInputStream(), 32 * 1024)
-        val out: OutputStream = sock.getOutputStream()
-
+    /** Una conexión con OBS, apuntada para poder cortarlas todas al desenchufar. */
+    private class Conn(sock: Socket) : WebSock(sock, "OBS") {
         init { conns.add(this) }
-
-        fun close() { conns.remove(this); try { sock.close() } catch (_: Exception) {} }
-
-        fun readLine(): String {
-            val b = ByteArrayOutputStream()
-            while (true) {
-                val c = inp.read()
-                if (c < 0) throw IllegalStateException("conexión cerrada")
-                if (c == '\n'.code) break
-                if (c != '\r'.code) b.write(c)
-            }
-            return b.toString("UTF-8")
-        }
-
-        fun send(msg: JSONObject) {
-            val data = msg.toString().toByteArray()
-            val f = ByteArrayOutputStream()
-            f.write(0x81)
-            when {
-                data.size < 126 -> f.write(0x80 or data.size)
-                data.size < 65536 -> { f.write(0x80 or 126); f.write(data.size shr 8); f.write(data.size and 0xFF) }
-                else -> { f.write(0x80 or 127); for (i in 7 downTo 0) f.write(((data.size.toLong() shr (8 * i)) and 0xFF).toInt()) }
-            }
-            val mask = ByteArray(4).also { random.nextBytes(it) }
-            f.write(mask)
-            for (i in data.indices) f.write(data[i].toInt() xor mask[i % 4].toInt())
-            synchronized(this) { out.write(f.toByteArray()); out.flush() }
-        }
-
-        /** Como [recv], pero devuelve null si en un rato no llega nada (los avisos de OBS pueden tardar horas). */
-        fun recvOrNull(): String? = recv(true)
-
-        fun recv(): String = recv(false)!!
-
-        private fun recv(idle: Boolean): String? {
-            val msg = ByteArrayOutputStream()
-            while (true) {
-                val b0 = try { inp.read() } catch (e: java.net.SocketTimeoutException) { if (idle && msg.size() == 0) return null else throw e }
-                val b1 = inp.read()
-                if (b0 < 0 || b1 < 0) throw IllegalStateException("conexión cerrada")
-                var len = (b1 and 0x7F).toLong()
-                if (len == 126L) len = ((inp.read() shl 8) or inp.read()).toLong()
-                else if (len == 127L) { len = 0; repeat(8) { len = (len shl 8) or inp.read().toLong() } }
-                val mask = if (b1 and 0x80 != 0) ByteArray(4) { inp.read().toByte() } else null
-                if (len < 0 || len + msg.size() > 32 * 1024 * 1024) throw IllegalStateException("respuesta desmesurada")
-                val payload = ByteArray(len.toInt())
-                var n = 0
-                while (n < payload.size) { val r = inp.read(payload, n, payload.size - n); if (r < 0) throw IllegalStateException("conexión cerrada"); n += r }
-                if (mask != null) for (k in payload.indices) payload[k] = (payload[k].toInt() xor mask[k % 4].toInt()).toByte()
-                when (b0 and 0x0F) {
-                    0x8 -> throw IllegalStateException("OBS cerró la conexión")
-                    0x9 -> { pong(payload); continue }
-                    0xA -> continue
-                    else -> {
-                        msg.write(payload)
-                        if (b0 and 0x80 != 0) return msg.toString("UTF-8")
-                    }
-                }
-            }
-        }
-
-        private fun pong(p: ByteArray) {
-            val mask = ByteArray(4).also { random.nextBytes(it) }
-            synchronized(this) {
-                out.write(byteArrayOf(0x8A.toByte(), (0x80 or p.size).toByte()))
-                out.write(mask)
-                out.write(ByteArray(p.size) { (p[it].toInt() xor mask[it % 4].toInt()).toByte() })
-                out.flush()
-            }
-        }
+        override fun close() { conns.remove(this); super.close() }
     }
 
     // ---------------------------------------------------------------- niveles de audio (2.ª conexión)
@@ -462,7 +382,7 @@ object Obs {
                 var c: Conn? = null
                 try {
                     c = open(cfg, 1 shl 16) // InputVolumeMeters
-                    c.sock.soTimeout = 5000
+                    c.timeout(5000)
                     var checked = SystemClock.elapsedRealtime()
                     while (true) {
                         // Cada 2 s: ¿sigue haciendo falta? (sin teclas de micro, sin cable o sin OBS, se cierra)
@@ -631,7 +551,7 @@ object Obs {
                 var c: Conn? = null
                 try {
                     c = open(deckCfg!!, CHANGES)
-                    c.sock.soTimeout = 3000
+                    c.timeout(3000)
                     eventsOn = true
                     poke()
                     while (true) {
@@ -722,7 +642,7 @@ object Obs {
                             val tm = HashMap<String, Timer>()
                             setStates(compute(cfg, tm), tm)
                         }
-                        if (!cfg.optBoolean("barra", true) && !cfg.optBoolean("avisos", true)) { bar = null; alert = null }
+                        if (!cfg.optBoolean("barra", true) && !cfg.optBoolean("avisos", true) && !cfg.optBoolean("resumen", true) && !Twitch.ready) { bar = null; alert = null }
                         else if (now - barAt >= 950) { barAt = now; computeBar(cfg) }
                     }
                 } catch (_: Exception) { forget() }

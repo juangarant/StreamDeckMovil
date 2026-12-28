@@ -16,6 +16,24 @@ import java.util.concurrent.Executors
  */
 class Local(private val ctx: Context) {
     companion object {
+        /** Recorre todas las acciones de las teclas: también las de doble toque, mantener pulsado y «Varias». */
+        private fun eachAction(cfg: JSONObject, see: (JSONObject) -> Unit) {
+            fun look(a: JSONObject?) {
+                if (a == null) return
+                see(a)
+                look(a.optJSONObject("doble")); look(a.optJSONObject("mantener"))
+                a.optJSONArray("actions")?.let { l -> for (i in 0 until l.length()) look(l.optJSONObject(i)) }
+            }
+            val pages = cfg.optJSONArray("pages") ?: return
+            for (p in 0 until pages.length()) {
+                val keys = pages.optJSONObject(p)?.optJSONArray("keys") ?: continue
+                for (k in 0 until keys.length()) look(keys.optJSONObject(k)?.optJSONObject("action"))
+            }
+        }
+
+        /** ¿Hay alguna acción así en la configuración? */
+        fun uses(cfg: JSONObject, which: (JSONObject) -> Boolean): Boolean { var hay = false; eachAction(cfg) { if (which(it)) hay = true }; return hay }
+
         /** OBS: empezar o parar el directo y la grabación. Pararlos se confirma manteniendo la tecla. */
         private val DELICATE = setOf("ToggleStream", "StopStream", "ToggleRecord", "StopRecord")
 
@@ -323,21 +341,6 @@ class Local(private val ctx: Context) {
         catch (e: Exception) { throw IllegalStateException("los sonidos suenan por OBS: ${e.message}") }
     }
 
-    /** Recorre todas las acciones de las teclas: también las de doble toque, mantener pulsado y «Varias». */
-    private fun eachAction(cfg: JSONObject, see: (JSONObject) -> Unit) {
-        fun look(a: JSONObject?) {
-            if (a == null) return
-            see(a)
-            look(a.optJSONObject("doble")); look(a.optJSONObject("mantener"))
-            a.optJSONArray("actions")?.let { l -> for (i in 0 until l.length()) look(l.optJSONObject(i)) }
-        }
-        val pages = cfg.optJSONArray("pages") ?: return
-        for (p in 0 until pages.length()) {
-            val keys = pages.optJSONObject(p)?.optJSONArray("keys") ?: continue
-            for (k in 0 until keys.length()) look(keys.optJSONObject(k)?.optJSONObject("action"))
-        }
-    }
-
     /** Aplicaciones que abren las teclas: SDM Escritorio dice cuál es cada una en su ordenador. */
     fun appKeys(cfg: JSONObject): org.json.JSONArray {
         val names = LinkedHashMap<String, String>()
@@ -372,7 +375,7 @@ class Local(private val ctx: Context) {
                 when (a.optString("type")) {
                     "counter" -> out[id] = KeyState(false, null, counter(idOf(a, id)).toString())
                     "clock" -> out[id] = KeyState(false, null, hhmm)
-                    "twitch" -> Twitch.state(a.optString("op"))?.let { out[id] = it }
+                    "twitch" -> Twitch.state(a)?.let { out[id] = it }
                     "system" -> PcData.opOf(a)?.let { PcData.state(it) }?.let { out[id] = it }
                     "timer" -> {
                         val t = tms[idOf(a, id)]
