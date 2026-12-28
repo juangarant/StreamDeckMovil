@@ -58,7 +58,7 @@ jobs:
       - run: npm install --no-save --ignore-scripts playwright@1.63.0
         working-directory: panel/pruebas/pc
       - if: matrix.navegador == 'webkit' # la descarga se queda parada a veces: se corta y se vuelve a intentar
-        run: for i in 1 2 3; do sudo env "PATH=$PATH" HOME=/root timeout -k 5 170 npx playwright install --with-deps webkit && exit 0; sudo pkill apt-get; sleep 3; done; exit 1
+        run: for i in 1 2 3; do sudo env "PATH=$PATH" HOME=/root timeout -k 5 170 npx playwright install --with-deps webkit && exit 0; sudo pkill apt-get || true; sleep 3; done; exit 1
         working-directory: panel/pruebas/pc
       - run: sudo -E env -u XDG_RUNTIME_DIR "PATH=$PATH" HOME=/root CHROME=1 NAVEGADORES=${{ matrix.navegador }} bash panel/pruebas/pc/pruebas.sh desktop/target/release/sdm-escritorio
 
@@ -72,7 +72,7 @@ jobs:
           persist-credentials: false
       - run: python3 panel/pruebas/safari.py
 
-  # El mismo APK que se publica, en un Android emulado: instalado encima de la versión que ya está publicada.
+  # El mismo APK que se publica, en un Android 16 emulado (el más parecido al del móvil): instalado encima de la versión que ya está publicada.
   probar:
     needs: build
     runs-on: ubuntu-latest
@@ -92,18 +92,19 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm; ls -la /dev/kvm
           T=$ANDROID_HOME/cmdline-tools/latest/bin
           yes | $T/sdkmanager --licenses > /dev/null || true
-          $T/sdkmanager "platform-tools" "emulator" "system-images;android-34;default;x86_64" | tail -1
-          mkdir -p "$ANDROID_AVD_HOME"; echo no | $T/avdmanager create avd -n movil -k "system-images;android-34;default;x86_64" --force
+          $T/sdkmanager "platform-tools" "emulator" "system-images;android-36;default;x86_64" | tail -1
+          mkdir -p "$ANDROID_AVD_HOME"; echo no | $T/avdmanager create avd -n movil -k "system-images;android-36;default;x86_64" --force
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           curl -fsSL -o anterior.apk "https://github.com/$GITHUB_REPOSITORY/releases/download/panel-dev/sdm-panel.apk" || true
-      # «swangle»: con el dibujante antiguo («swiftshader_indirect») el emulador se cierra él solo al dibujar los temas en el editor.
+      # «swangle»: con el otro dibujante («swiftshader_indirect») el emulador se cierra él solo, muchas veces, al pintar los fondos del editor.
+      # A cambio, en sus capturas la lista de temas sale con trozos repetidos: es cosa suya, con el otro sale bien.
       - name: Probar
         timeout-minutes: 15
         run: |
           $ANDROID_HOME/emulator/emulator -accel-check || true; $ANDROID_HOME/emulator/emulator -list-avds
-          nohup $ANDROID_HOME/emulator/emulator -avd movil -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swangle_indirect -memory 3072 -cores 3 > emulador.log 2>&1 < /dev/null &
-          timeout 150 adb wait-for-device || { cat emulador.log; exit 1; }
-          for i in $(seq 1 90); do [ "$(timeout 10 adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done; tail -5 emulador.log; sleep 8
+          nohup $ANDROID_HOME/emulator/emulator -avd movil -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swangle_indirect -memory 4096 -cores 4 > emulador.log 2>&1 < /dev/null &
+          timeout 200 adb wait-for-device || { cat emulador.log; exit 1; }
+          for i in $(seq 1 120); do [ "$(timeout 10 adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done; tail -5 emulador.log; sleep 12
           python3 panel/pruebas/movil.py sdm-panel.apk anterior.apk
       - name: Capturas en el registro (reducidas)
         if: ${{ !cancelled() }}
