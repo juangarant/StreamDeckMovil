@@ -51,7 +51,7 @@ const revisa = () => {
   // Antes de seguir se deja la página: si no, lo último sin sentido que quedara por guardar se mezclaría con lo que viene ahora.
   await p.goto('about:blank'); await p.unroute('**/api/config');
 
-  const media = { type: 'media', key: 'next' }, base = { version: 1, saved: 5, cols: 5, rows: 3, iconos_lucide: 1, pages: [
+  const media = { type: 'media', key: 'next' }, base = { version: 1, saved: 5, cols: 5, rows: 3, iconos_lucide: 2, pages: [
     { name: 'Inicio', keys: [{ pos: 0, label: 'C', icon: '📁', action: { type: 'folder', page: 3 } }, { pos: 1, w: 2, h: 2, label: 'Gran', icon: '⭐', action: { ...media, doble: { type: 'page', to: 2 } } }, { pos: 4, label: 'V', action: { type: 'multi', actions: [media, { type: 'wait', ms: 500 }] } }, { pos: 14, label: 'T', action: { type: 'timer', mode: 'countdown', seconds: 60, id: 't' } }] },
     { name: 'Dos', keys: [{ pos: 7, label: 'P', action: { type: 'page', to: 1 } }] }, { name: 'C', folder: true, keys: [{ pos: 0, label: 'D', action: { type: 'folder', page: 4 } }] }, { name: 'D', folder: true, keys: [{ pos: 3, label: 'n', action: media }] }] };
   const paso = async () => { const r = azar(100);

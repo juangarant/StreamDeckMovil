@@ -80,7 +80,7 @@ const cable = s => { const f = window.fetch, azar = dado(s * 104729); window.mal
   const p = await nuevo(false), q = await nuevo(true); // p: el ordenador; q: el móvil
   const manda = (data, mas = {}) => p.request.put(U + 'api/config', { headers: { 'X-SDM': '1', ...mas }, data }), leer = async () => (await p.request.get(U + 'api/config')).json();
   const carga = async x => { await x.goto('about:blank'); await x.goto(U + '?movil=1'); await x.waitForFunction(() => loaded && cfg.iconos_lucide); };
-  const poner = async (pages, mas = {}) => { errs.length = 0; await manda({ version: 1, saved: 1, cols: 4, rows: 2, iconos_lucide: 1, pages, ...mas }); await Promise.all([carga(p), carga(q)]); };
+  const poner = async (pages, mas = {}) => { errs.length = 0; await manda({ version: 1, saved: 1, cols: 4, rows: 2, iconos_lucide: 2, pages, ...mas }); await Promise.all([carga(p), carga(q)]); };
   const corta = x => x.route('**/api/**', r => r.abort()), suelta = x => x.unroute('**/api/**');
   // Los dos guardan lo suyo y ven lo del otro.
   const calma = async () => { for (let i = 0; i < 40; i++) { for (const x of [q, p]) await x.evaluate(async () => { await flush(); await poll(); }); const g = await leer(), r = await Promise.all([p, q].map(x => x.evaluate(g => !dirty && !saving && cfg.saved === g.saved && same(pieces(cfg), pieces(g)), g))); if (r[0] && r[1]) return g; await p.waitForTimeout(60); } return null; };

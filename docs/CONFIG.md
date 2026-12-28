@@ -38,6 +38,7 @@ El móvil cambia al momento. Guarda siempre también la versión anterior, por s
 | `obs` | `host`, `port` y `password` del servidor WebSocket de OBS. `localhost` = el ordenador del cable | puerto 4455 |
 | `ordenador` | `windows`, `mac` o `linux` | lo detecta solo |
 | `brightness` | Brillo del móvil (0,05–1) | el del sistema |
+| `reposo_cable` | `true`: el salvapantallas sale también con el cable puesto | nunca con cable |
 | `salvapantallas` | Minutos sin tocar hasta oscurecerse (0 = nunca) | 10 |
 | `reposo` | Qué se ve entonces: nada (la hora), `fondo`, `caratula` (lo que suena; necesita SDM Escritorio) o `foto` | la hora |
 | `reposo_foto` | Con `foto`: su nombre en `fotos` | |
@@ -66,7 +67,7 @@ El móvil cambia al momento. Guarda siempre también la versión anterior, por s
 | `pos` | Sitio, contando desde 0 de izquierda a derecha y de arriba abajo |
 | `w`, `h` | Huecos que ocupa a lo ancho y a lo alto (1 si no están) |
 | `label` | Texto (`\n` para dos líneas) |
-| `icon` / `image` / `svg` | Emoji / imagen (`data:image/…`; un GIF se mueve, Android 9 en adelante) / nombre del icono de [Lucide](https://lucide.dev) con el que se hizo la imagen |
+| `icon` / `image` / `svg` | Emoji / imagen (`data:image/…`; un GIF se mueve, Android 9 en adelante) / nombre del icono de la biblioteca con el que se hizo la imagen (dibujos de [Phosphor](https://phosphoricons.com)) |
 | `lleno` | `true`: la imagen llena toda la tecla, como una foto, en lugar de ir como un icono |
 | `color`, `text_color` | Fondo y texto, `#RRGGBB` |
 | `action` | Qué hace |
@@ -82,9 +83,10 @@ Dentro de `aspecto`, todo es opcional. No cambia el color que tiene puesto cada 
 | `estilo` | De las teclas: `plana`, `cristal`, `neon` o `sobria` | con relieve |
 | `forma` | De sus esquinas: `recta`, `suave` o `redonda` | algo redondeadas |
 | `separacion` | `junta` o `amplia` | normal |
-| `colores` | `pastel`, `oscuros` o `uno` (todas del mismo, `color`: `#RRGGBB`) | el de cada tecla |
+| `colores` | `pastel`, `oscuros` o `uno` (todas del mismo, `color`: `#RRGGBB`), o `tema`: los de `paleta` (el primero para los grises; los demás, repartidos por tonos) | el de cada tecla |
 | `letra` | `redonda`, `futurista`, `pixel`, `mano` o `elegante` | la de siempre |
 | `nombres` | `pequenos`, `grandes` o `no` (se quedan los que cambian solos y los de las teclas sin icono) | normales |
+| `adorno` | Las pegatinas de las esquinas de las teclas: una lista de dibujos como los de `dibujos`, o de imágenes (`data:image/png…`) | sin ellas |
 | `huecos` | `false`: no se ven los huecos vacíos | se ven |
 
 Con `"mueve": true`, cualquiera de los dos tipos de fondo se mueve muy despacio.
@@ -95,6 +97,7 @@ Un fondo es una foto, `{"foto": "una", "velo": 0.25, "b": "#173047"}`, con su no
 | `c`, `a` | De uno a varios colores, y el ángulo en el que pasa de uno a otro, en grados (180: de arriba abajo) |
 | `luces` | Manchas de luz: `[x, y, ancho, alto, "#color", fuerza]`, todo de 0 a 1 |
 | `trama` | Un dibujo encima: `["estrellas", "#ffffff", 0.8]`. También `lunares`, `cuadros` y `petalos` |
+| `dibujos`, `pon` | Una escena: los dibujos por su nombre (cada uno, una lista de `[trazo, "#color"]`, de -50 a 50, solo con `M`, `L`, `C` y `Z`) y dónde va cada uno: `[nombre, x, y, tamaño, giro, opacidad, 1 si no se mueve]`, sobre un papel de 1170 × 540 |
 | `b` | Su color a ojo. Con uno claro, lo que va encima se escribe en oscuro |
 
 ## Acciones

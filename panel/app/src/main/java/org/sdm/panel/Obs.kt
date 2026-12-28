@@ -645,7 +645,11 @@ object Obs {
                         if (!cfg.optBoolean("barra", true) && !cfg.optBoolean("avisos", true) && !cfg.optBoolean("resumen", true) && !Twitch.ready) { bar = null; alert = null }
                         else if (now - barAt >= 950) { barAt = now; computeBar(cfg) }
                     }
-                } catch (_: Exception) { forget() }
+                } catch (e: Exception) {
+                    forget()
+                    // OBS se ha cerrado: la conexión de las teclas no se entera sola hasta la siguiente pulsación, y parecería que sigue ahí.
+                    if (!bg.connected && main.connected && bg.problem.contains("refused", true)) main.reset()
+                }
                 if (cfg != null && bg.connected && !main.connected) warm(cfg)
                 synchronized(wake) {
                     if (!poked) wake.wait(if (!connected) (if (refused) 20_000 else 3000) else if (eventsOn) 1000 else 750)

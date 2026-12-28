@@ -102,9 +102,9 @@ fun editor(port: Int) {
     com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", port + 1), 0).apply { createContext("/") { x ->
         val ask = org.json.JSONArray(String(x.requestBody.readBytes())); val out = org.json.JSONArray(); fun hex(c: Int) = "#%06x".format(c and 0xFFFFFF)
         for (i in 0 until ask.length()) { val q = ask.getJSONObject(i); val s = Skin(q.optJSONObject("aspecto")); val base = Skin.color(q.getString("base"), 0); val t = s.tint(Skin.color(q.getString("color"), 0), Skin.color(q.getString("text"), 0), base)
-            out.put(org.json.JSONArray(listOf(hex(t.fill), hex(t.ink), hex(t.icon), hex(t.glow), hex(s.folder), hex(Skin.plainCap(base)), s.radius, s.gap, s.side, s.foot, s.names, s.font, if (s.holes) 1 else 0, if (s.backdrop?.light == true) 1 else 0))) }
+            out.put(org.json.JSONArray(listOf(hex(t.fill), hex(t.ink), hex(t.icon), hex(t.glow), hex(s.folder), hex(Skin.plainCap(base)), s.radius, s.gap, s.side, s.foot, s.names, s.font, if (s.holes) 1 else 0, if (s.backdrop?.light == true) 1 else 0, s.stickers.size, s.backdrop?.pieces ?: 0))) }
         val b = out.toString().toByteArray(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; start() }
-    var cfg = """{"version":1,"saved":1,"cols":5,"rows":3,"iconos_lucide":1,"pages":[{"name":"Inicio","keys":[]},{"name":"Dos","keys":[]}]}"""
+    var cfg = """{"version":1,"saved":1,"cols":5,"rows":3,"iconos_lucide":2,"pages":[{"name":"Inicio","keys":[]},{"name":"Dos","keys":[]}]}"""
     var n = 0; var tw = JSONObject(); var turn = 0
     EditorServer(Ctx(d), object : EditorServer.Api {
         override fun config() = cfg; override fun saved() = JSONObject(cfg).optLong("saved"); override fun saveConfig(json: JSONObject): String? { cfg = json.toString(); try { distinto(json)?.let { println("  ✗ PANEL DISTINTO: $it en ${cfg.take(700)}") } } catch (e: Error) { println("  ✗ PANEL DISTINTO: $e ${e.stackTrace.take(6)}") } catch (e: Exception) { println("(rara: $e en ${cfg.take(700)})") }; return null }
@@ -393,7 +393,7 @@ fun directo() {
     tap(3); check(wait(4000) { say("scene") == "\"Juego\"" } && wait(500) { "00:00" in say("textos") }, "al llegar a cero, cambia de escena", "${say("scene")} ${say("textos")}")
     Obs.request(cfg, "SetCurrentProgramScene", JSONObject().put("sceneName", "Otra")); Thread.sleep(900); check(say("scene") == "\"Otra\"", "pero solo una vez")
     run(JSONObject("""{"type":"timer_reset","id":"t"}"""), "0:3"); check(wait(1000) { "00:02" in say("textos") }, "al reiniciarla, el texto vuelve al principio", say("textos")); tap(3); check(wait(4000) { say("scene") == "\"Juego\"" }, "y la siguiente vez cambia otra vez")
-    s.getOutputStream().write("cortar\n".toByteArray()); wait(5000) { !Obs.connected }; tap(2); s.getOutputStream().write("abrir\n".toByteArray()); check(wait(9000) { "Muertes: 2" in say("textos") }, "lo contado con OBS cerrado se pone al abrirlo", say("textos"))
+    s.getOutputStream().write("cortar\n".toByteArray()); check(wait(6000) { !Obs.connected && Obs.bar == null }, "al cerrar OBS, el móvil se entera solo"); tap(2); s.getOutputStream().write("abrir\n".toByteArray()); check(wait(9000) { "Muertes: 2" in say("textos") }, "lo contado con OBS cerrado se pone al abrirlo", say("textos"))
     // Avisos
     ask("directo mal"); check(wait(6000) { Obs.alert == Avisos.DROPS }, "avisa si se pierden fotogramas", Obs.alert); ask("directo no"); check(wait(3000) { Obs.alert == null }, "y al terminar el directo se quita", Obs.alert)
     fun live(n: Int, f: (Int) -> List<Any?>): List<String?> { val w = Avisos(); return (0 until n).map { i -> val (d, k, c, m) = f(i); w.step(i * 1000L, true, (d as Int).toLong(), i * 60L, k as Int, c as Double, m as Boolean?) } }

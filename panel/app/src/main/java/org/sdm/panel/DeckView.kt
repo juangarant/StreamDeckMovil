@@ -229,6 +229,7 @@ class DeckView(ctx: Context) : View(ctx) {
     private val eraser = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val stickerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dst = RectF()
     private val panel = RectF()
     private val from = RectF()
@@ -890,6 +891,8 @@ class DeckView(ctx: Context) : View(ctx) {
             val live = if (vol >= 0f && slides.values.any { it.moved && it.id == look.id }) KeyState(false, null, "${Math.round(vol * 100)} %") else st
             drawContent(canvas, k, look, live, name, if (photo != null) Color.WHITE else if (on && darkCap) look.over else look.tint.ink)
         }
+        // La pegatina del tema, en la esquina: asoma un poco. (Igual que en el editor.)
+        if (skin.stickers.isNotEmpty() && !look.slider) { val z = (minOf(r.width(), r.height()) * 0.34f).coerceIn(14 * dp, 40 * dp); skin.stickers[k.pos % skin.stickers.size].draw(canvas, stickerPaint, r.right - 0.3f * z, r.top + 0.3f * z, z) }
         if (look.input != null) drawLevel(canvas, look.input, st?.off == true, name)
         drawConfirm(canvas, look.id, now, m)
         if (hintKey == look.id && now - hintAt < 1300) {

@@ -19,7 +19,7 @@ public class Canvas { public boolean isHardwareAccelerated() { return false; }
     public void drawRoundRect(RectF r, float x, float y, Paint p) {}
     public void drawCircle(float x, float y, float r, Paint p) {}
     public void drawLine(float a, float b, float c, float d, Paint p) {}
-    public void drawPath(Path p, Paint q) {}
+    public static int paths; public void drawPath(Path p, Paint q) { paths++; }
     public boolean clipPath(Path p) { return true; }
     public void drawBitmap(Bitmap b, Rect s, RectF d, Paint p) {}
     public void drawText(String s, float x, float y, Paint p) {}

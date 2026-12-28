@@ -12,7 +12,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   const leer = async () => { await p.waitForTimeout(600); return (await p.request.get(U + 'api/config')).json(); };
   const poner = async (pages, mas = {}) => {
     errs = []; await p.goto('about:blank');
-    await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1', Origin: 'http://127.0.0.1:7880' }, data: { version: 1, saved: Date.now(), cols: 4, rows: 2, iconos_lucide: 1, pages, ...mas } });
+    await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1', Origin: 'http://127.0.0.1:7880' }, data: { version: 1, saved: Date.now(), cols: 4, rows: 2, iconos_lucide: 2, pages, ...mas } });
     await p.goto(U + '?movil=1'); await p.waitForSelector('.slot, .key'); await p.waitForTimeout(150);
   };
   // «edicion.js 1» y «edicion.js 2»: la mitad de los casos cada una, para hacerlas a la vez.

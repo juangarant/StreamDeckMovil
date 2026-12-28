@@ -1,5 +1,5 @@
 package android.graphics;
-public class Paint {
+public class Paint { public Paint() {} public void setFilterBitmap(boolean b) {} public boolean isFilterBitmap() { return true; }
     public enum Align { LEFT, CENTER, RIGHT }
     public enum Style { FILL, STROKE, FILL_AND_STROKE }
     public enum Cap { BUTT, ROUND, SQUARE }

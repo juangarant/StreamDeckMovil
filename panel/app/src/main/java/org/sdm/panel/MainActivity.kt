@@ -142,6 +142,7 @@ class MainActivity : Activity() {
             when (i.action) {
                 android.content.Intent.ACTION_POWER_CONNECTED -> plugged = true
                 android.content.Intent.ACTION_POWER_DISCONNECTED -> plugged = false
+                android.content.Intent.ACTION_SCREEN_OFF -> { readPower(); if (plugged || usbOn) lightUp() }
                 else -> {
                     usbOn = i.getBooleanExtra("connected", false)
                     main.removeCallbacks(usbCheck)
@@ -156,9 +157,19 @@ class MainActivity : Activity() {
         readPower()
         HidOut.onHost = { main.post { checkCable() } }
         val f = android.content.IntentFilter(USB_STATE)
-        f.addAction(android.content.Intent.ACTION_POWER_CONNECTED); f.addAction(android.content.Intent.ACTION_POWER_DISCONNECTED)
+        f.addAction(android.content.Intent.ACTION_POWER_CONNECTED); f.addAction(android.content.Intent.ACTION_POWER_DISCONNECTED); f.addAction(android.content.Intent.ACTION_SCREEN_OFF)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbReceiver, f, RECEIVER_NOT_EXPORTED) else registerReceiver(usbReceiver, f)
         checkCable()
+    }
+
+    /** La pantalla se ha apagado con el cable puesto (el botón, o Android por su cuenta): se vuelve a encender. */
+    private fun lightUp() {
+        Diag.log("Pantalla apagada con el cable puesto: se enciende")
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        try {
+            @Suppress("DEPRECATION") pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP or android.os.PowerManager.ON_AFTER_RELEASE, "sdm:pantalla").acquire(3000)
+        } catch (e: Exception) { Diag.log("Encender: ${e.message}") }
+        main.postDelayed({ if (!pm.isInteractive) thread(isDaemon = true) { try { ProcessBuilder("su", "-c", "input keyevent KEYCODE_WAKEUP").start().waitFor() } catch (_: Exception) {} } }, 900)
     }
 
     private val USB_STATE = "android.hardware.usb.action.USB_STATE"
@@ -280,6 +291,8 @@ class MainActivity : Activity() {
     /** Minutos sin tocar hasta el salvapantallas (Ajustes → Pantalla; 0 = nunca). No salta grabando ni en directo. */
     private fun checkSleep() {
         val mins = cfg().optInt("salvapantallas", 10)
+        // Con el cable puesto, la pantalla no se oscurece nunca, salvo que se haya pedido.
+        if ((plugged || usbOn) && !cfg().optBoolean("reposo_cable")) { wake(); return }
         if (mins <= 0 || view.sleeping || Obs.timers.isNotEmpty()) return
         if (SystemClock.elapsedRealtime() - lastTouch < mins * 60_000L) return
         view.sleeping = true

@@ -10,7 +10,7 @@ page = (ROOT / "shared/editor.html").read_bytes(); t = page.decode()
 code = t[t.index("<script>") + 8:t.rindex("</script>")]
 kt = (ROOT / "panel/app/src/main/java/org/sdm/panel/EditorServer.kt").read_text(encoding="utf-8"); kt = kt[kt.index("\"default-src 'none'; script-src"):]
 POLICY = "".join(re.findall(r'"([^"]*)"', kt[:kt.index("frame-ancestors 'none'\"") + 24])).replace("$hash", base64.b64encode(hashlib.sha256(code.encode()).digest()).decode())  # la misma que pone el móvil
-cfg = {"version": 1, "saved": 1, "cols": 5, "rows": 3, "iconos_lucide": 1, "pages": [{"name": "Inicio", "keys": []}, {"name": "Juego", "keys": []}]}
+cfg = {"version": 1, "saved": 1, "cols": 5, "rows": 3, "iconos_lucide": 2, "pages": [{"name": "Inicio", "keys": []}, {"name": "Juego", "keys": []}]}
 bad = 0
 
 class H(BaseHTTPRequestHandler):

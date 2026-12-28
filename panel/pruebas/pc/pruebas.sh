@@ -19,7 +19,7 @@ ${KOTLINC:-kotlinc} -nowarn -no-reflect -jvm-target 17 -cp "stubs:$JAR:r" -d out
 javac -cp "out:$STD:$JAR" -d vista "$AQUI"/vista/*.java || exit 1
 movil() { java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Djava.net.preferIPv4Stack=true -Drecursos="$RAIZ/shared:$RAIZ/panel/app/src/main/assets" -cp "out:stubs:$STD:$JAR" org.sdm.panel.PruebaKt "$@"; }
 red() { movil dhcp | grep -E "✓|✗"; return "${PIPESTATUS[0]}"; }
-toques() { java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -cp "vista:stubs:out:$STD:$JAR" Toques; }
+toques() { node "$RAIZ/panel/pruebas/temas.js" > temas.json; java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -cp "vista:stubs:out:$STD:$JAR" Toques; }
 # Cada paso es un arranque distinto de la app (con un «su» de mentira, que solo apunta lo que se le pide).
 wifi() { rm -rf wifi-*; mkdir -p su; printf '%s\n' '#!/bin/bash' 'echo "$2" >> "$PASO/su.log"' 'case "$2" in *list-networks*) printf "Network Id SSID Security\n0 Mi casa wpa2-psk\n1 Bar open\n";; *list-scan*) cat "$RAIZ/panel/pruebas/pc/redes.txt";; esac' > su/su; chmod +x su/su
   paso() { PATH="$T/su:$PATH" PASO="wifi-$2" movil wifi "$1"; }; paso antes antes || return 1; paso despues antes & a=$!; paso vieja vieja & b=$!; paso nueva nueva & c=$!; r=0; for p in $a $b $c; do wait $p || r=1; done; return $r; }

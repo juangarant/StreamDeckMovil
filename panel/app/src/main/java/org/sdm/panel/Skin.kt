@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -24,12 +25,16 @@ class Tint(val fill: Int, val ink: Int, val icon: Int, val glow: Int)
  */
 class Skin(o: JSONObject?, photos: JSONObject? = null) {
     enum class Style { RELIEF, FLAT, GLASS, NEON, PLAIN }
-    enum class Tone { VIVID, PASTEL, DARK, ONE }
+    enum class Tone { VIVID, PASTEL, DARK, ONE, THEME }
 
     val style = when (o?.optString("estilo")) { "plana" -> Style.FLAT; "cristal" -> Style.GLASS; "neon" -> Style.NEON; "sobria" -> Style.PLAIN; else -> Style.RELIEF }
-    val tone = when (o?.optString("colores")) { "pastel" -> Tone.PASTEL; "oscuros" -> Tone.DARK; "uno" -> Tone.ONE; else -> Tone.VIVID }
+    val tone = when (o?.optString("colores")) { "pastel" -> Tone.PASTEL; "oscuros" -> Tone.DARK; "uno" -> Tone.ONE; "tema" -> Tone.THEME; else -> Tone.VIVID }
     /** El color de todas las teclas, si se ha pedido uno solo. */
     private val one = color(o?.optString("color"), 0xFF3E63DD.toInt())
+    /** Los colores del tema: el primero, para los grises; los demás, repartidos por tonos. */
+    private val palette = o?.optJSONArray("paleta")?.let { l -> IntArray(l.length()) { color(l.optString(it), BG) } } ?: IntArray(0)
+    /** Las pegatinas de las esquinas de las teclas: cada tecla lleva la que le toca por su sitio. */
+    val stickers = o?.optJSONArray("adorno")?.let { l -> (0 until minOf(l.length(), 8)).mapNotNull { Shape.of(l.optJSONArray(it)) ?: Shape.picture(l.optString(it)) } }.orEmpty()
     /** La curva de las esquinas de una tecla y el hueco que hay entre ellas, en dp. */
     val radius = when (o?.optString("forma")) { "recta" -> 4f; "suave" -> 22f; "redonda" -> 30f; else -> 14f }
     val gap = when (o?.optString("separacion")) { "junta" -> 3f; "amplia" -> 14f; else -> 8f }
@@ -52,6 +57,13 @@ class Skin(o: JSONObject?, photos: JSONObject? = null) {
         Tone.PASTEL -> pastel(c)
         Tone.DARK -> mix(c, NIGHT, 0.45f)
         Tone.ONE -> one
+        Tone.THEME -> if (palette.size < 2) c else {
+            val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF; val top = maxOf(r, g, b); val d = top - minOf(r, g, b)
+            if (d < 40) palette[0] else {
+                val hue = (if (top == r) (g - b).toDouble() / d + 6 else if (top == g) (b - r).toDouble() / d + 2 else (r - g).toDouble() / d + 4) * 60
+                palette[1 + ((hue + 20) % 360 / 360 * (palette.size - 1)).toInt()]
+            }
+        }
     }
 
     /** Los colores de una tecla. [text]: el de su texto. [base]: el de lo que tiene detrás. */
@@ -61,7 +73,7 @@ class Skin(o: JSONObject?, photos: JSONObject? = null) {
             Style.GLASS -> (if (luma(mix(base, c, 0.5f)) > 150) deep else Color.WHITE).let { Tint(c, it, it, c) }
             Style.NEON -> raise(c, 150f).let { Tint(c, mix(it, Color.WHITE, 0.78f), mix(it, Color.WHITE, 0.2f), it) }
             Style.PLAIN -> if (luma(base) > 150) Tint(c, INK, lower(c, 110f), c) else Tint(c, SNOW, raise(c, 150f), c)
-            else -> (when (tone) { Tone.VIVID -> text; Tone.PASTEL -> deep; Tone.DARK -> mix(c, Color.WHITE, 0.82f); Tone.ONE -> if (luma(c) > 150) 0xFF111111.toInt() else Color.WHITE }).let { Tint(c, it, it, c) }
+            else -> (when (tone) { Tone.VIVID -> text; Tone.PASTEL -> deep; Tone.DARK -> mix(c, Color.WHITE, 0.82f); Tone.ONE -> if (luma(c) > 150) 0xFF111111.toInt() else Color.WHITE; Tone.THEME -> if (luma(c) > 150) deep else Color.WHITE }).let { Tint(c, it, it, c) }
         }
     }
 
@@ -94,6 +106,43 @@ class Skin(o: JSONObject?, photos: JSONObject? = null) {
     }
 }
 
+/** Un dibujo de un tema: trazos de color, de -50 a 50 con el centro en el 0. Vienen en la configuración (los hace el editor). */
+class Shape private constructor(private val parts: List<Pair<List<Any>, Int>>, private val picture: String = "") {
+    /** Una imagen de quien lo usa, en lugar de un dibujo. */
+    private val bmp by lazy(LazyThreadSafetyMode.NONE) { if (picture.isEmpty()) null else Deck.image(picture) }
+    private val spot = RectF()
+    private val paths by lazy(LazyThreadSafetyMode.NONE) { parts.map { (s, col) -> path(s) to col } }
+
+    /** Con el centro en ([x], [y]), de [size] de lado, girado [turn] grados. */
+    fun draw(c: Canvas, p: Paint, x: Float, y: Float, size: Float, turn: Float = 0f, alpha: Float = 1f) {
+        c.save(); c.translate(x, y); if (turn != 0f) c.rotate(turn); c.scale(size / 100f, size / 100f)
+        bmp?.let { b -> val k = 100f / maxOf(b.width, b.height); spot.set(-b.width * k / 2, -b.height * k / 2, b.width * k / 2, b.height * k / 2); p.isFilterBitmap = true; p.color = Skin.alpha(Color.BLACK, alpha); c.drawBitmap(b, null, spot, p) }
+        for ((d, col) in paths) { p.color = Skin.alpha(col, alpha); c.drawPath(d, p) }
+        c.restore()
+    }
+
+    companion object {
+        fun picture(s: String): Shape? = if (s.startsWith("data:image/")) Shape(emptyList(), s) else null
+        fun of(l: JSONArray?): Shape? = if (l == null) null else (0 until minOf(l.length(), 24)).mapNotNull { i -> l.optJSONArray(i)?.let { a -> read(a.optString(0))?.let { it to Skin.color(a.optString(1), Color.WHITE) } } }.takeIf { it.isNotEmpty() }?.let { Shape(it) }
+
+        /** «M x y», «L x y», «C a b c d x y» y «Z», separados por espacios. null: no se entiende. */
+        private fun read(s: String): List<Any>? {
+            val out = ArrayList<Any>(); var left = 0
+            for (w in s.split(' ')) {
+                if (w.length == 1 && w[0] in "MLCZ") { if (left != 0) return null; out.add(w[0]); left = when (w[0]) { 'C' -> 6; 'Z' -> 0; else -> 2 } }
+                else { if (left-- == 0) return null; out.add(w.toFloatOrNull() ?: return null) }
+            }
+            return out.takeIf { left == 0 && it.firstOrNull() == 'M' }
+        }
+        private fun path(l: List<Any>): Path {
+            val d = Path(); var i = 0
+            fun n() = l[i++] as Float
+            while (i < l.size) when (l[i++]) { 'M' -> d.moveTo(n(), n()); 'L' -> d.lineTo(n(), n()); 'C' -> d.cubicTo(n(), n(), n(), n(), n(), n()); else -> d.close() }
+            return d
+        }
+    }
+}
+
 /**
  * Un fondo: un degradado («c», con el ángulo «a»), sus luces («luces»: x, y, ancho, alto, color, fuerza) y un dibujo («trama»);
  * o una foto («foto» es su nombre en las «fotos» de la configuración), oscurecida lo que diga «velo». «b» es su color a ojo, que
@@ -104,12 +153,12 @@ class Backdrop private constructor(private val o: JSONObject, private val photo:
     /** Lo que va encima se escribe en oscuro. */
     val light = Skin.luma(base) > 150
     /** Para reconocerlo aunque la configuración se haya vuelto a leer. */
-    val id = o.toString()
+    val id = java.util.UUID.nameUUIDFromBytes(o.toString().toByteArray()).toString() // corto: se mira en cada fotograma
     val moves = o.optBoolean("mueve")
 
     /** Ya dibujado, para una pantalla de [w] × [h]. Las fotos y los degradados, algo más pequeños: no se nota y pesan la tercera parte. */
     fun bitmap(w: Int, h: Int): Bitmap {
-        val s = if (o.has("trama") && !moves) 1f else 0.6f
+        val s = if (scene.isNotEmpty() || (o.has("trama") && !moves)) 1f else 0.6f
         val b = Bitmap.createBitmap((w * s).toInt().coerceAtLeast(1), (h * s).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         paint(Canvas(b), b.width.toFloat(), b.height.toFloat())
         return b
@@ -141,11 +190,11 @@ class Backdrop private constructor(private val o: JSONObject, private val photo:
             c.drawRect(0f, 0f, w, h, p)
         }
         p.shader = null
-        if (!moves) { lights(c, w, h, 0f); pattern(c, w, h, 0f) } // con movimiento, eso va aparte: [live]
+        if (!moves) { lights(c, w, h, 0f); pattern(c, w, h, 0f); scene(c, w, h, 0f, null) } else scene(c, w, h, 0f, true) // con movimiento, lo demás va aparte: [live]
     }
 
     /** Lo que se mueve, encima del dibujo ya hecho. [t]: segundos. */
-    fun live(c: Canvas, w: Float, h: Float, t: Float) { if (photo.isEmpty()) { lights(c, w, h, t); pattern(c, w, h, t) } }
+    fun live(c: Canvas, w: Float, h: Float, t: Float) { if (photo.isEmpty()) { lights(c, w, h, t); pattern(c, w, h, t); scene(c, w, h, t, false) } }
     /** Dónde va el dibujo hecho: una foto con movimiento ocupa un poco más que la pantalla, y va cambiando. */
     fun place(screen: RectF, t: Float, out: RectF) {
         out.set(screen)
@@ -171,6 +220,33 @@ class Backdrop private constructor(private val o: JSONObject, private val photo:
             c.drawRect(-1f, -1f, 1f, 1f, l.paint)
             c.restore()
         }
+    }
+
+    private class Put(val shape: Shape, val x: Float, val y: Float, val size: Float, val turn: Float, val a: Float, val fixed: Boolean)
+    /** Los dibujos de la escena («dibujos») y dónde va cada uno («pon»). */
+    private val scene by lazy {
+        val shapes = HashMap<String, Shape?>(); val all = o.optJSONObject("dibujos")
+        o.optJSONArray("pon").list { it as? JSONArray }.take(60).mapNotNull { g ->
+            val s = shapes.getOrPut(g?.optString(0).orEmpty()) { Shape.of(all?.optJSONArray(g?.optString(0).orEmpty())) }
+            if (g == null || s == null) null else Put(s, g.optDouble(1, 0.0).toFloat(), g.optDouble(2, 0.0).toFloat(), g.optDouble(3, 0.0).toFloat(), g.optDouble(4, 0.0).toFloat(), g.optDouble(5, 1.0).toFloat().coerceIn(0f, 1f), g.optInt(6) == 1)
+        }
+    }
+    val pieces get() = scene.size
+    private var veil: Paint? = null; private var veilH = 0f
+    /** Sobre el mismo papel de 1170 × 540. Con movimiento, los dibujos se mecen, cada uno a su aire; los montes y demás ([fixed]) se quedan quietos. null: todos. */
+    private fun scene(c: Canvas, w: Float, h: Float, t: Float, fixed: Boolean?) {
+        if (scene.isEmpty()) return
+        val s = maxOf(w / 1170f, h / 540f); val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        c.save(); c.translate((w - 1170 * s) / 2, (h - 540 * s) / 2); c.scale(s, s)
+        for ((i, d) in scene.withIndex()) if (fixed == null || fixed == d.fixed) {
+            val a = if (d.fixed || t == 0f) 0f else t * TURN / (5f + i % 5)
+            d.shape.draw(c, p, d.x + (if (a == 0f) 0f else 5f * sin(a * 0.6f + i) - 5f * sin(i.toFloat())), d.y + 7f * sin(a), d.size, d.turn + 4f * sin(a * 0.8f), d.a)
+        }
+        c.restore()
+        if (fixed == true) return
+        // Arriba y abajo, un velo del color del fondo: ahí van la barra y las pestañas, y se tienen que leer.
+        val v = veil?.takeIf { veilH == h } ?: Paint().apply { shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(Skin.alpha(base, 0.8f), Skin.alpha(base, 0f), Skin.alpha(base, 0f), Skin.alpha(base, 0.8f)), floatArrayOf(0f, 0.15f, 0.87f, 1f), Shader.TileMode.CLAMP) }.also { veil = it; veilH = h }
+        c.drawRect(0f, 0f, w, h, v)
     }
 
     private class Dot(val x: Float, val y: Float, val r: Float, val turn: Float, val a: Float)
