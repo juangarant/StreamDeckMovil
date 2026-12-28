@@ -149,6 +149,8 @@ const cortado = () => {
       } else if (!movil) {
         const r = await p.locator('#grid').boundingBox(), rueda = async d => { await p.mouse.move(r.x + r.width / 2, r.y + r.height / 2); for (let i = 0; i < 9; i++) await p.mouse.wheel(d, 0); await p.waitForTimeout(450); };
         await rueda(40); ck(await f() === 1, 'con dos dedos en el panel táctil, pasa una sola página', await f()); await rueda(-40); ck(await f() === 0, 'y vuelve', await f()); await sin('sin mover nada');
+        await p.evaluate(() => { const g = window.turnPage; window.turnPage = (...a) => { g(...a); requestAnimationFrame(() => { const t = performance.now(); while (performance.now() - t < 300); }); }; window.deja = () => { window.turnPage = g; }; });
+        await rueda(40); ck(await f() === 1, 'también si el ordenador va lento y tarda en dibujarla', await f()); await p.evaluate(() => window.deja()); await rueda(-40); ck(await f() === 0, 'y el gesto siguiente cuenta', await f());
       }
     });
     await caso('Twitch', async () => {

@@ -1642,11 +1642,15 @@ for (const t of ["pointerup", "pointercancel"]) addEventListener(t, e => {
   swipe = null; const no = c => { c.stopPropagation(); c.preventDefault(); }; addEventListener("click", no, true); setTimeout(() => removeEventListener("click", no, true), 60); // al levantar los dedos no se pulsa nada
 }, true);
 // En el ordenador, los dos dedos del panel táctil: cada gesto pasa una página, aunque siga rodando solo.
-let rolled = 0, rollEnd = 0, rollDone = false;
+// Es otro gesto si pasan 160 ms sin rodar, sin contar lo que se tarde en dibujar la página.
+let rolled = 0, rolledAt = 0, rollDone = false;
 $("#table").addEventListener("wheel", e => {
   if (e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY) || !canSwipe()) return;
-  e.preventDefault(); clearTimeout(rollEnd); rollEnd = setTimeout(() => { rolled = 0; rollDone = false; }, 160);
-  rolled += e.deltaX; if (!rollDone && Math.abs(rolled) > 60) { rollDone = true; turnPage(rolled > 0 ? 1 : -1); }
+  e.preventDefault(); if (e.timeStamp - rolledAt > 160) { rolled = 0; rollDone = false; }
+  rolledAt = Math.max(rolledAt, e.timeStamp); // uno que esperaba en la cola trae una hora antigua
+  rolled += e.deltaX; if (rollDone || Math.abs(rolled) <= 60) return;
+  rollDone = true; rolledAt = Infinity; turnPage(rolled > 0 ? 1 : -1);
+  requestAnimationFrame(() => requestAnimationFrame(() => { rolledAt = performance.now(); }));
 }, { passive: false });
 // Las páginas se ordenan como las teclas: se mantiene pulsada su pestaña y se arrastra. Si hay tantas que la barra se desliza,
 // un dedo que se mueve sin esperar la está deslizando.
