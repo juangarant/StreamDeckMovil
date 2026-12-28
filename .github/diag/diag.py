@@ -49,6 +49,7 @@ def stacks():  # qué está haciendo cada hilo del emulador
 def lost(where_):
     say("SIN RESPUESTA:", where_); stacks(); time.sleep(25); print("dispositivos:", adb("devices", timeout=10).replace("\n", " "), "· contesta:", sh("echo si", timeout=10))
     print(subprocess.run("ps aux | grep -i [q]emu | cut -c1-160; free -m | head -2; sudo dmesg | tail -n 4", shell=True, capture_output=True, text=True).stdout)
+    if V == "gdb": time.sleep(8); print("--- depurador"); print("\n".join(l[:300] for l in open("gdb.txt", errors="replace").read().split("\n") if not l.startswith(("[New", "[Thread", "warning"))) [-9000:])
     print("--- emulador\n" + open("emulador.log", errors="replace").read()[-900:]); print("--- logcat"); print(subprocess.run("tail -n 25 logcat.txt | cut -c1-200", shell=True, capture_output=True, text=True).stdout); sys.exit(1)
 def look(what, n=1, wait=1):
     for i in range(n):
@@ -73,6 +74,13 @@ def loop(what, secs):
             time.sleep(0.7); look(f"{what} {n} (vuelta {i})".replace(" ", "-"), 1, 0)
             if time.time() > e: break
     say("bien:", what, i, "cambios")
+if V == "fondo": TEMAS = {k: {"fondo": v["fondo"]} for k, v in TEMAS.items() if v and v.get("fondo")}
+if V == "teclas": TEMAS = {k: {x: y for x, y in v.items() if x != "fondo"} for k, v in TEMAS.items() if v}
+if V == "uno": TEMAS = {f"aurora{i}": TEMAS["aurora"] for i in range(6)}
+if V == "clasico": TEMAS = {f"clasico{i}": None for i in range(6)}
+if V == "gdb":  # con el depurador puesto: dónde se cierra
+    q = subprocess.run("pgrep -f qemu-system | head -1", shell=True, capture_output=True, text=True).stdout.strip(); g = open("gdb.txt", "w")
+    subprocess.Popen(f"sudo gdb -p {q} -batch -ex 'set pagination off' -ex 'handle SIGUSR1 SIGUSR2 SIGPIPE SIGCHLD SIGALRM SIG34 SIG35 SIG36 nostop noprint pass' -ex 'continue' -ex 'bt 40' -ex 'info registers rip rsp' -ex 'x/6i $rip' -ex 'info threads' -ex 'kill'", shell=True, stdout=g, stderr=g); time.sleep(25); say("depurador puesto", sh("echo contesta"))
 if V != "panel":
     if V == "tiembla": sh("settings put global animator_duration_scale 1")
     sh("input tap 200 1050"); time.sleep(6); look("editor", 2); loop("bucle-editor", 80)

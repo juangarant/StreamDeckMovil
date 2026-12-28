@@ -13,16 +13,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3]
-        v: [editor, viejo]
-        gpu: [swiftshader_indirect, swangle_indirect]
-        include:
-          - { n: 1, v: panel, gpu: swiftshader_indirect }
-          - { n: 2, v: panel, gpu: swiftshader_indirect }
-          - { n: 1, v: tiembla, gpu: swiftshader_indirect }
-          - { n: 2, v: tiembla, gpu: swiftshader_indirect }
-          - { n: 1, v: tiembla, gpu: swangle_indirect }
-          - { n: 2, v: tiembla, gpu: swangle_indirect }
+        n: [1, 2]
+        v: [fondo, teclas, uno, clasico, gdb]
+        gpu: [swiftshader_indirect]
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:

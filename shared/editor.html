@@ -148,9 +148,9 @@ main { flex: 1; min-height: 0; position: relative; }
   50% { translate: calc(var(--u) * .3px) calc(var(--u) * .35px); }
   to { rotate: var(--a); translate: 0 calc(var(--u) * -.3px); }
 }
-/* El «−» de cada tecla, para quitarla. El primer toque pregunta; el segundo la quita. --q: su tamaño, menor si las teclas son pequeñas. */
-.quit { position: absolute; left: calc(var(--q) * -.3); top: calc(var(--q) * -.3); z-index: 2; display: grid; place-items: center; width: var(--q); height: var(--q); border-radius: 14px; background: rgba(236,239,245,.95); color: #1b2030; font: 650 13px/1 SDM; box-shadow: 0 1px 4px rgba(0,0,0,.3); white-space: nowrap; }
-.quit::before { content: ""; position: absolute; inset: calc(var(--q) * -.35); } /* más fácil de acertar con el dedo */
+/* El «−» de cada tecla, para quitarla. El primer toque pregunta; el segundo la quita. --menos: su tamaño, menor si las teclas son pequeñas. */
+.quit { position: absolute; left: calc(var(--menos) * -.3); top: calc(var(--menos) * -.3); z-index: 2; display: grid; place-items: center; width: var(--menos); height: var(--menos); border-radius: 14px; background: rgba(236,239,245,.95); color: #1b2030; font: 650 13px/1 SDM; box-shadow: 0 1px 4px rgba(0,0,0,.3); white-space: nowrap; }
+.quit::before { content: ""; position: absolute; inset: calc(var(--menos) * -.35); } /* más fácil de acertar con el dedo */
 .quit .i { width: 56%; height: 56%; } .quit svg { stroke-width: 3.6; }
 .asking { z-index: 6; } .asking .quit { width: auto; height: 28px; padding: 0 12px; background: #d92d20; color: #fff; }
 .asking .quit .i { display: none; } .asking .quit::after { content: "Eliminar"; }
@@ -313,7 +313,7 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
 @media not all and (min-width: 1080px) and (min-height: 560px) {
   .sheet.look { inset: 0 0 0 auto; width: 356px; grid-template: "bar" 52px "body" minmax(0, 1fr) / minmax(0, 1fr); box-shadow: -12px 0 34px rgba(0,0,0,.35); }
   .looking header { padding-right: 364px; } .looking .table, .app.looking .table { padding: 0 376px 14px 20px; }
-  .looking #lookBtn, .looking #settingsBtn, .looking #doneBtn, .looking .pages .sel .i, .looking .pages .add { display: none; }
+  .looking #lookBtn, .looking #settingsBtn, .looking #doneBtn, .looking .pages .sel .i, .looking .pages .add, .looking .link .txt { display: none; }
   .looking .grid { pointer-events: none; }
 }
 .sheet.look .rail { display: none; } .sheet.look .sheet-body { padding-top: 8px; } .sheet.look .tabs { gap: 17px; }
@@ -1173,7 +1173,7 @@ function fitDeck() {
   const up = cfg.barra === false ? 0 : 26, ph = P.h - 26 - up, tall = framed() ? P.h : ph; // las teclas ocupan lo que dejan la barra de OBS y las pestañas
   const u = Math.max(.2, Math.min((t.clientWidth - n("paddingLeft") - n("paddingRight")) / P.w, (t.clientHeight - n("paddingTop") - n("paddingBottom") - (hint && hint + n("rowGap"))) / tall, 1.7)), g = sk.gap * u;
   Object.assign(geo, { u, g, cw: (P.w * u - g * (cols() + 1)) / cols(), ch: (ph * u - g * (rows() + 1)) / rows() });
-  const css = `--u:${u};--up:${up};--q:${Math.min(23, Math.max(13, Math.min(geo.cw, geo.ch) * .26))}px;width:${P.w * u}px;height:${ph * u}px${framed() ? `;margin:${up * u}px 0 ${26 * u}px` : ""}`; if (css !== deckCss) $("#deck").style.cssText = deckCss = css;
+  const css = `--u:${u};--up:${up};--menos:${Math.min(23, Math.max(13, Math.min(geo.cw, geo.ch) * .26))}px;width:${P.w * u}px;height:${ph * u}px${framed() ? `;margin:${up * u}px 0 ${26 * u}px` : ""}`; if (css !== deckCss) $("#deck").style.cssText = deckCss = css;
 }
 const keySize = k => [(k.w || 1) * geo.cw + ((k.w || 1) - 1) * geo.g, (k.h || 1) * geo.ch + ((k.h || 1) - 1) * geo.g];
 const two = n => String(n).padStart(2, "0"), hhmm = () => { const d = new Date(); return two(d.getHours()) + ":" + two(d.getMinutes()); };

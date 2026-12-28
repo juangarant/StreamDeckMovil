@@ -72,7 +72,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   await caso('el panel de al lado', async () => {  // en el ordenador, a la derecha está siempre la página que se ve, aunque el cursor siga en su nombre
     const lado = () => p.evaluate(() => [$('#side h2').textContent, $('#s-name').value, ($('#delPage') || {}).textContent || '-'].join());
     await poner([{ name: 'Inicio', keys: [tecla(0, carpeta(2)), tecla(1, media())] }, { name: 'C', folder: true, keys: [tecla(0, media())] }, { name: 'Dos', keys: [] }]);
-    await p.evaluate(() => openFolderEditor(cfg.pages[0].keys[0])); await p.waitForTimeout(400); await p.locator('#s-name').fill('Juegos'); await p.keyboard.press('Escape'); await p.waitForTimeout(450);
+    await p.evaluate(() => openFolderEditor(cfg.pages[0].keys[0])); await p.waitForTimeout(400); await p.locator('#s-name').fill('Juegos'); await p.keyboard.press('Escape'); await p.waitForFunction(() => !isFolderPage(page), null, { timeout: 4000 }).catch(() => {}); await p.waitForTimeout(50);
     let l = await lado(), g = await leer(); ck(l === 'Página,Inicio,Eliminar la página' && g.pages[1].name === 'Juegos', 'al salir de una carpeta con Escape a medio escribir su nombre, al lado está ya la página', l);
     await pestaña('Dos'); await p.locator('#s-name').fill('Casa'); await p.evaluate(() => $('#delPage').click()); l = await lado(); g = await leer();
     ck(l === 'Página,Inicio,-' && g.pages.map(x => x.name).join() === 'Inicio,Juegos', 'y al eliminar una página con el cursor en su nombre, la que queda', l);
