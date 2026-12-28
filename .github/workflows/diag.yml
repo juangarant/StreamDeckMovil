@@ -2,7 +2,7 @@ name: Diagnóstico (temporal)
 
 on:
   push:
-    paths: [".github/diag/**", ".github/workflows/diag.yml"]
+    paths: [".github/workflows/diag.yml"]
 
 permissions:
   contents: read
@@ -13,11 +13,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2]
-        v: [fondo, teclas, uno, clasico, gdb]
-        gpu: [swiftshader_indirect]
+        img: ["android-34;default", "android-35;default", "android-35;google_apis", "android-36;default", "android-36;google_apis"]
+        gpu: [swiftshader_indirect, swangle_indirect]
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     env:
       ANDROID_AVD_HOME: /home/runner/avd
     steps:
@@ -27,7 +26,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: sdm-panel
-          run-id: 52275683880
+          run-id: 52278368437
           github-token: ${{ github.token }}
       - name: Preparar el emulador
         run: |
@@ -35,13 +34,27 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm; ls -la /dev/kvm
           T=$ANDROID_HOME/cmdline-tools/latest/bin
           yes | $T/sdkmanager --licenses > /dev/null || true
-          $T/sdkmanager "platform-tools" "emulator" "system-images;android-34;default;x86_64" | tail -1
-          mkdir -p "$ANDROID_AVD_HOME"; echo no | $T/avdmanager create avd -n movil -k "system-images;android-34;default;x86_64" --force
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"; $ANDROID_HOME/emulator/emulator -version | head -2; sudo apt-get install -y gdb > /dev/null 2>&1 || (sudo apt-get update > /dev/null; sudo apt-get install -y gdb > /dev/null)
+          $T/sdkmanager --list 2>/dev/null | grep -o "system-images;android-3[5-9][^|]*x86_64" | sort -u | head -40
+          $T/sdkmanager "platform-tools" "emulator" "system-images;${{ matrix.img }};x86_64" | tail -1
+          mkdir -p "$ANDROID_AVD_HOME"; echo no | $T/avdmanager create avd -n movil -k "system-images;${{ matrix.img }};x86_64" --force
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"; $ANDROID_HOME/emulator/emulator -version | head -2
+          curl -fsSL -o anterior.apk "https://github.com/$GITHUB_REPOSITORY/releases/download/panel-dev/sdm-panel.apk" || true
       - name: Probar
+        timeout-minutes: 14
         run: |
-          nohup $ANDROID_HOME/emulator/emulator -avd movil -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu ${{ matrix.gpu }} -memory 3072 -cores 3 > emulador.log 2>&1 < /dev/null &
-          timeout 150 adb wait-for-device || { cat emulador.log; exit 1; }
-          for i in $(seq 1 90); do [ "$(timeout 10 adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done; tail -5 emulador.log; sleep 8
-          [ "${{ matrix.v }}" = viejo ] && curl -fsSL -o sdm-panel.apk "https://github.com/$GITHUB_REPOSITORY/releases/download/panel-dev/sdm-panel.apk"
-          python3 .github/diag/diag.py sdm-panel.apk ${{ matrix.v }}
+          nohup $ANDROID_HOME/emulator/emulator -avd movil -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu ${{ matrix.gpu }} -memory 4096 -cores 4 > emulador.log 2>&1 < /dev/null &
+          timeout 200 adb wait-for-device || { cat emulador.log; exit 1; }
+          for i in $(seq 1 120); do [ "$(timeout 10 adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done; tail -5 emulador.log; sleep 12
+          python3 panel/pruebas/movil.py sdm-panel.apk anterior.apk
+      - name: Capturas en el registro (reducidas)
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -m pip install -q --break-system-packages pillow
+          python3 -c "
+          import base64, glob, io
+          from PIL import Image
+          for f in sorted(glob.glob('*.png')):
+              try: i = Image.open(f).convert('RGB')
+              except Exception as e: print(f, e); continue
+              i.thumbnail((1170, 1170)); b = io.BytesIO(); i.save(b, 'JPEG', quality=72)
+              print('CAPTURA', f, base64.b64encode(b.getvalue()).decode())"

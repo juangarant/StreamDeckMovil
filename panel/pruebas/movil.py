@@ -60,7 +60,7 @@ if OLD:
     print("— Actualizar desde la versión publicada"); print("  ", adb("install", "-r", OLD)); start(); check(ready(), "arranca la anterior"); http_("PUT", "/api/config", json.dumps(cfg)); time.sleep(2)
     before = sh(f"dumpsys package {PKG} | grep versionCode")
 r = adb("install", "-r", NEW); check("Success" in r, "la nueva se instala encima", r)
-print("  ", sh(f"dumpsys package {PKG} | grep -E 'versionCode|versionName'"))
+print("  ", sh(f"dumpsys package {PKG} | grep -E 'versionCode|versionName'")); print("  ", sh("dumpsys webviewupdate | grep -i 'current webview'"), "·", sh("dumpsys SurfaceFlinger | grep GLES:")[:160])
 t = start(); m = re.search(r"(?:Total|Wait)Time: (\d+)", t); check(ready(), "arranca", f"{m and m[1]} ms"); time.sleep(4)
 s, d, h = http_("GET", "/api/config"); check(s == 200 and (not OLD or json.loads(d).get("marca") == "conservar"), "conserva la configuración")
 if not OLD: http_("PUT", "/api/config", json.dumps(cfg)); time.sleep(2)
@@ -152,7 +152,8 @@ shot("panel-neon.png"); m = margin(); check(len(set(m)) > 4 and (11, 13, 17) not
 FOTO = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAP/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCAAZRP/9k="  # (201, 89, 39)
 http_("PUT", "/api/config", json.dumps({**cfg, "aspecto": {"fondo": {"foto": "f", "velo": 0.3, "b": "#8c3e1b"}, "letra": "mano", "nombres": "grandes", "forma": "redonda"}, "fotos": {"f": FOTO}, "pages": [{"name": "Página A", "keys": [{"pos": 0, "label": "Foto", "image": FOTO, "lleno": True, "action": {"type": "media", "key": "next"}}, *cfg["pages"][0]["keys"][1:9]]}, cfg["pages"][1]]})); time.sleep(2.5)
 shot("panel-foto.png"); m = margin(); mid = pixel(pixels(), W * .1, H * .15); near = lambda a, b: max(abs(x - y) for x, y in zip(a, b)) <= 14; check(all(near(c, (141, 62, 27)) for c in m), "una foto de fondo, con su velo", m[::12]); check(near(mid, (201, 89, 39)), "y una tecla llena con una foto", mid)
-sh("settings put global animator_duration_scale 1"); time.sleep(1)
+# Y ahora con animaciones, como estará el móvil. Se abre otra vez: el navegador de dentro solo mira ese ajuste al arrancar.
+sh(f"settings put global animator_duration_scale 1; am force-stop {PKG}"); start(); check(ready(), "se vuelve a abrir"); time.sleep(5); P0 = pid()
 
 print("— Con iconos, carpeta, reloj y nombres largos")
 k = lambda pos, label, icon, color, action, **m: {"pos": pos, "label": label, "icon": icon, "color": color, "action": action, **m}
