@@ -31,6 +31,8 @@ const taller = () => {
     if (q < 94) return change(() => { cfg.pages[page].name = azar(3) ? 'Casa' : nuevo(); }); // también con nombres repetidos
     if (q < 96) return change(() => { cfg.mis_iconos = [nuevo(), ...(cfg.mis_iconos || [])]; if (azar(2)) cfg.mis_iconos.splice(azar(3), 1); });
     if (q < 97) return change(() => { cfg.obs = { ...cfg.obs, [uno(['password', 'host'])]: nuevo() }; });
+    if (q < 98 && azar(2)) return change(() => { const a = { ...cfg.aspecto }, [n, l] = uno(Object.entries(LOOKS)), v = uno(l)[0]; if (azar(4)) { if (v) a[n] = v; else delete a[n]; } else a.fondo = plainBack(uno(BACKS)); if (Object.keys(a).length) cfg.aspecto = a; else delete cfg.aspecto; });
+    if (q < 98 && azar(2)) return change(() => { const f = plainBack(uno(BACKS)); if (azar(3)) cfg.pages[page].fondo = f; else delete cfg.pages[page].fondo; });
     if (q < 98) return change(() => { cfg.pages[page].perfil = [...(cfg.pages[page].perfil || []), nuevo()]; });
     return change(() => { cfg.brightness = (1 + azar(9)) / 10; });
   };
@@ -60,6 +62,7 @@ const taller = () => {
     for (const id of new Set([...M.order, ...T.order])) { const y = M.pages.get(id), z = T.pages.get(id), b = B.pages.get(id), r = R.pages.get(id); if (!b && !r && !(y || z).overflow_of) m.push(`se pierde la página nueva «${(y || z).name}»`); if (y && z && !r && !mueve) m.push(`se pierde la página «${y.name}»`); if (r && y && z) { const q = igual(y.name, b && b.name) ? z.name : y.name; if (r.name !== q) m.push(`la página «${q}» se llama «${r.name}»`); } }
     for (const p of cfg.pages) for (const o of [p, ...p.keys]) if (antes.has(o.id) && antes.get(o.id) !== o) m.push('ha cambiado de objeto'); // lo abierto en pantalla dejaría de valer
     for (const u of ['brightness']) { const q = igual(M.top[u], B.top[u]) ? T.top[u] : M.top[u]; if (!igual(cfg[u], q)) m.push(u); }
+    if ([B, M, T].every(S => S.top.aspecto)) for (const u of [...Object.keys(LOOKS), 'fondo']) { const [b, y, z] = [B, M, T].map(S => S.top.aspecto[u]), q = igual(y, b) ? z : y; if (!igual((cfg.aspecto || {})[u], q)) m.push(`${u}: ${JSON.stringify((cfg.aspecto || {})[u])} y no ${JSON.stringify(q)}`); }
     for (const [l, s] of [[M.top.mis_iconos || [], T.top.mis_iconos || []], [T.top.mis_iconos || [], M.top.mis_iconos || []]]) for (const i of l) if (!(B.top.mis_iconos || []).includes(i) && !(cfg.mis_iconos || []).includes(i)) m.push('se pierde un icono propio');
     if (!R.order.some(id => M.pages.has(id) || T.pages.has(id))) m.push('no queda ninguna página');
     return [...m, ...revisa()];

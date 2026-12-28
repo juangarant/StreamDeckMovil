@@ -90,14 +90,20 @@ fun wifi(paso: String) {
 }
 /** El panel tiene que dibujar lo mismo que enseña el editor: páginas, teclas, sitios, tamaños y a dónde llevan. (Sin las imágenes: aquí no se pueden abrir.) */
 fun distinto(saved: JSONObject): String? {
-    val json = JSONObject(saved.toString().replace("base64,", "")); val d = Deck.parse(json.toString()); val ps = json.getJSONArray("pages"); if (d.cols != json.getInt("cols") || d.rows != json.getInt("rows") || d.pages.size != ps.length()) return "${d.cols}x${d.rows}, ${d.pages.size} páginas"
-    for (i in 0 until ps.length()) { val p = ps.getJSONObject(i); val ks = p.getJSONArray("keys"); val pg = d.pages[i]; if (pg.isFolder != p.optBoolean("folder") || pg.keys.size != ks.length()) return "página $i: ${pg.keys.size} teclas de ${ks.length()}"
+    val json = JSONObject(saved.toString().replace("base64,", "")); val d = Deck.parse(json.toString()); if ((d.skin.backdrop != null) != (json.optJSONObject("aspecto")?.has("fondo") == true)) return "un fondo que el panel no sabe dibujar"; val ps = json.getJSONArray("pages"); if (d.cols != json.getInt("cols") || d.rows != json.getInt("rows") || d.pages.size != ps.length()) return "${d.cols}x${d.rows}, ${d.pages.size} páginas"
+    for (i in 0 until ps.length()) { val p = ps.getJSONObject(i); val ks = p.getJSONArray("keys"); val pg = d.pages[i]; if (p.has("fondo") != (pg.backdrop != null)) return "página $i: un fondo que el panel no sabe dibujar"; if (pg.isFolder != p.optBoolean("folder") || pg.keys.size != ks.length()) return "página $i: ${pg.keys.size} teclas de ${ks.length()}"
         for (j in 0 until ks.length()) { val k = ks.getJSONObject(j); val q = pg.keys[j]; val a = k.optJSONObject("action"); val t = a?.optString("type")
             if (q.pos != k.getInt("pos") || q.w != k.optInt("w", 1) || q.h != k.optInt("h", 1) || q.label != k.optString("label") || (t == "folder") != (q.folderPage != null) || (t == "folder" && !d.pages[q.folderPage!!].isFolder) || (t == "page" && a.has("to") && a.get("to") != "back" && d.pages[q.gotoPage!!].isFolder)) return "página $i: $k" } }
     return null
 }
 fun editor(port: Int) {
     val d = File(System.getProperty("java.io.tmpdir"), "sdm-ed").apply { mkdirs() }
+    // El editor dibuja las teclas con las mismas cuentas que el panel: aquí contesta el panel (Skin.kt), para compararlas.
+    com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", port + 1), 0).apply { createContext("/") { x ->
+        val ask = org.json.JSONArray(String(x.requestBody.readBytes())); val out = org.json.JSONArray(); fun hex(c: Int) = "#%06x".format(c and 0xFFFFFF)
+        for (i in 0 until ask.length()) { val q = ask.getJSONObject(i); val s = Skin(q.optJSONObject("aspecto")); val base = Skin.color(q.getString("base"), 0); val t = s.tint(Skin.color(q.getString("color"), 0), Skin.color(q.getString("text"), 0), base)
+            out.put(org.json.JSONArray(listOf(hex(t.fill), hex(t.ink), hex(t.icon), hex(t.glow), hex(s.folder), hex(Skin.plainCap(base)), s.radius, s.gap, s.side, s.foot, s.names, s.font, if (s.holes) 1 else 0, if (s.backdrop?.light == true) 1 else 0))) }
+        val b = out.toString().toByteArray(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; start() }
     var cfg = """{"version":1,"saved":1,"cols":5,"rows":3,"iconos_lucide":1,"pages":[{"name":"Inicio","keys":[]},{"name":"Dos","keys":[]}]}"""
     var n = 0; var tw = JSONObject()
     EditorServer(Ctx(d), object : EditorServer.Api {

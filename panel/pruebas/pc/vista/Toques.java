@@ -18,6 +18,12 @@ public class Toques {
         "{\"name\":\"B\",\"keys\":[" + key(0, "{\"type\":\"page\",\"to\":\"back\"}") + "," + key(1, "{\"type\":\"media\"}") + "]}," +
         "{\"name\":\"C\",\"keys\":[]}]}";
     static Deck deck(String s) { return Deck.Companion.parse(s); }
+    /** La misma configuración, vestida de otra manera. La página B, siempre con su propio fondo. */
+    static String con(String aspecto) { return "{\"aspecto\":" + aspecto + ",\"fotos\":{\"f\":\"data:image/jpeg;base64,AAAA\"}," + CONF.substring(1).replace("{\"name\":\"B\",", "{\"name\":\"B\",\"fondo\":" + CLARO + ","); }
+    static final String CLARO = "{\"id\":\"c\",\"c\":[\"#ffd3e6\",\"#c9e6ff\"],\"a\":120,\"luces\":[[0.1,0.1,0.5,0.8,\"#ffffff\",0.5]],\"trama\":[\"petalos\",\"#ffffff\",0.5],\"b\":\"#e5ddfb\"}",
+        NOCHE = "{\"id\":\"n\",\"c\":[\"#0a0f2c\"],\"trama\":[\"estrellas\",\"#ffffff\",0.8],\"b\":\"#0a0f2c\"}", FOTO = "{\"foto\":\"f\",\"velo\":0.3,\"b\":\"#807060\"}";
+    static final String[] VESTIDOS = { con("{\"estilo\":\"cristal\",\"forma\":\"redonda\",\"letra\":\"redonda\",\"fondo\":" + CLARO + "}"), con("{\"estilo\":\"neon\",\"separacion\":\"amplia\",\"letra\":\"pixel\",\"nombres\":\"no\",\"fondo\":" + NOCHE + "}"),
+        con("{\"estilo\":\"sobria\",\"colores\":\"pastel\",\"nombres\":\"grandes\",\"huecos\":false,\"fondo\":" + FOTO + "}"), con("{\"estilo\":\"plana\",\"forma\":\"recta\",\"separacion\":\"junta\",\"colores\":\"uno\",\"color\":\"#E2A400\"}"), con("{\"colores\":\"oscuros\",\"fondo\":" + CLARO + "}") };
 
     static void fresh() {
         for (Integer i : new ArrayList<>(fingers.keySet())) up(i);
@@ -92,6 +98,13 @@ public class Toques {
         mesa.run(); down(0, c7[0], c7[1]); move(0, c7[0], c7[1] - 30); v.setAlert("Se pierden fotogramas"); draw(); send(3, 0); fingers.clear(); check(clean(), "si Android quita los toques arrastrando, no queda nada");
         mesa.run(); v.setStates(new HashMap<>()); down(0, c7[0], c7[1]); View.tick(60); up(0); check(is("pulsa 0:2", "suelta 0:2") && clean(), "sin OBS, es una tecla normal (y dice por qué no va)");
         fresh(); press(0, 0); View.tick(100); send(3, 0); fingers.clear(); check(is("pulsa 1:0", "suelta 1:0") && clean(), "si Android quita los toques, se suelta todo");
+        // El aspecto: la separación cambia dónde empieza cada tecla; los fondos se dibujan una vez, y con cualquiera se puede dibujar todo.
+        fresh(); float[] g6 = at(6, false); down(0, 169, g6[1]); up(0); boolean junto = is("pulsa 1:6", "suelta 1:6"); log.clear(); v.setDeck(deck(con("{\"separacion\":\"amplia\"}"))); down(0, 169, g6[1]); up(0); boolean hueco = is(); tap(6); check(junto && hueco && is("pulsa 1:6", "suelta 1:6"), "con más separación, cada tecla está donde se ve");
+        fresh(); int hay = android.graphics.Bitmap.made; v.setAround(50, 0, 0, 0); v.setDeck(deck(con("{\"fondo\":" + NOCHE + "}"))); draw(); int uno = android.graphics.Bitmap.made - hay; for (int i = 0; i < 100 && android.graphics.Bitmap.made - hay < 2; i++) Thread.sleep(10); View.tick(50);
+        for (int p : new int[] { 2, 1, 2, 3 }) { v.showPage(p); for (int i = 0; i < 20; i++) { View.tick(20); draw(); } } v.setDeck(deck(con("{\"estilo\":\"neon\",\"fondo\":" + NOCHE + "}"))); draw(); View.tick(500); draw(); int dosF = android.graphics.Bitmap.made - hay;
+        v.setDeck(deck(con("{\"fondo\":" + FOTO + "}"))); draw(); for (int i = 0; i < 100 && android.graphics.Bitmap.made - hay < dosF + 1; i++) Thread.sleep(10); View.tick(50); draw(); check(uno >= 1 && dosF == 2 && android.graphics.Bitmap.made - hay > 2, "cada fondo se dibuja una sola vez, aunque se cambie de página o de estilo (" + uno + ", " + dosF + ", " + (android.graphics.Bitmap.made - hay) + ")");
+        for (String c : VESTIDOS) { fresh(); v.setDeck(deck(c)); Map<String, KeyState> st = new HashMap<>(); st.put("1:0", new KeyState(true, "Encendida", null, false, -1f)); st.put("1:3", new KeyState(false, null, "12", true, -1f)); st.put("1:4", new KeyState(true, null, null, true, 0.4f)); v.setStates(st); draw(); tap(6); tap(2); View.tick(80); draw(); View.tick(400); draw(); v.back(); View.tick(400); draw(); v.showPage(2); View.tick(40); draw(); View.tick(400); draw(); }
+        check(clean(), "todos los estilos se dibujan: encendidas, apagadas, pulsadas, en carpetas y al cambiar de página");
         // Al azar: dedos, tiempo, páginas y configuración cambiando a la vez. Al levantar los dedos no puede quedar nada pulsado.
         // Con el gesto de dos dedos y sin él (así se pueden pulsar varias teclas a la vez, o la misma con dos dedos).
         String err = null; Random r = new Random(Long.getLong("semilla", 7)); fresh();
@@ -100,7 +113,7 @@ public class Toques {
                 int id = r.nextInt(3), w = r.nextInt(20);
                 if (w < 9) { if (fingers.containsKey(id)) up(id); else down(id, r.nextInt(W), r.nextInt(H)); }
                 else if (w < 11) { if (fingers.containsKey(id)) move(id, r.nextInt(W), r.nextInt(H)); }
-                else if (w < 16) View.tick(r.nextInt(400)); else if (w == 16) v.showPage(r.nextInt(5)); else if (w == 17) v.back(); else if (w == 18) draw(); else v.setDeck(deck(r.nextBoolean() ? CONF : CONF.replace(",{\"name\":\"C\",\"keys\":[]}", "")));
+                else if (w < 16) View.tick(r.nextInt(400)); else if (w == 16) v.showPage(r.nextInt(5)); else if (w == 17) v.back(); else if (w == 18) draw(); else v.setDeck(deck(r.nextInt(3) == 0 ? VESTIDOS[r.nextInt(VESTIDOS.length)] : r.nextBoolean() ? CONF : CONF.replace(",{\"name\":\"C\",\"keys\":[]}", "")));
                 if (r.nextInt(50) == 0) {
                     for (Integer q : new ArrayList<>(fingers.keySet())) up(q);
                     View.tick(1000); draw(); Set<String> on = new HashSet<>();

@@ -265,10 +265,11 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     await poner([{ name: 'Inicio', keys: [tecla(0, media())] }]); await q.goto(U + '?movil=1'); await q.waitForSelector('.key'); await q.waitForTimeout(150);
     const fin = async hacer => { await q.evaluate(() => { window.cerrado = false; openKey(cfg.pages[0].keys[0]); }); await q.locator('#f-label').fill('N' + Date.now()); const v = await q.locator('#f-label').inputValue(); await q.evaluate(hacer); await q.waitForFunction(() => window.cerrado);
       return (await (await q.request.get(U + 'api/config')).json()).pages[0].keys[0].label === v; };
-    ck(await fin(() => { closeSheet(); document.querySelector('#doneBtn').click(); }) && await fin(() => { sdmBack(); if (!sdmBack()) SDM.close(); }), 'en el móvil, «Salir» y «Atrás» guardan antes de salir lo que se acaba de escribir');
+    ck(await fin(() => { closeSheet(); document.querySelector('#doneBtn').click(); }) && await fin(() => { sdmBack(); if (!sdmBack()) SDM.close(); }), 'en el móvil, «Listo» y «Atrás» guardan antes de salir lo que se acaba de escribir');
     await q.evaluate(() => { window.cerrado = false; setIcon(cfg.pages[0].keys[0], 'flame'); document.querySelector('#doneBtn').click(); }); await q.waitForFunction(() => window.cerrado); const ic = (await (await q.request.get(U + 'api/config')).json()).pages[0].keys[0];
     ck(ic.svg === 'flame' && /^data:image\/png/.test(ic.image), 'y también el icono recién elegido, aunque aún se esté dibujando', ic.svg); await c2.close();
-    const c3 = await b.newContext({ viewport: { width: 1200, height: 950 } }), r = await c3.newPage(); let avisos = 0; r.on('dialog', d => { avisos += d.type() === 'beforeunload'; d.dismiss(); }); await r.goto(U + '?movil=1'); await r.waitForSelector('.key'); await r.locator('.key').first().click();
+    const c3 = await b.newContext({ viewport: { width: 1200, height: 950 } }), r = await c3.newPage(); let avisos = 0; r.on('dialog', d => { avisos += d.type() === 'beforeunload'; d.dismiss(); }); await r.goto(U + '?movil=1'); await r.waitForSelector('.key'); await r.locator('.key').first().click({ force: true }); // tiembla: si no, espera a que se pare
+   
     await r.route('**/api/config', x => x.request().method() === 'PUT' ? x.abort() : x.continue()); await r.locator('#f-label').fill('Sin guardar'); await r.waitForTimeout(500); await r.close({ runBeforeUnload: true }); await p.waitForTimeout(500); const antes = avisos, sigue = !r.isClosed();
     await r.unroute('**/api/config'); await r.waitForTimeout(3500); await r.close({ runBeforeUnload: true }); await p.waitForTimeout(500);
     ck(antes === 1 && sigue && avisos === 1 && r.isClosed(), 'si se cierra el navegador con algo sin guardar (cable suelto), pregunta antes; si ya está guardado, no', antes + ' ' + avisos); await c3.close();
@@ -289,7 +290,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     ck(cut === 0 && await q.locator('#sheet.open').count() === 1, 'si el sistema corta el gesto, no se abre la tecla (y al tocarla, sí)', cut); await c2.close();
   });
   await caso('listo', async () => {
-    await poner([{ name: 'Inicio', keys: [] }]); if (await p.locator('#doneBtn').isVisible()) await p.click('#doneBtn'); await p.waitForTimeout(200); ck(!errs.length, 'el botón «Salir» no falla en el ordenador', errs[0] || '');
+    await poner([{ name: 'Inicio', keys: [] }]); if (await p.locator('#doneBtn').isVisible()) await p.click('#doneBtn'); await p.waitForTimeout(200); ck(!errs.length, 'el botón «Listo» no falla en el ordenador', errs[0] || '');
   });
   await b.close(); console.log(bad ? 'FALLOS ' + bad : 'TODO CORRECTO'); process.exit(bad ? 1 : 0);
 })().catch(e => { console.log('  ✗ excepción', e.message.slice(0, 500)); process.exit(1); });

@@ -397,6 +397,7 @@ class MainActivity : Activity() {
     private var corner = 0
     private fun editorIntent() = android.content.Intent(this, EditorActivity::class.java)
         .putExtra("esquina", (corner / resources.displayMetrics.density).toInt())
+        .putExtra("fondo", view.baseColor)
 
     private var askedWifi = false
     private fun askWifi() {
@@ -556,7 +557,8 @@ class MainActivity : Activity() {
             }
         }
         val root = android.widget.FrameLayout(this)
-        root.setBackgroundColor(0xFF0B0D11.toInt())
+        root.setBackgroundColor(Skin.BG)
+        root.clipChildren = false; root.clipToPadding = false // el fondo elegido llega hasta el borde de la pantalla
         root.addView(v, android.widget.FrameLayout.LayoutParams(-1, -1))
         val dp = resources.displayMetrics.density
         root.setOnApplyWindowInsetsListener { r, ins ->
@@ -573,6 +575,7 @@ class MainActivity : Activity() {
             r.setPadding(maxOf(l, cm), maxOf(t, cm), maxOf(rt, cm), maxOf(b, cm))
             // Los textos pegados a las esquinas (barra de arriba y pie) se separan más: ahí la curva recorta más.
             view.cornerInset = corner * 0.55f
+            view.setAround(r.paddingLeft, r.paddingTop, r.paddingRight, r.paddingBottom)
             Diag.log("Pantalla: muesca $l/$t/$rt/$b, esquinas $corner px → margen ${r.paddingLeft}/${r.paddingTop}/${r.paddingRight}/${r.paddingBottom}")
             ins
         }

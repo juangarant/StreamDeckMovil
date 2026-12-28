@@ -12,6 +12,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
@@ -24,12 +25,17 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.PathInterpolator
+import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.ceil
+import org.sdm.panel.Skin.Companion.alpha
+import org.sdm.panel.Skin.Companion.luma
+import org.sdm.panel.Skin.Companion.mix
+import org.sdm.panel.Skin.Style
 
-/** Archivo, la letra de SDM (la misma en el panel, el editor y el chat), con un grosor y un ancho en %. */
-fun letra(c: Context, weight: Int, width: Int = 100): Typeface = try {
-    Typeface.Builder(c.assets, "letra.ttf").setFontVariationSettings("'wght' $weight, 'wdth' $width").build()
+/** Archivo, la letra de SDM (la misma en el panel, el editor y el chat), con un grosor y un ancho en %. O, para las teclas, otra de [Skin.FONTS]: esas solo tienen uno. */
+fun letra(c: Context, weight: Int, width: Int = 100, other: String = ""): Typeface = try {
+    if (other.isEmpty()) Typeface.Builder(c.assets, "letra.ttf").setFontVariationSettings("'wght' $weight, 'wdth' $width").build() else Typeface.Builder(c.assets, "letra-$other.ttf").build()
 } catch (_: Exception) { null } ?: Typeface.DEFAULT_BOLD
 
 /** Dibuja la cuadrícula directamente en el Canvas (sin layouts ni listas) y reacciona al tocar, no al soltar. */
@@ -42,7 +48,8 @@ class DeckView(ctx: Context) : View(ctx) {
             page = v.find(page, was); folder = folder?.let { v.find(it, was) }; history.replaceAll { v.find(it, was) }
             field = v
             looks.clear(); used.clear(); tabsReady = false; behind = null; inside = null
-            for ((pi, pg) in v.pages.withIndex()) for (k in pg.keys) looks[k] = Look("$pi:${k.pos}", k, v)
+            wear(v.skin)
+            for ((pi, pg) in v.pages.withIndex()) for (k in pg.keys) looks[k] = Look("$pi:${k.pos}", k, v, baseOf(pi))
             // Las teclas que se estén pulsando siguen pulsadas: al levantar el dedo se avisa de que se sueltan.
             if (page !in v.pages.indices || v.pages[page].isFolder) page = mainPages().firstOrNull() ?: 0
             history.removeAll { it !in v.pages.indices || v.pages[it].isFolder }
@@ -196,17 +203,32 @@ class DeckView(ctx: Context) : View(ctx) {
     private var folderFrom: Key? = null
 
     private val dp = resources.displayMetrics.density
-    private val gap = 8 * dp
+    private val gap = 8 * dp // márgenes de la barra, el pie y las carpetas
     private val bottom = 26 * dp
-    private val radius = 14 * dp
+
+    // El aspecto elegido en «Personalizar».
+    private var skin = Skin(null)
+    private var space = 8 * dp // el hueco entre las teclas
+    private var radius = 14 * dp
+    private fun wear(s: Skin) {
+        if (s.radius != skin.radius) molds.clear()
+        if (s.font.isEmpty()) { tagLetter = bold; numLetter = plain } else if (s.font != skin.font) { tagLetter = Letter(650, s.font); numLetter = tagLetter }
+        skin = s; space = s.gap * dp; radius = s.radius * dp
+        shown = null; prepared = false
+    }
+    private fun backdropOf(p: Int): Backdrop? = deck.pages.getOrNull(p)?.backdrop ?: skin.backdrop
+    /** El color de fondo de la página que se ve: el editor se abre con él. */
+    val baseColor get() = backdropOf(page)?.base ?: Skin.BG
+    /** El color de lo que tienen detrás las teclas de una página: el fondo o, en una carpeta, su panel. */
+    private fun baseOf(p: Int) = if (deck.pages[p].isFolder) skin.folder else backdropOf(p)?.base ?: Skin.BG
     private val pressed = HashMap<Int, Pair<Int, Key>>() // id de dedo -> (página, tecla)
     private val r = RectF()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { textAlign = Paint.Align.CENTER }
-    private val bg = 0xFF0B0D11.toInt()
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val eraser = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val dst = RectF()
     private val panel = RectF()
     private val from = RectF()
@@ -225,7 +247,7 @@ class DeckView(ctx: Context) : View(ctx) {
     private val molds = ArrayList<Mold>(4)
 
     /** Lo que se sabe de una tecla sin tener que volver a mirarlo cada vez que se dibuja. */
-    private inner class Look(val id: String, k: Key, d: Deck) {
+    private inner class Look(val id: String, k: Key, d: Deck, val base: Int) {
         private val obs = k.action?.takeIf { it.optString("type") == "obs" }
         /** La escena a la que cambia (para su miniatura) o el audio que silencia (para su medidor). */
         val scene = obs?.takeIf { it.optString("request") == "SetCurrentProgramScene" }?.optJSONObject("data")?.optString("sceneName")
@@ -233,15 +255,30 @@ class DeckView(ctx: Context) : View(ctx) {
         /** Enseña lo que suena en el ordenador. */
         val song = PcData.opOf(k.action) == "song"
         val slider = obs != null && obs.optString("request") == "VolumeSlider"
+        val tint = d.skin.tint(k.color, k.textColor, base)
+        val fill = tint.fill
         /** Su color, a oscuras (la base), con más luz (encendida) y con mucha (pulsada). */
-        val dim = blend(k.color, Color.BLACK, 0.62f)
-        val warm = blend(k.color, Color.WHITE, 0.10f)
-        val lit = blend(k.color, Color.WHITE, 0.32f)
-        val halo = blend(k.color, Color.WHITE, 0.25f)
+        val dim = mix(fill, Color.BLACK, 0.62f)
+        val warm = mix(fill, Color.WHITE, 0.10f)
+        val lit = mix(fill, Color.WHITE, 0.32f)
+        val halo = mix(tint.glow, Color.WHITE, 0.25f)
+        /** Encendida, la tecla de neón o sobria se llena de su color: lo escrito encima cambia con él. */
+        val over = if (d.skin.style == Style.PLAIN && luma(fill) > 150) 0xFF111111.toInt() else Color.WHITE
+        /** El borde de encendida: blanco o, sobre un fondo claro, oscuro. */
+        val edgeOn = if (luma(base) > 150) Skin.INK else Color.WHITE
+        /** El icono de la biblioteca viene pintado con el color del texto. Si el aspecto pide otro, se tiñe. */
+        val dye = if (k.tintable && tint.icon != k.textColor) PorterDuffColorFilter(tint.icon, PorterDuff.Mode.SRC_IN) else null
+        val dyeOn by lazy { PorterDuffColorFilter(over, PorterDuff.Mode.SRC_IN) }
         /** Si es una carpeta, los colores de las primeras teclas que tiene dentro. */
-        val minis = k.folderPage?.let { d.pages.getOrNull(it) }?.keys?.sortedBy { it.pos }?.take(9)?.map { it.color }?.toIntArray() ?: IntArray(0)
+        val minis = k.folderPage?.let { d.pages.getOrNull(it) }?.keys?.sortedBy { it.pos }?.take(9)?.map { d.skin.tint(it.color, it.textColor, base).fill }?.toIntArray() ?: IntArray(0)
         /** ¿Letra clara? Entonces lleva un filo oscuro debajo, para leerse sobre cualquier color. */
-        val pale = luma(k.textColor) > 150
+        val pale = luma(tint.ink) > 150
+        private var aura: Paint? = null; private var auraOf: Mold? = null
+        /** Neón: la luz de dentro, de su color. */
+        fun aura(m: Mold) = aura?.takeIf { auraOf === m } ?: Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(0f, 0f, 1f, intArrayOf(alpha(fill, 0.42f), alpha(fill, 0.2f), alpha(fill, 0f)), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+                .apply { setLocalMatrix(Matrix().apply { setScale(m.w * 0.62f, m.h * 0.7f); postTranslate(m.w * 0.5f, m.h * 0.45f) }) }
+        }.also { aura = it; auraOf = m }
         var name: Fit? = null
         var live: Fit? = null
     }
@@ -256,6 +293,9 @@ class DeckView(ctx: Context) : View(ctx) {
         val light = glow(0x38FFFFFF, 0x28FFFFFF, 0x12FFFFFF, 0x05FFFFFF, 0x00FFFFFF, 0x0F000000, 0x33000000)
         val bright = glow(0x33FFFFFF, 0x2BFFFFFF, 0x1CFFFFFF, 0x0EFFFFFF, 0x07FFFFFF, 0x00FFFFFF, 0x00FFFFFF)
         val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp; shader = LinearGradient(0f, 0f, 0f, h, 0x5CFFFFFF, 0x12FFFFFF, Shader.TileMode.CLAMP) }
+        /** Cristal: el brillo de arriba y el canto. */
+        val sheen by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(0x3DFFFFFF, 0x0FFFFFFF, 0x05FFFFFF), floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP) } }
+        val rim by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * dp; shader = LinearGradient(0f, 0f, 0f, h, 0x9EFFFFFF.toInt(), 0x2EFFFFFF, Shader.TileMode.CLAMP) } }
         val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = LinearGradient(0f, h * 0.4f, 0f, h, 0x00000000, 0xD9000000.toInt(), Shader.TileMode.CLAMP) }
         val outline = Path().apply { addRoundRect(RectF(0f, 0f, w, h), radius, radius, Path.Direction.CW) }
     }
@@ -268,12 +308,15 @@ class DeckView(ctx: Context) : View(ctx) {
     // ---------------------------------------------------------------- letra
 
     /** Archivo, en cuatro anchos: un nombre largo se estrecha antes que encogerse, que se lee mejor. (Igual que en el editor.) */
-    private inner class Letter(val weight: Int) {
+    private inner class Letter(val weight: Int, val other: String = "") {
         private val made = arrayOfNulls<Typeface>(4)
-        operator fun get(i: Int): Typeface = made[i] ?: letra(context, weight, intArrayOf(100, 88, 76, 66)[i]).also { made[i] = it }
+        operator fun get(i: Int): Typeface = made[i] ?: (if (i > 0 && other.isNotEmpty()) get(0) else letra(context, weight, intArrayOf(100, 88, 76, 66)[i], other)).also { made[i] = it }
     }
     private val bold = Letter(650)
     private val plain = Letter(550)
+    /** La letra de las teclas (la elegida en «Personalizar»): la de los nombres y la de los números. */
+    private var tagLetter = bold
+    private var numLetter = plain
 
     /** Un texto ya encajado en su sitio: en qué líneas, con qué letra y a qué tamaño. */
     private class Fit(val text: String, val w: Float, val start: Float, val lines: List<String>, val face: Typeface, val size: Float)
@@ -307,8 +350,8 @@ class DeckView(ctx: Context) : View(ctx) {
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        super.onSizeChanged(w, h, ow, oh); molds.clear(); tabsReady = false
-        postDelayed({ for (i in 0..3) { bold[i]; plain[i] } }, 1200) // todas las letras, ya preparadas: que ninguna página se atasque la primera vez
+        super.onSizeChanged(w, h, ow, oh); molds.clear(); tabsReady = false; fitScreen()
+        postDelayed({ for (i in 0..3) { bold[i]; plain[i]; tagLetter[i]; numLetter[i] } }, 1200) // todas las letras, ya preparadas: que ninguna página se atasque la primera vez
     }
 
     // Si la pantalla desaparece con una tecla pulsada, se suelta.
@@ -326,6 +369,7 @@ class DeckView(ctx: Context) : View(ctx) {
         history.add(page)
         if (history.size > 20) history.removeAt(0)
         val dir = if (n > page) 1 else -1
+        leaving = page
         page = n
         // La página nueva ya se ve en el primer fotograma; solo entra con un pequeño deslizamiento.
         anim?.cancel()
@@ -380,6 +424,51 @@ class DeckView(ctx: Context) : View(ctx) {
         }
     }
 
+    // ---------------------------------------------------------------- fondo
+
+    /** La pantalla entera, también lo que rodea a esta vista (la muesca y las esquinas): el fondo llega hasta allí. */
+    private val screen = RectF()
+    private val around = IntArray(4)
+    fun setAround(l: Int, t: Int, r: Int, b: Int) { around[0] = l; around[1] = t; around[2] = r; around[3] = b; fitScreen(); invalidate() }
+    private fun fitScreen() { screen.set(-around[0].toFloat(), -around[1].toFloat(), (width + around[2]).toFloat(), (height + around[3]).toFloat()); prepared = false }
+    /** La página de la que se viene, mientras entra la nueva. */
+    private var leaving = 0
+
+    /** Los fondos ya dibujados. Se hacen una vez, aparte (todos los de las páginas), y después cuestan lo que una foto. */
+    private class Ready(val bmp: Bitmap?)
+    private val ready = object : LinkedHashMap<String, Ready>(8, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Ready>) = size > 6 }
+    private val making = HashSet<String>()
+    private var prepared = false
+    /** El último que se ha visto: sigue ahí mientras se dibuja el nuevo. */
+    private var shown: Bitmap? = null
+    private fun bitmapOf(b: Backdrop): Bitmap? {
+        val w = screen.width().toInt(); val h = screen.height().toInt(); val id = "${b.id} $w $h"
+        ready[id]?.let { return it.bmp }
+        fun make() = Ready(try { b.bitmap(w, h) } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }) // si no cabe, queda su color
+        if (ready.isEmpty()) return make().also { ready[id] = it }.bmp // al encender: que no se vea primero sin él
+        if (making.add(id)) thread(isDaemon = true) { val r = make(); post { making.remove(id); ready[id] = r; invalidate() } }
+        return shown
+    }
+
+    private fun drawBackdrop(canvas: Canvas) {
+        val b = backdropOf(page); val t = if (width > 0) (1f - abs(slide) / (width * 0.25f)).coerceIn(0f, 1f) else 1f
+        // Si la página de la que se viene tiene otro, el nuevo sale poco a poco mientras entra la página.
+        if (t < 1f && backdropOf(leaving)?.id != b?.id) { drawBackdrop(canvas, backdropOf(leaving), 1f); drawBackdrop(canvas, b, t) } else drawBackdrop(canvas, b, 1f)
+        if (!prepared) { prepared = true; mainPages().mapNotNull { backdropOf(it) }.distinctBy { it.id }.take(6).forEach { bitmapOf(it) } }
+    }
+    private fun drawBackdrop(canvas: Canvas, b: Backdrop?, t: Float) {
+        val bmp = b?.let { bitmapOf(it) }
+        if (t == 1f) shown = bmp
+        if (bmp == null) { canvas.drawColor(alpha(b?.base ?: Skin.BG, t)); return }
+        bmpPaint.alpha = (t * 255).toInt(); canvas.drawBitmap(bmp, null, screen, bmpPaint); bmpPaint.alpha = 255
+    }
+
+    /** Los colores de la barra y del pie. Con un fondo elegido, los grises pasan a blanco; si es claro, todo se oscurece. */
+    private fun chrome(c: Int): Int {
+        val b = backdropOf(page) ?: return c
+        return if (c == GRAY || c == 0xFF66708A.toInt()) (if (b.light) 0xD11B2030.toInt() else 0xD9FFFFFF.toInt()) else if (b.light) mix(c, Color.BLACK, 0.42f) else c
+    }
+
     // ---------------------------------------------------------------- geometría
 
     /** Separación extra de los textos de las esquinas (barra y pie) por las esquinas redondeadas. */
@@ -401,13 +490,13 @@ class DeckView(ctx: Context) : View(ctx) {
     }
 
     private fun rectOf(pos: Int, w: Int, h: Int, out: RectF) {
-        val cw = (area.width() - gap * (deck.cols + 1)) / deck.cols
-        val ch = (area.height() - gap * (deck.rows + 1)) / deck.rows
+        val cw = (area.width() - space * (deck.cols + 1)) / deck.cols
+        val ch = (area.height() - space * (deck.rows + 1)) / deck.rows
         val c = pos % deck.cols; val rr = pos / deck.cols
-        out.left = area.left + gap + c * (cw + gap)
-        out.top = area.top + gap + rr * (ch + gap)
-        out.right = out.left + w * cw + (w - 1) * gap
-        out.bottom = out.top + h * ch + (h - 1) * gap
+        out.left = area.left + space + c * (cw + space)
+        out.top = area.top + space + rr * (ch + space)
+        out.right = out.left + w * cw + (w - 1) * space
+        out.bottom = out.top + h * ch + (h - 1) * space
     }
 
     // ---------------------------------------------------------------- dibujo
@@ -455,7 +544,7 @@ class DeckView(ctx: Context) : View(ctx) {
         val glow = (0.5f - 0.5f * Math.cos(t / 1000.0 * 2 * Math.PI).toFloat()) // un latido por segundo
         ring.color = (RED and 0xFFFFFF) or ((60 + 195 * glow).toInt() shl 24); ring.strokeWidth = 10 * dp
         dst.set(5 * dp, 5 * dp, width - 5 * dp, height - 5 * dp)
-        canvas.drawRoundRect(dst, cornerInset + radius, cornerInset + radius, ring)
+        canvas.drawRoundRect(dst, cornerInset + 14 * dp, cornerInset + 14 * dp, ring)
         text.typeface = bold[0]; text.textSize = 17 * dp
         val w = text.measureText(s) / 2 + 20 * dp
         dst.set(width / 2f - w, 14 * dp, width / 2f + w, 54 * dp)
@@ -530,16 +619,16 @@ class DeckView(ctx: Context) : View(ctx) {
                 canvas.drawRoundRect(pill, pill.height() / 2, pill.height() / 2, fill)
                 x += 9 * dp
             }
-            if (lead > 0) { fill.color = if (it.chip) Color.WHITE else it.color; canvas.drawCircle(x + 3.5f * dp, h / 2, 3.5f * dp, fill) }
-            write(canvas, it.text, x + lead, y, letter, size, if (it.chip) Color.WHITE else if (it.dot) GRAY else it.color, Paint.Align.LEFT)
+            if (lead > 0) { fill.color = if (it.chip) Color.WHITE else chrome(it.color); canvas.drawCircle(x + 3.5f * dp, h / 2, 3.5f * dp, fill) }
+            write(canvas, it.text, x + lead, y, letter, size, if (it.chip) Color.WHITE else chrome(if (it.dot) GRAY else it.color), Paint.Align.LEFT)
             x += lead + tw + (if (it.chip) 20 else 16) * dp
         }
-        write(canvas, barClock, width - gap - 2 * dp - cornerInset, y, bold, 13 * dp, 0xFFD6DBE6.toInt(), Paint.Align.RIGHT)
+        write(canvas, barClock, width - gap - 2 * dp - cornerInset, y, bold, 13 * dp, if (backdropOf(page)?.light == true) Skin.INK else 0xFFD6DBE6.toInt(), Paint.Align.RIGHT)
     }
 
     /** Todo menos la carpeta abierta: la barra, la página y el pie. */
     private fun drawBack(canvas: Canvas) {
-        canvas.drawColor(bg)
+        drawBackdrop(canvas)
         drawBar(canvas)
         canvas.save()
         canvas.translate(slide, 0f)
@@ -552,7 +641,7 @@ class DeckView(ctx: Context) : View(ctx) {
     /** Lo que lleva dentro una carpeta: su nombre y su cuadrícula. */
     private fun drawInside(canvas: Canvas, f: Int) {
         useFolderArea()
-        write(canvas, deck.pages[f].name, panel.centerX(), panel.top + titleH * 0.72f, bold, 18 * dp, Color.WHITE)
+        write(canvas, deck.pages[f].name, panel.centerX(), panel.top + titleH * 0.72f, bold, 18 * dp, if (luma(skin.folder) > 150) Skin.INK else Color.WHITE)
         drawPage(canvas, f, null)
     }
 
@@ -565,24 +654,24 @@ class DeckView(ctx: Context) : View(ctx) {
         if (!moving) { behind = null; inside = null }
         // Lo de detrás se oscurece: un velo negro encima o, si ya es un dibujo hecho, ese dibujo más transparente sobre negro (se ve
         // igual y es una pasada menos por toda la pantalla).
-        if (moving) { canvas.drawColor(Color.BLACK); (behind ?: Snap(width, height) { drawBack(it) }.also { behind = it }).show(canvas, 1f - t * VEIL) }
+        if (moving) { canvas.drawColor(Color.BLACK); (behind ?: Snap(screen) { drawBack(it) }.also { behind = it }).show(canvas, 1f - t * VEIL) }
         else drawBack(canvas)
         if (f == null) return
-        if (!moving) { fill.color = Color.argb((t * VEIL * 255).toInt(), 0, 0, 0); canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill) }
+        if (!moving) { fill.color = Color.argb((t * VEIL * 255).toInt(), 0, 0, 0); canvas.drawRect(screen, fill) }
         // El panel es la propia tecla, que crece (y va tomando su color) hasta su tamaño final.
         useFolderArea()
         val src = folderFrom
         if (src != null && t <= 0.02f) return
         if (src != null) { useScreenArea(); rectOf(src.pos, src.w, src.h, from) } else from.set(panel.centerX() - 1, panel.centerY() - 1, panel.centerX() + 1, panel.centerY() + 1)
         cur.set(lerp(from.left, panel.left, t), lerp(from.top, panel.top, t), lerp(from.right, panel.right, t), lerp(from.bottom, panel.bottom, t))
-        fill.color = if (src != null) blend(src.color, PANEL, (t * 2f).coerceAtMost(1f)) else (PANEL and 0xFFFFFF) or ((t * 255).toInt().coerceIn(0, 255) shl 24)
+        fill.color = if (src != null) mix(looks[src]?.fill ?: src.color, skin.folder, (t * 2f).coerceAtMost(1f)) else (skin.folder and 0xFFFFFF) or ((t * 255).toInt().coerceIn(0, 255) shl 24)
         val rad = lerp(radius, radius + gap, t)
         canvas.drawRoundRect(cur, rad, rad, fill)
         // Lo de dentro, al tamaño que tiene ahora el panel.
         val save = if (t >= 1f || moving) canvas.save() else canvas.saveLayerAlpha(cur, (t * 255).toInt().coerceIn(0, 255)) // ya abierta, sin la capa de más
         canvas.translate(cur.left, cur.top)
         canvas.scale(cur.width() / panel.width(), cur.height() / panel.height())
-        if (moving) (inside ?: Snap(ceil(panel.width()).toInt(), ceil(panel.height()).toInt()) { it.translate(-panel.left, -panel.top); drawInside(it, f) }.also { inside = it }).show(canvas, t)
+        if (moving) (inside ?: Snap(RectF(0f, 0f, ceil(panel.width()), ceil(panel.height()))) { it.translate(-panel.left, -panel.top); drawInside(it, f) }.also { inside = it }).show(canvas, t)
         else { canvas.translate(-panel.left, -panel.top); drawInside(canvas, f) }
         canvas.restoreToCount(save)
     }
@@ -596,9 +685,10 @@ class DeckView(ctx: Context) : View(ctx) {
                 for (k in keys) for (dy in 0 until k.h) for (dx in 0 until k.w) { val i = k.pos + dy * deck.cols + dx; if (i in a.indices) a[i] = true }
             }
         }
-        // Huecos vacíos: el sitio de una tecla, a oscuras.
-        fill.color = if (deck.pages[p].isFolder) 0xFF222836.toInt() else 0xFF141821.toInt()
-        for (pos in occ.indices) if (!occ[pos]) { rectOf(pos, 1, 1, r); canvas.drawRoundRect(r, radius, radius, fill) }
+        // Huecos vacíos: el sitio de una tecla, a oscuras. Sobre un fondo elegido, solo una sombra de luz (o nada, si así se pide).
+        val base = baseOf(p)
+        fill.color = if (base == PANEL) 0xFF222836.toInt() else if (base == Skin.BG) 0xFF141821.toInt() else if (luma(base) > 150) 0x52FFFFFF else 0x17FFFFFF
+        if (skin.holes) for (pos in occ.indices) if (!occ[pos]) { rectOf(pos, 1, 1, r); canvas.drawRoundRect(r, radius, radius, fill) }
         val now = SystemClock.uptimeMillis()
         for (i in keys.indices) {
             val k = keys[i]
@@ -632,44 +722,55 @@ class DeckView(ctx: Context) : View(ctx) {
         val st = states[look.id]
         val on = st != null && st.on
         val thumb = if (look.song) cover else look.scene?.let { thumbs[it] }
+        val photo = thumb ?: k.image.takeIf { k.full }
         val m = mold(r.width(), r.height())
+        val relief = skin.style == Style.RELIEF; val neon = skin.style == Style.NEON
         // Encendida (grabando, en directo, escena en emisión…): la luz se sale de la tecla. Las escenas con miniatura, en rojo, como el «programa» de OBS.
-        if (on) {
-            val c = (if (thumb != null) RED else look.halo) and 0xFFFFFF
-            ring.color = c or 0x2E000000; ring.strokeWidth = 7 * dp; canvas.drawRoundRect(r, radius, radius, ring)
-            ring.color = c or 0x59000000; ring.strokeWidth = 4 * dp; canvas.drawRoundRect(r, radius, radius, ring)
+        // En el neón siempre hay algo de luz.
+        if (on || neon) {
+            val c = (if (thumb != null && on) RED else look.halo) and 0xFFFFFF
+            ring.color = c or (if (on) 0x2E000000 else 0x1C000000); ring.strokeWidth = 7 * dp; canvas.drawRoundRect(r, radius, radius, ring)
+            ring.color = c or (if (on) 0x59000000 else 0x33000000); ring.strokeWidth = 4 * dp; canvas.drawRoundRect(r, radius, radius, ring)
         }
-        // Pulsar: la tapa baja hasta su base y se ilumina; al soltarla, sube.
+        // Pulsar: la tapa baja hasta su base y se ilumina; al soltarla, sube. Las que no tienen relieve se encogen.
         val t = pressT(look.id, now)
-        dst.set(r.left, r.top + LIP * dp, r.right, r.bottom + LIP * dp)
-        fill.color = look.dim
-        canvas.drawRoundRect(dst, radius, radius, fill)
+        if (relief) {
+            dst.set(r.left, r.top + LIP * dp, r.right, r.bottom + LIP * dp)
+            fill.color = look.dim
+            canvas.drawRoundRect(dst, radius, radius, fill)
+        }
         if (t > 0f) {
             animating = true
-            canvas.translate(0f, LIP * dp * t)
-            val s = 1f - 0.035f * t; canvas.scale(s, s, r.centerX(), r.centerY())
+            if (relief) canvas.translate(0f, LIP * dp * t)
+            val s = 1f - (if (relief) 0.035f else 0.06f) * t; canvas.scale(s, s, r.centerX(), r.centerY())
         }
-        if (thumb != null) { drawThumb(canvas, thumb, m); if (look.song && paused) drawPause(canvas, m) }
-        else {
-            fill.color = if (t > 0f) blend(if (on) look.warm else k.color, look.lit, t) else if (on) look.warm else k.color
-            canvas.drawRoundRect(r, radius, radius, fill)
-            canvas.drawRoundRect(r, radius, radius, m.light)
-            if (on || t > 0f) { m.bright.alpha = if (on) 255 else (t.coerceAtMost(1f) * 255).toInt(); canvas.drawRoundRect(r, radius, radius, m.bright) }
-        }
+        val name = nameOf(k, look, st)
+        if (photo != null) { drawThumb(canvas, photo, m, thumb != null || name.lines.isNotEmpty()); if (look.song && paused) drawPause(canvas, m) }
+        else drawCap(canvas, look, m, on, t)
         dst.set(r); dst.inset(dp / 2, dp / 2)
-        canvas.drawRoundRect(dst, radius - dp / 2, radius - dp / 2, m.edge)
+        when (skin.style) {
+            Style.RELIEF -> canvas.drawRoundRect(dst, radius - dp / 2, radius - dp / 2, m.edge)
+            Style.GLASS -> canvas.drawRoundRect(dst, radius - dp / 2, radius - dp / 2, m.rim)
+            Style.NEON -> if (!on) { ring.color = look.tint.glow; ring.strokeWidth = 2 * dp; dst.set(r); dst.inset(dp, dp); canvas.drawRoundRect(dst, radius - dp, radius - dp, ring) }
+            else -> {}
+        }
         if (on) {
-            ring.color = if (thumb != null) RED else Color.WHITE; ring.strokeWidth = 3 * dp
+            ring.color = if (thumb != null) RED else look.edgeOn; ring.strokeWidth = 3 * dp
             dst.set(r); dst.inset(1.5f * dp, 1.5f * dp)
             canvas.drawRoundRect(dst, radius - 1.5f * dp, radius - 1.5f * dp, ring)
         }
         val vol = if (look.slider) volOf(look.id, st, now) else -1f
-        if (vol >= 0f) drawVolume(canvas, vol, m, st?.off == true)
-        val name = nameOf(k, look, st)
-        if (thumb != null) drawName(canvas, name, Color.WHITE, true, r.bottom - 9 * dp) else {
+        if (vol >= 0f) drawVolume(canvas, vol, m, st?.off == true, look)
+        if (photo != null && (thumb != null || st?.icon == null)) {
+            if (thumb == null && st?.off == true) { // silenciada: la foto, tachada
+                val d = minOf(r.width(), r.height()) * 0.2f; val y = r.top + r.height() * 0.4f
+                for (i in 0..1) { ring.strokeWidth = d * (if (i == 0) 0.62f else 0.3f); ring.color = if (i == 0) 0x99000000.toInt() else Color.WHITE; canvas.drawLine(r.centerX() - d, y - d, r.centerX() + d, y + d, ring) }
+            }
+            drawName(canvas, name, Color.WHITE, true, r.bottom - (skin.foot + 1) * dp)
+        } else {
             // Mientras se arrastra, en lugar del icono, cuánto.
             val live = if (vol >= 0f && slides.values.any { it.moved && it.id == look.id }) KeyState(false, null, "${Math.round(vol * 100)} %") else st
-            drawContent(canvas, k, look, live, name)
+            drawContent(canvas, k, look, live, name, if (photo != null) Color.WHITE else if (on && darkCap) look.over else look.tint.ink)
         }
         if (look.input != null) drawLevel(canvas, look.input, st?.off == true, name)
         drawConfirm(canvas, look.id, now, m)
@@ -683,18 +784,48 @@ class DeckView(ctx: Context) : View(ctx) {
         }
     }
 
+    /** La tapa de una tecla, en cada estilo. [t]: cuánto se está pulsando. */
+    private fun drawCap(canvas: Canvas, look: Look, m: Mold, on: Boolean, t: Float) {
+        fun cap(c: Int) { fill.color = c; canvas.drawRoundRect(r, radius, radius, fill) }
+        fun lit(c: Int) = if (t > 0f) mix(c, look.lit, t) else c
+        when (skin.style) {
+            Style.RELIEF -> {
+                cap(lit(if (on) look.warm else look.fill))
+                canvas.drawRoundRect(r, radius, radius, m.light)
+                if (on || t > 0f) { m.bright.alpha = if (on) 255 else (t.coerceAtMost(1f) * 255).toInt(); canvas.drawRoundRect(r, radius, radius, m.bright) }
+            }
+            Style.FLAT -> cap(lit(if (on) look.warm else look.fill))
+            Style.GLASS -> {
+                cap(if (luma(look.base) > 150) 0x33FFFFFF else 0x33000000)
+                cap(alpha(lit(look.fill), (if (on) 0.8f else 0.46f) + 0.2f * t.coerceIn(0f, 1f)))
+                canvas.drawRoundRect(r, radius, radius, m.sheen)
+            }
+            Style.NEON -> {
+                cap(0xE00A0D14.toInt())
+                canvas.drawRoundRect(r, radius, radius, look.aura(m))
+                if (on || t > 0f) cap(alpha(look.fill, if (on) 0.5f + 0.2f * t.coerceIn(0f, 1f) else 0.4f * t.coerceIn(0f, 1f)))
+            }
+            Style.PLAIN -> if (on) cap(lit(look.fill)) else { cap(if (luma(look.base) > 150) 0xB8FFFFFF.toInt() else Skin.plainCap(look.base)); if (t > 0f) cap(alpha(look.fill, 0.45f * t.coerceIn(0f, 1f))) }
+        }
+    }
+
+    /** ¿Las tapas de este estilo no llevan su color, sino uno neutro? */
+    private val darkCap get() = skin.style == Style.NEON || skin.style == Style.PLAIN
+
     /** Mezclador: la tecla se llena hasta donde está el volumen, con una raya en el borde. */
-    private fun drawVolume(canvas: Canvas, vol: Float, m: Mold, muted: Boolean) {
+    private fun drawVolume(canvas: Canvas, vol: Float, m: Mold, muted: Boolean, look: Look) {
         val v = vol.coerceIn(0f, 1f)
         canvas.save()
         canvas.clipPath(m.outline)
         val across = r.width() > r.height() * 1.3f
         val at = if (across) r.left + r.width() * v else r.bottom - r.height() * v
-        if (across) dst.set(at, r.top, r.right, r.bottom) else dst.set(r.left, r.top, r.right, at)
-        fill.color = 0x80000000.toInt(); canvas.drawRect(dst, fill)
+        // En las teclas que ya son oscuras se llena de color lo que hay; en las demás, se apaga lo que falta.
+        dst.set(r)
+        if (darkCap) { if (across) dst.right = at else dst.top = at } else if (across) dst.left = at else dst.bottom = at
+        fill.color = if (darkCap) alpha(look.fill, 0.62f) else 0x80000000.toInt(); canvas.drawRect(dst, fill)
         val t = 1.5f * dp
         if (across) { val x = at.coerceIn(r.left + t, r.right - t); dst.set(x - t, r.top, x + t, r.bottom) } else { val y = at.coerceIn(r.top + t, r.bottom - t); dst.set(r.left, y - t, r.right, y + t) }
-        fill.color = if (muted) 0x80FFFFFF.toInt() else Color.WHITE; canvas.drawRect(dst, fill)
+        fill.color = if (darkCap) alpha(look.tint.ink, if (muted) 0.5f else 1f) else if (muted) 0x80FFFFFF.toInt() else Color.WHITE; canvas.drawRect(dst, fill)
         canvas.restore()
     }
 
@@ -708,22 +839,15 @@ class DeckView(ctx: Context) : View(ctx) {
         return (1f - x) * (1f - x) * (1f + 2.2f * x)
     }
 
-    private fun blend(a: Int, b: Int, t: Float): Int {
-        fun ch(sh: Int) = (((a shr sh) and 0xFF) + ((((b shr sh) and 0xFF) - ((a shr sh) and 0xFF)) * t)).toInt()
-        return Color.argb((a ushr 24) and 0xFF, ch(16), ch(8), ch(0))
-    }
-
-    private fun luma(c: Int) = 0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
-
-    /** Miniatura de la escena, recortada a la forma de la tecla, con sombra abajo para el nombre. */
-    private fun drawThumb(canvas: Canvas, b: Bitmap, m: Mold) {
+    /** Miniatura de la escena (o la foto de la tecla), recortada a su forma y con sombra abajo para el nombre. */
+    private fun drawThumb(canvas: Canvas, b: Bitmap, m: Mold, shade: Boolean) {
         canvas.save()
         canvas.clipPath(m.outline)
         val sc = maxOf(r.width() / b.width, r.height() / b.height)
         val w = b.width * sc; val h = b.height * sc
         dst.set(r.centerX() - w / 2, r.centerY() - h / 2, r.centerX() + w / 2, r.centerY() + h / 2)
         canvas.drawBitmap(b, null, dst, bmpPaint)
-        canvas.drawRect(r, m.shade)
+        if (shade) canvas.drawRect(r, m.shade)
         canvas.restore()
     }
 
@@ -749,7 +873,7 @@ class DeckView(ctx: Context) : View(ctx) {
         for (i in 0 until 10) { // de abajo arriba
             val y = top + (9 - i) * step
             dst.set(r.right - 11 * dp, y, r.right - 7 * dp, y + step - 2 * dp)
-            fill.color = if (muted || lv * 10 <= i) 0x47000000 else if (i == 9) RED else if (i >= 7) AMBER else GREEN
+            fill.color = if (muted || lv * 10 <= i) (if (darkCap) 0x33FFFFFF else 0x47000000) else if (i == 9) RED else if (i >= 7) AMBER else GREEN
             canvas.drawRoundRect(dst, 1.2f * dp, 1.2f * dp, fill)
         }
     }
@@ -776,11 +900,13 @@ class DeckView(ctx: Context) : View(ctx) {
 
     /** El nombre de la tecla (o lo que diga ahora mismo: «Silenciado», el tiempo que lleva grabando…), ya encajado en su ancho. */
     private fun nameOf(k: Key, look: Look, st: KeyState?): Fit {
-        val s = st?.label ?: k.label
-        val w = r.width() - 12 * dp
-        val start = (minOf(r.height(), r.width()) * 0.15f).coerceIn(10 * dp, 22 * dp)
+        // «Sin nombres»: se siguen viendo en las teclas que no tienen otra cosa y cuando dicen algo de ahora mismo.
+        val bare = skin.names == 0f && (st?.icon != null || k.image != null || k.icon.isNotEmpty() || k.folderPage != null)
+        val s = st?.label ?: if (bare) "" else k.label
+        val w = r.width() - 2 * skin.side * dp
+        val start = (minOf(r.height(), r.width()) * 0.15f).coerceIn(10 * dp, 22 * dp) * (if (skin.names == 0f) 1f else skin.names)
         look.name?.let { if (it.text == s && it.w == w && it.start == start) return it }
-        return fit(s, bold, w, start, 8 * dp, true).also { look.name = it }
+        return fit(s, tagLetter, w, start, 8 * dp, true).also { look.name = it }
     }
 
     /** Escribe el nombre; [y] es la línea de base de la última línea. */
@@ -794,7 +920,8 @@ class DeckView(ctx: Context) : View(ctx) {
         }
     }
 
-    private fun drawContent(canvas: Canvas, k: Key, look: Look, st: KeyState?, name: Fit) {
+    private fun drawContent(canvas: Canvas, k: Key, look: Look, st: KeyState?, name: Fit, ink: Int) {
+        val over = ink != look.tint.ink; val tone = if (over) ink else look.tint.icon; val pale = if (over) luma(ink) > 150 else look.pale
         val cx = r.centerX()
         // El dibujo va centrado en lo que deja libre el nombre.
         val free = r.height() - name.lines.size * name.start * 1.15f
@@ -805,36 +932,38 @@ class DeckView(ctx: Context) : View(ctx) {
         if (off) canvas.saveLayer(r, null) // silenciado: el dibujo se recorta y se tacha
         var side = ar
         if (live != null) { // el número de un contador, un reloj o un temporizador: se estrecha o se encoge hasta caber
-            val w = r.width() - 12 * dp
-            val f = look.live?.takeIf { it.text == live && it.w == w && it.start == ar } ?: fit(live, plain, w, ar, 10 * dp, false).also { look.live = it }
-            text.typeface = f.face; text.textSize = f.size; text.color = k.textColor
+            val w = r.width() - 2 * skin.side * dp
+            val f = look.live?.takeIf { it.text == live && it.w == w && it.start == ar } ?: fit(live, numLetter, w, ar, 10 * dp, false).also { look.live = it }
+            text.typeface = f.face; text.textSize = f.size; text.color = tone
             canvas.drawText(f.lines[0], cx, cy + f.size * 0.343f, text)
         } else if (k.image != null) {
             side = ar * 1.5f
             val sc = minOf(side / k.image.width, side / k.image.height)
             val w = k.image.width * sc; val h = k.image.height * sc
             dst.set(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
-            canvas.drawBitmap(k.image, null, dst, bmpPaint)
-        } else if (k.icon.isNotEmpty()) write(canvas, k.icon, cx, cy + ar * 0.35f, plain, ar, k.textColor)
-        else if (k.folderPage != null) drawFolderIcon(canvas, look.minis, cx, cy, minOf(r.width() * 0.62f, free * 0.78f))
+            val dye = if (over && k.tintable) look.dyeOn else look.dye
+            tintPaint.colorFilter = dye
+            canvas.drawBitmap(k.image, null, dst, if (dye == null) bmpPaint else tintPaint)
+        } else if (k.icon.isNotEmpty()) write(canvas, k.icon, cx, cy + ar * 0.35f, plain, ar, tone)
+        else if (k.folderPage != null) drawFolderIcon(canvas, look.minis, cx, cy, minOf(r.width() * 0.62f, free * 0.78f), if (skin.style == Style.PLAIN && !pale) alpha(ink, 0.14f) else 0x47FFFFFF)
         else { // solo el nombre: en el centro
             if (off) canvas.restore()
-            drawName(canvas, name, k.textColor, look.pale, r.centerY() + (name.lines.size * 0.575f - 0.242f) * name.size)
+            drawName(canvas, name, ink, pale, r.centerY() + (name.lines.size * 0.575f - 0.242f) * name.size)
             return
         }
         if (off) {
             val d = side * 0.4f
             eraser.strokeWidth = side * 0.24f; canvas.drawLine(cx - d, cy - d, cx + d, cy + d, eraser)
             canvas.restore()
-            ring.strokeWidth = side * 0.085f; ring.color = k.textColor; canvas.drawLine(cx - d, cy - d, cx + d, cy + d, ring)
+            ring.strokeWidth = side * 0.085f; ring.color = tone; canvas.drawLine(cx - d, cy - d, cx + d, cy + d, ring)
         }
-        drawName(canvas, name, k.textColor, look.pale, r.bottom - 8 * dp)
+        drawName(canvas, name, ink, pale, r.bottom - skin.foot * dp)
     }
 
     /** Icono de carpeta estilo iOS: en pequeño, las teclas que tiene dentro. */
-    private fun drawFolderIcon(canvas: Canvas, minis: IntArray, cx: Float, cy: Float, side: Float) {
+    private fun drawFolderIcon(canvas: Canvas, minis: IntArray, cx: Float, cy: Float, side: Float, back: Int) {
         dst.set(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
-        fill.color = 0x47FFFFFF
+        fill.color = back
         canvas.drawRoundRect(dst, side * 0.22f, side * 0.22f, fill)
         val g = side * 0.05f; val pad = side * 0.07f
         val cell = (side - 2 * pad - 2 * g) / 3
@@ -887,17 +1016,17 @@ class DeckView(ctx: Context) : View(ctx) {
     }
 
     private fun drawFooter(canvas: Canvas) {
-        val y = height - bottom / 2 - 2 * dp
+        val y = height - bottom / 2 - 2 * dp; val light = backdropOf(page)?.light == true
         if (!tabsReady) placeTabs()
         for (i in tabs.indices) {
             val t = tabs[i]; val sel = t.page == page
-            if (sel) { fill.color = 0xFFEEF1F8.toInt(); canvas.drawRoundRect(t.box, 10 * dp, 10 * dp, fill) }
-            write(canvas, t.name, t.box.centerX(), y + tabSize * 0.343f, bold, tabSize, if (sel) 0xFF0E1118.toInt() else GRAY, step = tabLetter)
+            if (sel) { fill.color = if (light) Skin.INK else 0xFFEEF1F8.toInt(); canvas.drawRoundRect(t.box, 10 * dp, 10 * dp, fill) }
+            write(canvas, t.name, t.box.centerX(), y + tabSize * 0.343f, bold, tabSize, if (sel) (if (light) Color.WHITE else 0xFF0E1118.toInt()) else chrome(GRAY), step = tabLetter)
         }
         if (tabs.isEmpty()) {
             val main = mainPages(); val step = 12 * dp
             if (main.size > 1) for ((n, i) in main.withIndex()) {
-                fill.color = if (i == page) Color.WHITE else 0xFF3C4559.toInt()
+                fill.color = if (i == page) (if (light) Skin.INK else Color.WHITE) else if (light) 0x4D1B2030 else if (backdropOf(page) != null) 0x59FFFFFF else 0xFF3C4559.toInt()
                 canvas.drawCircle(width / 2f + (n - (main.size - 1) / 2f) * step, y, 3 * dp, fill)
             }
         }
@@ -905,18 +1034,18 @@ class DeckView(ctx: Context) : View(ctx) {
         val x = gap + 4 * dp + cornerInset
         canvas.save()
         canvas.translate(x, y - 7 * dp); canvas.scale(14 * dp / 24, 14 * dp / 24)
-        ring.color = GRAY; ring.strokeWidth = 2f
+        ring.color = chrome(GRAY); ring.strokeWidth = 2f
         canvas.drawPath(pencil, ring)
         canvas.restore()
-        write(canvas, "Editar", x + 19 * dp, y + 4.4f * dp, bold, 13 * dp, GRAY, Paint.Align.LEFT)
+        write(canvas, "Editar", x + 19 * dp, y + 4.4f * dp, bold, 13 * dp, chrome(GRAY), Paint.Align.LEFT)
         // Punto de estado: verde = el teclado USB está activo y con el cable enchufado; gris = no.
-        fill.color = if (connected) GREEN else 0xFF555B66.toInt()
+        fill.color = if (connected) GREEN else if (backdropOf(page) != null) chrome(GRAY) else 0xFF555B66.toInt()
         canvas.drawCircle(width - gap - 5 * dp - cornerInset, y, 4 * dp, fill)
-        if (version.isNotEmpty()) write(canvas, version, width - gap - 15 * dp - cornerInset, y + 4 * dp, plain, 11 * dp, 0xFF66708A.toInt(), Paint.Align.RIGHT)
+        if (version.isNotEmpty()) write(canvas, version, width - gap - 15 * dp - cornerInset, y + 4 * dp, plain, 11 * dp, chrome(0xFF66708A.toInt()), Paint.Align.RIGHT)
     }
 
     private companion object {
-        const val PANEL = 0xFF1A1F2A.toInt()
+        const val PANEL = Skin.PANEL
         const val CARD = 0xFF232A3A.toInt()
         const val VEIL = 0.7f // cuánto se oscurece lo de detrás de una carpeta
         const val GRAY = 0xFF9BA5BA.toInt()
@@ -1151,8 +1280,8 @@ class DeckView(ctx: Context) : View(ctx) {
 
 /** Un dibujo ya hecho, que la tarjeta gráfica mueve, estira o aclara sin tener que repetirlo (Android 10 en adelante). */
 @android.annotation.TargetApi(29)
-private class Snap(w: Int, h: Int, draw: (Canvas) -> Unit) {
-    private val node = android.graphics.RenderNode("sdm").apply { setPosition(0, 0, w, h); setUseCompositingLayer(true, null) }
-    init { try { draw(node.beginRecording()) } finally { node.endRecording() } }
+private class Snap(box: RectF, draw: (Canvas) -> Unit) {
+    private val node = android.graphics.RenderNode("sdm").apply { setPosition(box.left.toInt(), box.top.toInt(), box.right.toInt(), box.bottom.toInt()); setUseCompositingLayer(true, null) }
+    init { try { draw(node.beginRecording().apply { translate(-box.left, -box.top) }) } finally { node.endRecording() } }
     fun show(canvas: Canvas, alpha: Float) { node.setAlpha(alpha); canvas.drawRenderNode(node) }
 }

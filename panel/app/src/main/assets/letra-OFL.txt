@@ -1,4 +1,11 @@
-Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo) Archivo-Italic[wdth,wght].ttf: Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo)
+Las letras de SDM Panel, recortadas a los caracteres que se usan:
+
+letra.ttf            Archivo   Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo)
+letra-redonda.ttf    Fredoka   Copyright 2016 The Fredoka Project Authors (https://github.com/hafontia/Fredoka-One)
+letra-futurista.ttf  Oxanium   Copyright 2019 The Oxanium Project Authors (https://github.com/sevmeyer/oxanium)
+letra-pixel.ttf      Jersey 10 Copyright 2023 The Soft Type Project Authors (https://github.com/scfried/soft-type-jersey)
+letra-mano.ttf       Caveat    Copyright 2014 The Caveat Project Authors (https://github.com/googlefonts/caveat)
+letra-elegante.ttf   Fraunces  Copyright 2018 The Fraunces Project Authors (https://github.com/undercasetype/Fraunces)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

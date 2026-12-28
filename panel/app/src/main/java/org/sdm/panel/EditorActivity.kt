@@ -60,7 +60,7 @@ class EditorActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         web = WebView(this)
-        web.setBackgroundColor(0xFF0B0D11.toInt()) // el del panel: al abrirse no hay ningún destello
+        web.setBackgroundColor(intent.getIntExtra("fondo", Skin.BG)) // el del panel: al abrirse no hay ningún destello
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         // Sin zoom: ni pellizcando ni con doble toque (el editor ya se adapta a la pantalla).
@@ -110,6 +110,7 @@ class EditorActivity : Activity() {
         setContentView(web)
         hideSystemBars()
         var url = URL + "&esquina=" + intent.getIntExtra("esquina", 32) + "&pagina=" + intent.getIntExtra("pagina", 0)
+        url += "&fondo=" + "%06x".format(intent.getIntExtra("fondo", Skin.BG) and 0xFFFFFF)
         intent.getIntExtra("carpeta", -1).let { if (it >= 0) url += "&carpeta=$it" }
         if (intent.getBooleanExtra("ajustes", false)) url += "&ajustes=1"
         web.loadUrl(url)

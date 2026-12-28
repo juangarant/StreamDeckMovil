@@ -23,7 +23,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         p = self.path.split("?")[0]; H.seen.append((p, self.headers.get("Sec-Fetch-Site"), self.headers.get("Host")))
         if p == "/": return self.out(200, page, "text/html; charset=utf-8", POLICY)
-        if p == "/letra.ttf": return self.out(200, (ROOT / "panel/app/src/main/assets/letra.ttf").read_bytes(), "font/ttf")
+        if p.startswith("/letra"): return self.out(200, (ROOT / "panel/app/src/main/assets" / Path(p).name).read_bytes(), "font/ttf")
         if p == "/jsqr.js": return self.out(200, (ROOT / "panel/app/src/main/assets/jsQR.min.js").read_bytes(), "application/javascript")
         o = {"/api/config": cfg, "/api/status": {"connected": True, "phone": True, "hid": True, "net": True, "obs": True, "system": "Darwin", "detected": "mac", "app_version": 170, "saved": cfg["saved"], "update": {"latest": 170, "state": ""}, "agent": {"connected": True, "os": "mac", "version": "0.1.0", "build": 14}},
              "/api/obs": {"scenes": ["Juego", "Charla"], "inputs": ["Mic"], "filters": {}}, "/api/pc/apps": {"apps": [{"id": "/Applications/Safari.app", "name": "Safari"}]}, "/api/pc/recent": {"apps": [{"id": "final cut pro", "name": "Final Cut Pro"}]}, "/api/wifi": {"networks": [], "saved": ["x"]}}.get(p, {"ok": True})
@@ -56,7 +56,7 @@ try:
     check(js("return document.querySelectorAll('.slot').length") >= 15, "se ve la cuadrícula", js("return document.querySelectorAll('.slot').length"))
     check(js("return isSecureContext") is True, "Safari lo trata como seguro")
     print("  · dibujo en Safari:", js("""const o={}; for (const [n,opt] of [['normal',undefined],['en memoria',{willReadFrequently:true}]]) { const c=document.createElement('canvas'); c.width=c.height=20; const x=c.getContext('2d',opt); x.fillRect(0,0,9,9); o[n]=c.toDataURL('image/png').length; } return o;"""))
-    check(js("return [...document.fonts].map(f=>f.status).join()") == "loaded", "con su letra", js("return [...document.fonts].map(f=>f.status).join()"))
+    letras = "return [...document.fonts].map(f=>f.family.replace(/\\W/g,'')+':'+f.status).join(' ')"; check("SDM:loaded" in js(letras) and js(letras).count(":loaded") == 1, "con su letra, y sin bajar las que no usa", js(letras))
     js("document.querySelector('.slot').click()"); time.sleep(0.6)
     js("document.querySelector('[data-act=app]').click()"); time.sleep(1.2)
     js("[...document.querySelectorAll('.applist .row')].find(c=>c.textContent.includes('Safari')).click()"); time.sleep(1.5)
@@ -80,6 +80,11 @@ try:
     wd("POST", sid + f"/element/{e}/click", {}); wd("POST", sid + f"/element/{e}/value", {"text": " míos"}); wd("POST", sid + "/actions", {"actions": [{"type": "key", "id": "t", "actions": [{"type": "keyDown", "value": "\ue00c"}, {"type": "keyUp", "value": "\ue00c"}]}]}); time.sleep(1.5)
     l = js("return [cfg.pages[1].name, document.querySelector('#side h2').textContent, document.querySelector('#s-name').value].join()"); check(l == "Sonidos míos,Página,Directo", "al salir de una carpeta a medio escribir su nombre, al lado está la página", l)
     js("openKey(cfg.pages[0].keys[1])"); time.sleep(0.8); foto("safari-abierta"); check(js("return fallos") == [], "y sin errores", js("return fallos"))
+    # Personalizar: un tema de un toque, con su fondo y su letra, y una foto de fondo hecha aquí mismo.
+    js("closeSheet(true); openLook()"); time.sleep(0.6); js("document.querySelector('[data-tema=\"Neón\"]').click()"); time.sleep(1.5); a = cfg.get("aspecto", {}); foto("safari-tema")
+    check(a.get("estilo") == "neon" and js("return document.querySelectorAll('#grid .key.neon').length") == 5 and "futurista:loaded" in js(letras) and "gradient" in js("return document.querySelector('#screen').style.background"), "«Personalizar» pone un tema, con su letra y su fondo", (a, js(letras)))
+    js("""const c=document.createElement('canvas'); c.width=1600; c.height=1200; const x=c.getContext('2d'); x.fillStyle='#e0702a'; x.fillRect(0,0,1600,1200); c.toBlob(b=>{ lookTab='fondo'; drawLook(); const d=new DataTransfer(); d.items.add(new File([b],'una.jpg',{type:'image/jpeg'})); const f=document.querySelector('#f-foto'); f.files=d.files; f.dispatchEvent(new Event('change')); },'image/jpeg',.9);"""); time.sleep(3)
+    f = (cfg.get("aspecto") or {}).get("fondo", {}); g = (cfg.get("fotos") or {}).get(f.get("foto"), ""); check(g.startswith("data:image/jpeg") and len(g) > 3000 and f.get("b", "")[:2] == "#a", "y una foto de fondo", (f, len(g))); foto("safari-foto"); check(js("return fallos") == [], "sin errores", js("return fallos"))
 finally:
     try: wd("DELETE", sid)
     except Exception: pass

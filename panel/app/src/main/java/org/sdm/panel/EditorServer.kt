@@ -156,7 +156,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
             }
             method == "GET" && path == "/jsqr.js" ->
                 reply(sock, 200, ctx.assets.open("jsQR.min.js").use { it.readBytes() }, "application/javascript")
-            method == "GET" && path == "/letra.ttf" -> reply(sock, 200, ctx.assets.open("letra.ttf").use { it.readBytes() }, "font/ttf")
+            method == "GET" && (path == "/letra.ttf" || Skin.FONTS.any { path == "/letra-$it.ttf" }) ->
+                reply(sock, 200, ctx.assets.open(path.drop(1)).use { it.readBytes() }, "font/ttf")
             method == "GET" && path == "/api/config" -> reply(sock, 200, api.config().toByteArray())
             method == "GET" && path == "/api/status" -> reply(sock, 200, api.status().toString().toByteArray())
             method == "GET" && path == "/api/obs" -> reply(sock, 200, api.obs().toString().toByteArray())

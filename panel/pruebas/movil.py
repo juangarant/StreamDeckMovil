@@ -25,6 +25,10 @@ def ready(t=40):
         time.sleep(0.5)
 def shot(n):  # guarda la pantalla y dice cuánto mide
     d = adb("exec-out", "screencap", "-p", raw=True); open(n, "wb").write(d); return struct.unpack(">II", d[16:24])
+def pixels(): d = adb("exec-out", "screencap", raw=True); w, h = struct.unpack("<II", d[:8]); return w, h, d[len(d) - w * h * 4:]  # la pantalla, sin comprimir
+def pixel(p, x, y): i = (int(y) * p[0] + int(x)) * 4; return tuple(p[2][i:i + 3])
+def moved(y0, y1, shots=4):  # de una foto de la pantalla a la siguiente, cuántas filas han cambiado
+    s = [pixels() for _ in range(shots)]; n = s[0][0] * 4; return [sum(a[2][y * n:y * n + n] != b[2][y * n:y * n + n] for y in range(int(y0), int(y1))) for a, b in zip(s, s[1:])]
 def pid(): return sh(f"pidof {PKG}")
 def start(): return sh(f"am start -W -n {PKG}/.MainActivity")
 def hid(orders, want, n):
@@ -119,7 +123,9 @@ def where(t):  # el centro de lo que se llama «t» en la pantalla
             if f'text="{t}"' in n or f'content-desc="{t}"' in n: a = [int(v) for v in re.findall(r"\d+", re.search(r'bounds="([^"]*)"', n)[1])]; return (a[0] + a[2]) // 2, (a[1] + a[3]) // 2
         time.sleep(1)
 names = lambda: [p["name"][-1] for p in json.loads(http_("GET", "/api/config")[1])["pages"]]
-print("— Editor en el móvil"); tap(200, H - 30); time.sleep(6); shot("editor.png"); f = sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"); check("EditorActivity" in f, "se abre", f[:120])
+# Sin animaciones: con las teclas temblando, uiautomator no encuentra el momento de mirar la pantalla. Que tiemblan se mira más abajo.
+print("— Editor en el móvil"); sh("settings put global animator_duration_scale 0"); tap(200, H - 30); time.sleep(6); shot("editor.png"); f = sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"); check("EditorActivity" in f, "se abre", f[:120])
+check(where("Editando"), "si el móvil no quiere animaciones, en lugar de temblar dice «Editando»"); m = moved(0, H); check(min(m) == 0, "y no se mueve nada", m)
 a, b = where("Página A"), where("Página B"); check(a and b and a[0] < b[0], "se ven sus pestañas", (a, b))
 if a and b:  # mantener pulsada la primera y llevarla detrás de la segunda, con un dedo
     sh(f"input draganddrop {a[0]} {a[1]} {b[0] + 40} {b[1]} 500"); time.sleep(1.5); shot("editor-paginas.png"); check(names() == ["B", "A"], "manteniendo pulsada una página y arrastrándola, cambia de sitio", names()); f = sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'")
@@ -128,7 +134,16 @@ if a and b:  # mantener pulsada la primera y llevarla detrás de la segunda, con
     h = where("Crear una tecla aquí")
     if t and h: sh(f"input draganddrop {t[0]} {t[1]} {h[0]} {h[1]} 1300"); time.sleep(2); p = [x["pos"] for x in json.loads(http_("GET", "/api/config")[1])["pages"][1]["keys"] if x["label"] == "Tecla 0"]; check(p == [12], "con un dedo, una tecla se arrastra a un hueco", p)
     g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez en el editor:", " · ".join(l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th|90th|99th", l))[:300])
+    p = where("Personalizar"); p and tap(*p); time.sleep(2); n = where("Neón"); n and tap(*n); time.sleep(2.5); shot("editor-temas.png"); a = json.loads(http_("GET", "/api/config")[1]).get("aspecto", {}); check(a.get("estilo") == "neon" and a.get("letra") == "futurista", "«Personalizar» pone un tema de un toque", (p, n, a))
+    sh("input keyevent 4"); time.sleep(1.5); shot("editor-neon.png"); check("EditorActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "«Atrás» cierra «Personalizar» y sigue en el editor")
 if "EditorActivity" in f: sh("input keyevent 4"); time.sleep(2); check("MainActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "y vuelve al panel")
+margin = lambda: (lambda p: [pixel(p, 8, y) for y in range(H // 4, 3 * H // 4, 12)])(pixels())  # el fondo, a la izquierda de las teclas
+shot("panel-neon.png"); m = margin(); check(len(set(m)) > 4 and (11, 13, 17) not in m, "el panel se dibuja con el tema", m[::12])
+# Una foto de fondo, un poco oscurecida, y la misma llenando una tecla.
+FOTO = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAP/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCAAZRP/9k="  # (201, 89, 39)
+http_("PUT", "/api/config", json.dumps({**cfg, "aspecto": {"fondo": {"foto": "f", "velo": 0.3, "b": "#8c3e1b"}, "letra": "mano", "nombres": "grandes", "forma": "redonda"}, "fotos": {"f": FOTO}, "pages": [{"name": "Página A", "keys": [{"pos": 0, "label": "Foto", "image": FOTO, "lleno": True, "action": {"type": "media", "key": "next"}}, *cfg["pages"][0]["keys"][1:9]]}, cfg["pages"][1]]})); time.sleep(2.5)
+shot("panel-foto.png"); m = margin(); mid = pixel(pixels(), W * .1, H * .15); near = lambda a, b: max(abs(x - y) for x, y in zip(a, b)) <= 14; check(all(near(c, (141, 62, 27)) for c in m), "una foto de fondo, con su velo", m[::12]); check(near(mid, (201, 89, 39)), "y una tecla llena con una foto", mid)
+sh("settings put global animator_duration_scale 1"); time.sleep(1)
 
 print("— Con iconos, carpeta, reloj y nombres largos")
 k = lambda pos, label, icon, color, action, **m: {"pos": pos, "label": label, "icon": icon, "color": color, "action": action, **m}
@@ -141,8 +156,10 @@ rich = {"version": 1, "saved": 9, "cols": 6, "rows": 3, "salvapantallas": 0, "pa
     {"name": "Sonidos", "folder": True, "keys": [k(0, "Aplausos", "👏", "#E2A400", {"type": "media", "key": "next"}), k(1, "Risas", "😂", "#D6409F", {"type": "media", "key": "next"}), k(2, "Fiesta", "🎉", "#12A594", {"type": "media", "key": "next"})]}]}
 key = lambda pos: tap(W * (pos % 6 * 2 + 1) // 12, H * (pos // 6 * 2 + 1) // 6)  # más o menos: cae dentro de la tecla
 http_("PUT", "/api/config", json.dumps(rich)); time.sleep(1); sh(tab[0]); time.sleep(0.6); key(6); time.sleep(0.5); key(6); time.sleep(0.5); key(8); time.sleep(1); tap(200, H - 30); time.sleep(5); shot("editor-iconos.png")
+sh(f"dumpsys gfxinfo {PKG} reset"); m, top = moved(H * .2, H), moved(0, H * .1); check(min(m) > H * .3 and min(top) == 0, "las teclas tiemblan (y la barra de arriba, no)", (m, top))
+g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez con las teclas temblando:", " · ".join(l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th|90th|99th", l))[:300])
 c = json.loads(http_("GET", "/api/config")[1]); check(sum("image" in x for x in c["pages"][0]["keys"]) == 7, "el editor, en el móvil, pone los iconos nuevos", [x["label"] for x in c["pages"][0]["keys"] if "image" in x])
-key(9); time.sleep(2); shot("editor-tecla.png"); sh("input keyevent 4"); time.sleep(1); check("EditorActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "«Atrás» cierra la tecla y sigue en el editor"); sh("input keyevent 4"); time.sleep(2)
+key(9); time.sleep(2); shot("editor-tecla.png"); m = moved(0, H); check(min(m) == 0, "con una tecla abierta no se mueve nada", m); sh("input keyevent 4"); time.sleep(1); check("EditorActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "«Atrás» cierra la tecla y sigue en el editor"); sh("input keyevent 4"); time.sleep(2)
 shot("panel-iconos.png"); key(5); time.sleep(1); shot("carpeta.png"); tap(60, H // 2); time.sleep(1)
 sh("settings put global animator_duration_scale 20"); time.sleep(1); key(5); time.sleep(0.7); shot("carpeta-abriendo.png"); time.sleep(7)  # a cámara lenta, para verla a medias
 sh("settings put global animator_duration_scale 1"); time.sleep(0.5); tap(60, H // 2); time.sleep(1)

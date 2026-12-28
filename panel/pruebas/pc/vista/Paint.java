@@ -10,6 +10,7 @@ public class Paint {
     public void setStrokeCap(Cap c) {}
     public Xfermode setXfermode(Xfermode x) { return x; }
     public Xfermode getXfermode() { return null; }
+    public ColorFilter setColorFilter(ColorFilter f) { return f; }
     public Typeface setTypeface(Typeface t) { return t; }
     public void setColor(int c) {}
     public void setAlpha(int a) {}

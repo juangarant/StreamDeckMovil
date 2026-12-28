@@ -27,6 +27,10 @@ class Key(
     val folderPage: Int?,
     /** La acción completa (JSON), para ejecutarla en el propio móvil sin ordenador. */
     val action: JSONObject? = null,
+    /** Su imagen es un icono de la biblioteca: de un solo color, que se le puede cambiar. */
+    val tintable: Boolean = false,
+    /** Su imagen (una foto) llena toda la tecla. */
+    val full: Boolean = false,
 ) {
     companion object { const val BACK = -2 }
 }
@@ -34,11 +38,11 @@ class Key(
 /** Estado en vivo de una tecla (p. ej. «grabando»): si está encendida, lo que dice en lugar de su nombre, el número que enseña en lugar de su icono y si va tachada (un audio silenciado). */
 data class KeyState(val on: Boolean, val label: String?, val icon: String?, val off: Boolean = false, /** Mezclador: dónde está el volumen (0..1; algo más si en OBS pasa de 0 dB). -1 = no es un mezclador. */ val vol: Float = -1f)
 
-/** [id]: el nombre propio que le da el editor. Así se la reconoce aunque cambie de sitio o de nombre. */
-class Page(val name: String, val keys: List<Key>, val isFolder: Boolean, val id: String = "")
+/** [id]: el nombre propio que le da el editor. Así se la reconoce aunque cambie de sitio o de nombre. [backdrop]: su fondo, si no es el de todas. */
+class Page(val name: String, val keys: List<Key>, val isFolder: Boolean, val id: String = "", val backdrop: Backdrop? = null)
 
 /** Configuración completa. raw es el JSON original, que se guarda tal cual en el móvil. */
-class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String, val brightness: Float) {
+class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String, val brightness: Float, val skin: Skin = Skin(null)) {
 
     /** Dónde está aquí la página que en [was] era la [i]. -1 = ya no está. */
     fun find(i: Int, was: Deck): Int {
@@ -62,6 +66,7 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String,
                     val pos = k.optInt("pos", j)
                     if (pos < 0 || pos >= cols * rows) continue
                     val action = k.optJSONObject("action")
+                    val image = image(k.optString("image", ""))
                     val goto = if (action != null && action.optString("type") == "page") {
                         if (action.optString("to") == "back") Key.BACK else action.optInt("to", 1) - 1
                     } else null
@@ -72,24 +77,26 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String,
                             h = k.optInt("h", 1).coerceIn(1, rows - pos / cols),
                             label = k.optString("label", ""),
                             icon = k.optString("icon", ""),
-                            color = color(k.optString("color", ""), 0xFF2A2F3A.toInt()),
-                            textColor = color(k.optString("text_color", ""), Color.WHITE),
+                            color = Skin.color(k.optString("color", ""), 0xFF2A2F3A.toInt()),
+                            textColor = Skin.color(k.optString("text_color", ""), Color.WHITE),
                             gotoPage = goto,
-                            image = image(k.optString("image", "")),
+                            image = image,
                             folderPage = if (action != null && action.optString("type") == "folder") action.optInt("page", 0) - 1 else null,
                             action = action,
+                            tintable = k.optString("svg").isNotEmpty(),
+                            full = image != null && k.optBoolean("lleno"),
                         )
                     )
                 }
-                pages.add(Page(p.optString("name", "Página ${i + 1}"), keys, p.optBoolean("folder", false), p.optString("id")))
+                pages.add(Page(p.optString("name", "Página ${i + 1}"), keys, p.optBoolean("folder", false), p.optString("id"), Backdrop.of(p.optJSONObject("fondo"), o.optJSONObject("fotos"))))
             }
             // Al final, como el editor: las teclas de carpeta dicen el número de su página, y así no cambia.
             if (pages.none { !it.isFolder }) pages.add(Page("Inicio", emptyList(), false))
             val bright = o.optDouble("brightness", -1.0).toFloat()
-            return Deck(cols, rows, pages, o.toString(), if (bright in 0.05f..1f) bright else -1f)
+            return Deck(cols, rows, pages, o.toString(), if (bright in 0.05f..1f) bright else -1f, Skin(o.optJSONObject("aspecto"), o.optJSONObject("fotos")))
         }
 
-        private fun image(s: String): Bitmap? {
+        fun image(s: String): Bitmap? {
             val i = s.indexOf("base64,")
             if (i < 0) return null
             return try {
@@ -97,9 +104,6 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String,
                 BitmapFactory.decodeByteArray(b, 0, b.size)
             } catch (_: Exception) { null }
         }
-
-        private fun color(s: String, def: Int): Int =
-            if (s.isEmpty()) def else try { Color.parseColor(s) } catch (e: IllegalArgumentException) { def }
     }
 }
 

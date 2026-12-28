@@ -44,6 +44,8 @@ El móvil cambia al momento. Guarda siempre también la versión anterior, por s
 | `gesto_paginas` | Cambiar de página deslizando con dos dedos | sí |
 | `twitch` | `channel`: canal que se propone en las teclas de chat | |
 | `mis_iconos` | Imágenes propias guardadas en el editor (`data:image/…`) | |
+| `aspecto` | Cómo se ve el panel ([abajo](#aspecto)). Lo que se elige en «Personalizar» | el clásico |
+| `fotos` | Las fotos de los fondos, por su nombre: `{"una": "data:image/jpeg;base64,…"}` | |
 
 | En una página | Qué es |
 |---|---|
@@ -51,6 +53,7 @@ El móvil cambia al momento. Guarda siempre también la versión anterior, por s
 | `keys` | Sus teclas |
 | `folder` | `true`: es una carpeta (se abre encima desde una tecla `folder` y no tiene pestaña) |
 | `perfil` | Aplicaciones que la muestran sola al usarlas (necesita SDM Escritorio) |
+| `fondo` | Su propio fondo, distinto del de las demás ([abajo](#aspecto)) |
 | `id` | Lo pone el editor, y no cambia: así puede juntar lo que se edita a la vez en el móvil y en el ordenador. A mano no hace falta |
 
 | En una tecla | Qué es |
@@ -59,9 +62,34 @@ El móvil cambia al momento. Guarda siempre también la versión anterior, por s
 | `w`, `h` | Huecos que ocupa a lo ancho y a lo alto (1 si no están) |
 | `label` | Texto (`\n` para dos líneas) |
 | `icon` / `image` / `svg` | Emoji / imagen (`data:image/…`) / nombre del icono de [Lucide](https://lucide.dev) con el que se hizo la imagen |
+| `lleno` | `true`: la imagen llena toda la tecla, como una foto, en lugar de ir como un icono |
 | `color`, `text_color` | Fondo y texto, `#RRGGBB` |
 | `action` | Qué hace |
 | `id` | Como el de las páginas: lo pone el editor |
+
+## Aspecto
+
+Dentro de `aspecto`, todo es opcional. No cambia el color que tiene puesto cada tecla: al quitarlo, vuelve a verse como estaba.
+
+| Campo | Valores | Si no está |
+|---|---|---|
+| `fondo` | Un fondo, como se cuenta debajo | liso, casi negro |
+| `estilo` | De las teclas: `plana`, `cristal`, `neon` o `sobria` | con relieve |
+| `forma` | De sus esquinas: `recta`, `suave` o `redonda` | algo redondeadas |
+| `separacion` | `junta` o `amplia` | normal |
+| `colores` | `pastel`, `oscuros` o `uno` (todas del mismo, `color`: `#RRGGBB`) | el de cada tecla |
+| `letra` | `redonda`, `futurista`, `pixel`, `mano` o `elegante` | la de siempre |
+| `nombres` | `pequenos`, `grandes` o `no` (se quedan los que cambian solos y los de las teclas sin icono) | normales |
+| `huecos` | `false`: no se ven los huecos vacíos | se ven |
+
+Un fondo es una foto, `{"foto": "una", "velo": 0.25, "b": "#173047"}`, con su nombre en `fotos` y lo que se oscurece (0–0,9), o un dibujo:
+
+| Campo | Qué es |
+|---|---|
+| `c`, `a` | De uno a varios colores, y el ángulo en el que pasa de uno a otro, en grados (180: de arriba abajo) |
+| `luces` | Manchas de luz: `[x, y, ancho, alto, "#color", fuerza]`, todo de 0 a 1 |
+| `trama` | Un dibujo encima: `["estrellas", "#ffffff", 0.8]`. También `lunares`, `cuadros` y `petalos` |
+| `b` | Su color a ojo. Con uno claro, lo que va encima se escribe en oscuro |
 
 ## Acciones
 

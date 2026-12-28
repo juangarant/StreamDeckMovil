@@ -1,0 +1,181 @@
+package org.sdm.panel
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** Los colores de una tecla: su tapa, lo que lleva escrito, su icono y, en el neón, la luz del borde. */
+class Tint(val fill: Int, val ink: Int, val icon: Int, val glow: Int)
+
+/**
+ * El aspecto del panel: lo que se elige en «Personalizar» («aspecto» en la configuración). Sin nada elegido, el de siempre.
+ * El editor lo dibuja con estas mismas cuentas (shared/editor.html, «El aspecto»): si se cambia algo aquí, allí también.
+ */
+class Skin(o: JSONObject?, photos: JSONObject? = null) {
+    enum class Style { RELIEF, FLAT, GLASS, NEON, PLAIN }
+    enum class Tone { VIVID, PASTEL, DARK, ONE }
+
+    val style = when (o?.optString("estilo")) { "plana" -> Style.FLAT; "cristal" -> Style.GLASS; "neon" -> Style.NEON; "sobria" -> Style.PLAIN; else -> Style.RELIEF }
+    val tone = when (o?.optString("colores")) { "pastel" -> Tone.PASTEL; "oscuros" -> Tone.DARK; "uno" -> Tone.ONE; else -> Tone.VIVID }
+    /** El color de todas las teclas, si se ha pedido uno solo. */
+    private val one = color(o?.optString("color"), 0xFF3E63DD.toInt())
+    /** La curva de las esquinas de una tecla y el hueco que hay entre ellas, en dp. */
+    val radius = when (o?.optString("forma")) { "recta" -> 4f; "suave" -> 22f; "redonda" -> 30f; else -> 14f }
+    val gap = when (o?.optString("separacion")) { "junta" -> 3f; "amplia" -> 14f; else -> 8f }
+    /** Cuánto se aparta el nombre de los lados y de abajo: con las esquinas muy curvas, algo más. */
+    val side = 6f + (radius - 14f).coerceAtLeast(0f) * 0.22f
+    val foot = 8f + (radius - 14f).coerceAtLeast(0f) * 0.1f
+    /** La letra de las teclas: la de siempre («») o una de [FONTS]. */
+    val font = o?.optString("letra")?.takeIf { it in FONTS } ?: ""
+    /** El tamaño de los nombres (1 = el de siempre). 0: no se ven. */
+    val names = when (o?.optString("nombres")) { "pequenos" -> 0.82f; "grandes" -> 1.25f; "no" -> 0f; else -> 1f }
+    /** ¿Se ven los huecos vacíos? */
+    val holes = o?.optBoolean("huecos", true) ?: true
+    val backdrop = Backdrop.of(o?.optJSONObject("fondo"), photos)
+
+    /** El panel de una carpeta, a juego con el fondo. */
+    val folder = backdrop?.let { mix(it.base, Color.WHITE, if (it.light) 0.5f else 0.1f) } ?: PANEL
+
+    private fun toned(c: Int) = when (tone) {
+        Tone.VIVID -> c
+        Tone.PASTEL -> pastel(c)
+        Tone.DARK -> mix(c, NIGHT, 0.45f)
+        Tone.ONE -> one
+    }
+
+    /** Los colores de una tecla. [text]: el de su texto. [base]: el de lo que tiene detrás. */
+    fun tint(color: Int, text: Int, base: Int): Tint {
+        val c = toned(color); val deep = mix(c, Color.BLACK, 0.72f)
+        return when (style) {
+            Style.GLASS -> (if (luma(mix(base, c, 0.5f)) > 150) deep else Color.WHITE).let { Tint(c, it, it, c) }
+            Style.NEON -> raise(c, 150f).let { Tint(c, mix(it, Color.WHITE, 0.78f), mix(it, Color.WHITE, 0.2f), it) }
+            Style.PLAIN -> if (luma(base) > 150) Tint(c, INK, lower(c, 110f), c) else Tint(c, SNOW, raise(c, 150f), c)
+            else -> (when (tone) { Tone.VIVID -> text; Tone.PASTEL -> deep; Tone.DARK -> mix(c, Color.WHITE, 0.82f); Tone.ONE -> if (luma(c) > 150) 0xFF111111.toInt() else Color.WHITE }).let { Tint(c, it, it, c) }
+        }
+    }
+
+    companion object {
+        /** Las letras que se pueden elegir (assets/letra-….ttf). */
+        val FONTS = setOf("redonda", "futurista", "pixel", "mano", "elegante")
+        const val BG = 0xFF0B0D11.toInt()
+        const val PANEL = 0xFF1A1F2A.toInt()
+        const val INK = 0xFF1B2030.toInt()
+        const val SNOW = 0xFFE9EDF6.toInt()
+        private const val NIGHT = 0xFF12151D.toInt()
+
+        fun mix(a: Int, b: Int, t: Float): Int {
+            fun ch(sh: Int) = (((a shr sh) and 0xFF) + ((((b shr sh) and 0xFF) - ((a shr sh) and 0xFF)) * t)).toInt()
+            return Color.argb((a ushr 24) and 0xFF, ch(16), ch(8), ch(0))
+        }
+        fun luma(c: Int) = 0.299f * ((c shr 16) and 0xFF) + 0.587f * ((c shr 8) and 0xFF) + 0.114f * (c and 0xFF)
+        /** El mismo color, aclarado (o, en [lower], oscurecido) lo justo para llegar a esa luz. */
+        fun raise(c: Int, to: Float) = luma(c).let { if (it < to) mix(c, Color.WHITE, (to - it) / (255f - it)) else c }
+        fun lower(c: Int, to: Float) = luma(c).let { if (it > to) mix(c, Color.BLACK, 1f - to / it) else c }
+        /** En pastel, los grises se quedan casi blancos: como los demás, pero sin color, parecerían apagados. */
+        private fun pastel(c: Int): Int {
+            val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF
+            return raise(c, 205f + 30f * (1f - ((maxOf(r, g, b) - minOf(r, g, b)) / 90f).coerceAtMost(1f)))
+        }
+        /** La tapa de una tecla sobria: algo más clara que el fondo; si es un fondo a media luz, más oscura, para que se lea lo de encima. */
+        fun plainCap(base: Int) = if (luma(base) < 64) mix(base, Color.WHITE, 0.09f) else mix(base, Color.BLACK, 0.5f)
+        fun alpha(c: Int, a: Float) = (c and 0xFFFFFF) or ((a * 255).toInt().coerceIn(0, 255) shl 24)
+        fun color(s: String?, def: Int) = if (s.isNullOrEmpty()) def else try { Color.parseColor(s) } catch (_: IllegalArgumentException) { def }
+    }
+}
+
+/**
+ * Un fondo: un degradado («c», con el ángulo «a»), sus luces («luces»: x, y, ancho, alto, color, fuerza) y un dibujo («trama»);
+ * o una foto («foto» es su nombre en las «fotos» de la configuración), oscurecida lo que diga «velo». «b» es su color a ojo, que
+ * calcula el editor.
+ */
+class Backdrop private constructor(private val o: JSONObject, private val photo: String) {
+    val base = Skin.color(o.optString("b"), Skin.BG)
+    /** Lo que va encima se escribe en oscuro. */
+    val light = Skin.luma(base) > 150
+    /** Para reconocerlo aunque la configuración se haya vuelto a leer. */
+    val id = o.toString()
+
+    /** Ya dibujado, para una pantalla de [w] × [h]. Las fotos y los degradados, algo más pequeños: no se nota y pesan la tercera parte. */
+    fun bitmap(w: Int, h: Int): Bitmap {
+        val s = if (o.has("trama")) 1f else 0.6f
+        val b = Bitmap.createBitmap((w * s).toInt().coerceAtLeast(1), (h * s).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        paint(Canvas(b), b.width.toFloat(), b.height.toFloat())
+        return b
+    }
+
+    fun paint(c: Canvas, w: Float, h: Float) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG or Paint.FILTER_BITMAP_FLAG)
+        c.drawColor(base)
+        if (photo.isNotEmpty()) {
+            val b = Deck.image(photo) ?: return
+            val s = maxOf(w / b.width, h / b.height); val pw = b.width * s; val ph = b.height * s
+            c.drawBitmap(b, null, RectF((w - pw) / 2, (h - ph) / 2, (w + pw) / 2, (h + ph) / 2), p)
+            p.color = Color.argb((o.optDouble("velo", 0.0).coerceIn(0.0, 0.9) * 255).toInt(), 0, 0, 0)
+            c.drawRect(0f, 0f, w, h, p)
+            // Arriba y abajo, donde van la barra y las pestañas, algo más de velo: se leen sobre cualquier foto.
+            val veil = if (light) Color.WHITE else Color.BLACK
+            for (up in booleanArrayOf(true, false)) {
+                val y = if (up) 0f else h; val to = if (up) h * 0.13f else h * 0.87f
+                p.color = Color.BLACK; p.shader = LinearGradient(0f, y, 0f, to, Skin.alpha(veil, 0.45f), Skin.alpha(veil, 0f), Shader.TileMode.CLAMP)
+                c.drawRect(0f, minOf(y, to), w, maxOf(y, to), p)
+            }
+            return
+        }
+        val cs = o.optJSONArray("c").list { Skin.color(it as? String, base) }
+        if (cs.size > 1) {
+            // Las mismas cuentas que «linear-gradient» en una web.
+            val a = Math.toRadians(o.optDouble("a", 180.0)); val dx = sin(a).toFloat(); val dy = -cos(a).toFloat(); val l = (abs(w * dx) + abs(h * dy)) / 2
+            p.shader = LinearGradient(w / 2 - dx * l, h / 2 - dy * l, w / 2 + dx * l, h / 2 + dy * l, cs.toIntArray(), FloatArray(cs.size) { it / (cs.size - 1f) }, Shader.TileMode.CLAMP)
+            c.drawRect(0f, 0f, w, h, p)
+        }
+        for (g in o.optJSONArray("luces").list { it as? JSONArray }) {
+            if (g == null || g.length() < 6) continue
+            val col = Skin.color(g.optString(4), Color.WHITE); val f = g.optDouble(5, 0.0).toFloat(); val rx = g.optDouble(2, 0.0).toFloat() * w; val ry = g.optDouble(3, 0.0).toFloat() * h
+            if (rx < 1f || ry < 1f) continue
+            p.shader = RadialGradient(0f, 0f, 1f, FALL.map { Skin.alpha(col, f * it) }.toIntArray(), STEPS, Shader.TileMode.CLAMP)
+                .apply { setLocalMatrix(Matrix().apply { setScale(rx, ry); postTranslate(g.optDouble(0, 0.0).toFloat() * w, g.optDouble(1, 0.0).toFloat() * h) }) }
+            c.drawRect(0f, 0f, w, h, p)
+        }
+        p.shader = null
+        o.optJSONArray("trama")?.let { pattern(c, p, w, h, it.optString(0), Skin.color(it.optString(1), Color.WHITE), it.optDouble(2, 0.3).toFloat()) }
+    }
+
+    /** El dibujo de encima, sobre un papel de 1170 × 540 que llena la pantalla. El azar es siempre el mismo: sale igual en el editor. */
+    private fun pattern(c: Canvas, p: Paint, w: Float, h: Float, kind: String, col: Int, f: Float) {
+        val s = maxOf(w / 1170f, h / 540f); var seed = 7L
+        fun rnd(): Float { seed = seed * 16807 % 2147483647; return (seed / 2147483647.0).toFloat() }
+        c.save(); c.translate((w - 1170 * s) / 2, (h - 540 * s) / 2); c.scale(s, s)
+        when (kind) {
+            "estrellas" -> for (i in 0 until 130) { val x = rnd() * 1170; val y = rnd() * 540; val r = rnd(); p.color = Skin.alpha(col, f * (0.25f + 0.75f * rnd())); c.drawCircle(x, y, 0.7f + r * r * r * 2f, p) }
+            "lunares" -> { p.color = Skin.alpha(col, f); for (j in 0..9) for (i in 0..19) c.drawCircle(i * 62f + (if (j % 2 == 1) 31f else 0f), 8f + j * 58f, 8f, p) }
+            "cuadros" -> { p.color = Skin.alpha(col, f); for (i in 0..26) c.drawRect(i * 45f, 0f, i * 45f + 1.3f, 540f, p); for (j in 0..12) c.drawRect(0f, j * 45f, 1170f, j * 45f + 1.3f, p) }
+            "petalos" -> for (i in 0 until 38) {
+                val x = rnd() * 1170; val y = rnd() * 540; val r = 6f + rnd() * 9f; val a = rnd() * 180f; p.color = Skin.alpha(col, f * (0.25f + 0.75f * rnd()))
+                c.save(); c.translate(x, y); c.rotate(a); c.drawOval(-r, -r * 0.52f, r, r * 0.52f, p); c.restore()
+            }
+        }
+        c.restore()
+    }
+
+    companion object {
+        /** Cómo se apaga una luz del centro al borde: poco a poco, sin que se le vea el final. */
+        private val STEPS = floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)
+        private val FALL = floatArrayOf(1f, 0.72f, 0.36f, 0.1f, 0f)
+        fun of(o: JSONObject?, photos: JSONObject?): Backdrop? {
+            val photo = o?.optString("foto").orEmpty().let { if (it.isEmpty()) "" else photos?.optString(it).orEmpty() }
+            return if (o != null && (photo.isNotEmpty() || (o.optString("foto").isEmpty() && o.optJSONArray("c") != null))) Backdrop(o, photo) else null
+        }
+        private fun <T> JSONArray?.list(f: (Any?) -> T): List<T> = if (this == null) emptyList() else (0 until length()).map { f(opt(it)) }
+    }
+}

@@ -14,7 +14,7 @@ Proyecto personal y 100 % de código abierto (licencia propuesta: GPL‑3.0).
 | Pieza | Qué es | Carpeta |
 |---|---|---|
 | SDM Panel | App del móvil (LineageOS con root): teclas, teclado USB, OBS y servidor del editor | `panel/` |
-| Editor | La página donde se configuran las teclas; la sirve el móvil | `shared/` |
+| Editor | La página donde se configuran las teclas y el aspecto del panel; la sirve el móvil | `shared/` |
 | SDM Escritorio | App opcional del ordenador (Windows, macOS y Linux) | `desktop/` |
 
 > "Stream Deck" es una marca de Elgato. Este es un proyecto personal sin relación con Elgato.

@@ -8,13 +8,20 @@
 <style>
 /* La tecla pone el color; todo lo demás es la mesa, y se queda callada. */
 @font-face { font-family: SDM; src: url(letra.ttf) format("truetype"); font-weight: 400 800; font-stretch: 62% 112%; font-display: block; }
+/* Las otras letras que se pueden poner en las teclas («Personalizar»). Se piden solo si hacen falta. */
+@font-face { font-family: SDM-redonda; src: url(letra-redonda.ttf) format("truetype"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: SDM-futurista; src: url(letra-futurista.ttf) format("truetype"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: SDM-pixel; src: url(letra-pixel.ttf) format("truetype"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: SDM-mano; src: url(letra-mano.ttf) format("truetype"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: SDM-elegante; src: url(letra-elegante.ttf) format("truetype"); font-weight: 100 900; font-display: block; }
 @property --c { syntax: "<color>"; inherits: true; initial-value: #2a2f3a; } /* el color de una tecla: así se enciende poco a poco */
 html { touch-action: manipulation; } /* sin zoom con doble toque */
 :root {
   --bg: #0e1118; --card: #171c28; --card2: #232a3a; --line: #2c3447; --text: #eef1f8; --muted: #9ba5ba;
   --accent: #8ab6ff; --fill: #2f6feb; --tint: rgba(110,165,255,.17); --red: #ff8378; --green: #3ecf7a; --amber: #f2b33d;
-  --deck: #0b0d11; --slot: #171d2c; --shadow: 0 18px 50px rgba(0,0,0,.5); color-scheme: dark;
+  --deck: #0b0d11; --shadow: 0 18px 50px rgba(0,0,0,.5); color-scheme: dark;
   --esq: 0px; /* la curva de las esquinas de la pantalla del móvil: lo que hay en ellas se aparta */
+  --r: 14; --gap: 8; --side: 6; --foot: 8; --letra: SDM; --hole: #171d2c; --plus: #7f93c9; --folder: #1a1f2a; /* el aspecto de las teclas, en dp (wear) */
 }
 @media (prefers-color-scheme: light) {
   :root:not(.app) { /* en el móvil, siempre oscuro, como el panel */
@@ -26,12 +33,13 @@ html { touch-action: manipulation; } /* sin zoom con doble toque */
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
 body { display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 400 15px/1.4 SDM, system-ui, sans-serif; font-synthesis: none; }
-/* En el móvil, editar se nota porque cambia la escena: el panel deja de ocupar la pantalla y queda como una pieza negra apoyada
-   en una mesa azul. En la mesa está todo lo que es editar (las páginas, deshacer, los ajustes); en el panel, las teclas como se
-   verán. El negro es siempre el panel: por eso «Salir», que vuelve a él, también es negro. */
-.app { --mesa: #283c72; --luz: #3b5698; background: var(--mesa); }
-.app body { background: radial-gradient(75% 130% at 50% 0, var(--luz), transparent) var(--mesa); }
-.app header, .app .rail { --muted: #c6d1ee; --card2: rgba(255,255,255,.13); --accent: #dbe6ff; --red: #ffc6bf; }
+/* En el móvil, editar es como ordenar los iconos en iOS: el panel se queda donde estaba, con su fondo, y sus teclas tiemblan.
+   Arriba, donde antes no había nada que tocar, están las páginas y lo demás. */
+.app body { background: var(--deck); }
+.mesa { display: none; }
+.app .mesa { display: block; position: fixed; inset: 0; z-index: -1; }
+.app header { color: var(--text); --muted: rgba(255,255,255,.82); --card2: rgba(255,255,255,.17); --red: #ffc6bf; --accent: #fff; }
+.app.claro header { --text: #1b2030; --bg: #fff; --muted: rgba(27,32,48,.8); --card2: rgba(27,32,48,.1); --red: #b3261e; --accent: #1b2030; }
 .app body *:not(input):not(textarea) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
 input, textarea, select { font: inherit; color: inherit; }
@@ -51,7 +59,7 @@ small { display: block; font-size: 13px; font-weight: 400; line-height: 1.35; co
 header { display: flex; align-items: center; gap: 2px; height: 48px; padding: 0 12px; flex: none; }
 .app header { padding: 0 max(6px, calc(var(--esq) * .42)); }
 .brand, .mode { display: none; }
-.app .mode { display: block; padding: 0 8px 0 6px; font-weight: 650; }
+@media (prefers-reduced-motion: reduce) { .app:not(.looking) .mode { display: block; padding: 0 8px 0 6px; font-weight: 650; } } /* sin animaciones no tiemblan: se dice con palabras */
 .pages { display: flex; align-items: center; align-self: stretch; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 0 3px; }
 .pages::-webkit-scrollbar { display: none; }
 .pages button { flex: none; display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: 18px; font-weight: 600; color: var(--muted); white-space: nowrap; }
@@ -72,48 +80,82 @@ header { display: flex; align-items: center; gap: 2px; height: 48px; padding: 0 
 .tool { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; flex: none; }
 .tool:hover { background: var(--card2); }
 .tool:disabled { opacity: .3; background: none; cursor: default; }
+#lookBtn b { display: none; }
 .go { height: 36px; padding: 0 17px; border-radius: 18px; background: var(--fill); color: #fff; font-weight: 650; flex: none; margin-left: 4px; }
-.app header .go { background: var(--deck); }
 .go:active, .btn:active, .act:active, .chip:active { transform: scale(.97); }
 
 /* ---------- El panel */
 main { flex: 1; min-height: 0; position: relative; }
 .table { touch-action: none; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 0 12px 8px; }
-.app .table { padding: 2px 12px 12px; }
-.deck { position: relative; flex: none; background: var(--deck); border-radius: calc(var(--u) * 22px); }
-.app .deck { box-shadow: 0 0 0 1px rgba(255,255,255,.09), 0 8px 22px rgba(8,14,38,.5); }
-.app .deck.opening { animation: settle .36s cubic-bezier(.2,.8,.2,1); } /* al entrar, el panel se separa de la pantalla */
-@keyframes settle { from { transform: scale(1.06); } }
-.grid { position: absolute; inset: 0; display: grid; gap: calc(var(--u) * 8px); padding: calc(var(--u) * 8px); }
-.deck.infolder { background: #1a1f2a; }
+.app .table { padding: 0 8px 8px; }
+.deck { position: relative; flex: none; border-radius: calc(var(--u) * 22px); }
+.deck.opening { animation: settle .36s cubic-bezier(.2,.8,.2,1); }
+@keyframes settle { from { transform: scale(1.03); } }
+/* La pantalla entera del móvil, con su barra y sus pestañas: en el ordenador y al personalizar. */
+.screen { position: absolute; inset: calc(var(--u) * var(--up, 26) * -1px) 0 calc(var(--u) * -26px); overflow: hidden; border-radius: calc(var(--u) * 30px); box-shadow: 0 0 0 9px #181d28, 0 0 0 10px #3a4256, var(--shadow); color: rgba(255,255,255,.85); }
+.app:not(.looking) .screen { display: none; }
+.screen .up, .screen .down { position: absolute; left: calc(var(--u) * 28px); right: calc(var(--u) * 28px); height: calc(var(--u) * 26px); display: flex; align-items: center; gap: calc(var(--u) * 6px); font-size: calc(var(--u) * 12.5px); font-weight: 550; line-height: 1; white-space: nowrap; }
+.screen .up { top: 0; } .screen .down { bottom: calc(var(--u) * 2px); }
+.screen .up b { margin-left: auto; } .screen .down > span:not(.i) { flex: 1; min-width: 0; overflow: hidden; display: flex; justify-content: center; }
+.screen .dot { width: calc(var(--u) * 8px); height: calc(var(--u) * 8px); border-radius: 50%; background: #3dd68c; } .screen .i { width: calc(var(--u) * 14px); height: calc(var(--u) * 14px); }
+.screen em { flex: none; font-style: normal; font-weight: 650; padding: calc(var(--u) * 4px) calc(var(--u) * 11px); border-radius: calc(var(--u) * 10px); } .screen em.sel { background: #eef1f8; color: #0e1118; }
+.screen.claro { color: rgba(27,32,48,.85); } .screen.claro em.sel { background: #1b2030; color: #fff; } .screen.claro .dot { background: #1d7a50; }
+.fold::after { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.7); } /* lo de detrás de una carpeta abierta */
+.grid { position: absolute; inset: 0; display: grid; gap: calc(var(--u) * var(--gap) * 1px); padding: calc(var(--u) * var(--gap) * 1px); }
+.deck.infolder { background: var(--folder); }
 .key {
-  position: relative; border-radius: calc(var(--u) * 14px); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none;
+  position: relative; border-radius: calc(var(--u) * var(--r) * 1px); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; font-family: var(--letra);
   background: radial-gradient(75% 85% at 50% 42%, rgba(255,255,255,.22), rgba(255,255,255,.155) 20%, rgba(255,255,255,.07) 40%, rgba(255,255,255,.02) 55%, rgba(255,255,255,0) 67%, rgba(0,0,0,.06) 85%, rgba(0,0,0,.2) 118%), var(--c);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.3), inset 0 0 0 1px rgba(255,255,255,.07), 0 calc(var(--u) * 2.5px) 0 rgba(0,0,0,.62), 0 calc(var(--u) * 2.5px) 0 var(--c);
 }
+/* Los otros estilos, como los dibuja DeckView.drawCap */
+.key.plana { background: var(--c); box-shadow: none; }
+.key.cristal { background: linear-gradient(rgba(255,255,255,.24), rgba(255,255,255,.06) 52%, rgba(255,255,255,.02)), linear-gradient(color-mix(in srgb, var(--c) 46%, transparent) 0 0), var(--k); box-shadow: inset 0 calc(var(--u) * 1px) 0 rgba(255,255,255,.34), inset 0 0 0 calc(var(--u) * 1.2px) rgba(255,255,255,.26); }
+.key.neon { background: radial-gradient(62% 70% at 50% 45%, color-mix(in srgb, var(--c) 42%, transparent), color-mix(in srgb, var(--c) 20%, transparent) 50%, transparent), var(--k); box-shadow: inset 0 0 0 calc(var(--u) * 2px) var(--g), 0 0 0 calc(var(--u) * 2px) color-mix(in srgb, var(--g) 29%, transparent), 0 0 0 calc(var(--u) * 3.5px) color-mix(in srgb, var(--g) 11%, transparent); }
+.key.sobria { background: var(--k); box-shadow: none; }
 .key .ic { position: absolute; left: 50%; transform: translate(-50%, -50%); line-height: 1; object-fit: contain; pointer-events: none; }
-.key .num { width: calc(100% - var(--u) * 12px); text-align: center; white-space: pre; overflow: hidden; font-weight: 550; font-variant-numeric: tabular-nums; }
-.key .lb { position: absolute; left: calc(var(--u) * 6px); right: calc(var(--u) * 6px); bottom: calc(var(--u) * 8px - .2em); font-weight: 650; line-height: 1.15; text-align: center; white-space: pre; overflow: hidden; }
+.key .ic svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.key .photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; pointer-events: none; }
+.key .photo + .shade { position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(transparent 40%, rgba(0,0,0,.85)); }
+.key .num { width: calc(100% - var(--u) * var(--side) * 2px); text-align: center; white-space: pre; overflow: hidden; font-weight: 550; font-variant-numeric: tabular-nums; }
+.key .lb { position: absolute; left: calc(var(--u) * var(--side) * 1px); right: calc(var(--u) * var(--side) * 1px); bottom: calc(var(--u) * var(--foot) * 1px - .2em); font-weight: 650; line-height: 1.15; text-align: center; white-space: pre; overflow: hidden; }
 .key .num, .key .lb { text-overflow: ellipsis; }
 .key .lb.mid { bottom: auto; top: 50%; transform: translateY(-50%); }
-.key .vol { position: absolute; inset: 0 0 auto; height: 32%; border-radius: calc(var(--u) * 14px) calc(var(--u) * 14px) 0 0; background: rgba(0,0,0,.5); border-bottom: calc(var(--u) * 3px) solid #fff; pointer-events: none; }
-.key .vol.across { inset: 0 0 0 auto; width: 32%; height: auto; border-radius: 0 calc(var(--u) * 14px) calc(var(--u) * 14px) 0; border: 0; border-left: calc(var(--u) * 3px) solid #fff; }
+.key .vol { --q: calc(var(--u) * var(--r) * 1px); position: absolute; inset: 0 0 auto; height: 32%; border-radius: var(--q) var(--q) 0 0; background: rgba(0,0,0,.5); border-bottom: calc(var(--u) * 3px) solid #fff; pointer-events: none; }
+.key .vol.across { inset: 0 0 0 auto; width: 32%; height: auto; border-radius: 0 var(--q) var(--q) 0; border: 0; border-left: calc(var(--u) * 3px) solid #fff; }
+:is(.neon, .sobria) > .vol { inset: auto 0 0; height: 68%; border-radius: 0 0 var(--q) var(--q); background: color-mix(in srgb, var(--c) 62%, transparent); border: 0; border-top: calc(var(--u) * 3px) solid currentColor; }
+:is(.neon, .sobria) > .vol.across { inset: 0 auto 0 0; width: 68%; border-radius: var(--q) 0 0 var(--q); border: 0; border-right: calc(var(--u) * 3px) solid currentColor; }
 .key.lit .lb { text-shadow: 0 calc(var(--u) * 1px) 0 rgba(0,0,0,.3); }
 .key .minis { position: absolute; left: 50%; transform: translate(-50%, -50%); aspect-ratio: 1; border-radius: 22%; background: rgba(255,255,255,.28); display: grid; grid: repeat(3, 1fr) / repeat(3, 1fr); gap: 5%; padding: 7%; }
 .minis i { border-radius: 26%; background: var(--c); }
+.sobria:not(.lit) .minis { background: color-mix(in srgb, currentColor 14%, transparent); }
 .key .todo { position: absolute; top: calc(var(--u) * 7px); right: calc(var(--u) * 7px); width: calc(var(--u) * 10px); height: calc(var(--u) * 10px); border-radius: 50%; background: #f2b33d; box-shadow: 0 0 0 calc(var(--u) * 2px) rgba(0,0,0,.45); }
 .grid .key { transition: transform .16s cubic-bezier(.2,.8,.2,1); }
 .grid .key:active:not(.lifted) { transform: translateY(calc(var(--u) * 1.5px)); filter: brightness(.9); transition: none; }
 .grid .key.lifted { z-index: 10; cursor: grabbing; transition: none; filter: drop-shadow(0 14px 22px rgba(0,0,0,.6)); }
 .grid .key.editing { outline: calc(var(--u) * 3px) solid #fff; outline-offset: calc(var(--u) * 2px); }
-.slot { border-radius: calc(var(--u) * 14px); background: var(--slot); display: grid; place-items: center; color: #7f93c9; transition: background .15s, color .15s; }
+.slot { border-radius: calc(var(--u) * var(--r) * 1px); background: var(--hole); display: grid; place-items: center; color: var(--plus); }
 .slot .i { width: calc(var(--u) * 22px); height: calc(var(--u) * 22px); }
-.slot:hover { background: #212a40; color: #c6d1ee; }
-.infolder .slot { background: #252c3d; }
-.drop { border-radius: calc(var(--u) * 14px); border: 2px solid #8ab6ff; background: rgba(110,165,255,.22); pointer-events: none; z-index: 5; }
+.slot:hover { box-shadow: inset 0 0 0 1.5px var(--plus); }
+.drop { border-radius: calc(var(--u) * var(--r) * 1px); border: 2px solid #8ab6ff; background: rgba(110,165,255,.22); pointer-events: none; z-index: 5; }
 .drop.bad { border-color: #ff8378; background: rgba(255,90,80,.2); }
 @keyframes shake { 0%,100% { transform: translateX(0) } 25% { transform: translateX(-6px) } 75% { transform: translateX(6px) } }
 .shake { animation: shake .25s 2; }
+/* Cada tecla tiembla a su ritmo. El ángulo depende de su tamaño: así todas las esquinas se mueven lo mismo, poco más de un punto. */
+.app:not(.looking, .covered, .calm) .grid .key:not(.lifted, .shake) { animation: tiembla var(--t) ease-in-out var(--d) infinite alternate; }
+@keyframes tiembla {
+  from { rotate: calc(var(--a) * -1); translate: 0 calc(var(--u) * -.3px); }
+  50% { translate: calc(var(--u) * .3px) calc(var(--u) * .35px); }
+  to { rotate: var(--a); translate: 0 calc(var(--u) * -.3px); }
+}
+/* El «−» de cada tecla, para quitarla. El primer toque pregunta; el segundo la quita. --q: su tamaño, menor si las teclas son pequeñas. */
+.quit { position: absolute; left: calc(var(--q) * -.3); top: calc(var(--q) * -.3); z-index: 2; display: grid; place-items: center; width: var(--q); height: var(--q); border-radius: 14px; background: rgba(236,239,245,.95); color: #1b2030; font: 650 13px/1 SDM; box-shadow: 0 1px 4px rgba(0,0,0,.3); white-space: nowrap; }
+.quit::before { content: ""; position: absolute; inset: calc(var(--q) * -.35); } /* más fácil de acertar con el dedo */
+.quit .i { width: 56%; height: 56%; } .quit svg { stroke-width: 3.6; }
+.asking { z-index: 6; } .asking .quit { width: auto; height: 28px; padding: 0 12px; background: #d92d20; color: #fff; }
+.asking .quit .i { display: none; } .asking .quit::after { content: "Eliminar"; }
+.claro .key:not(.asking) .quit { background: rgba(205,212,226,.96); }
+.looking .quit, .lifted .quit { display: none; }
 .hint { display: none; color: var(--muted); font-size: 14px; text-align: center; text-wrap: balance; }
 /* Página vacía, o el móvil sin conectar: se dice qué hacer, encima del panel. */
 .tip { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
@@ -125,11 +167,11 @@ main { flex: 1; min-height: 0; position: relative; }
 /* ---------- La hoja: a la izquierda, lo que se cambia; a la derecha, cómo. En el móvil ocupa toda la pantalla. */
 .sheet {
   position: fixed; inset: 0; z-index: 20; background: var(--card); display: grid; grid-template: "rail bar" 52px "rail body" minmax(0, 1fr) / 226px minmax(0, 1fr);
-  transform: translateX(100%); visibility: hidden; transition: transform .24s cubic-bezier(.2,.8,.2,1), visibility 0s .24s;
+  transform: translateX(100%); visibility: hidden; pointer-events: none; transition: transform .24s cubic-bezier(.2,.8,.2,1), visibility 0s .24s;
 }
-.sheet.open { transform: none; visibility: visible; transition: transform .24s cubic-bezier(.2,.8,.2,1); }
+.sheet.open { transform: none; visibility: visible; pointer-events: auto; transition: transform .24s cubic-bezier(.2,.8,.2,1); }
 .rail { grid-area: rail; display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; padding: 10px 12px; background: var(--bg); scrollbar-width: none; }
-.app .rail { --m: max(6px, calc(var(--esq) * .3)); background: var(--mesa); padding: var(--m) 12px var(--m) var(--m); }
+.app .rail { --m: max(6px, calc(var(--esq) * .3)); padding: var(--m) 12px var(--m) var(--m); }
 .bar { grid-area: bar; display: flex; align-items: center; gap: 4px; padding: 0 12px 0 16px; min-width: 0; }
 .app .bar { padding-right: max(6px, calc(var(--esq) * .42)); }
 .bar h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -146,12 +188,12 @@ main { flex: 1; min-height: 0; position: relative; }
 .name::placeholder { color: var(--muted); font-weight: 500; }
 .stage { position: relative; flex: 1; min-height: 116px; display: grid; place-items: center; overflow: hidden; border-radius: 16px; background: #07090c; transition: --c .35s ease-out; }
 .stage::before { content: ""; position: absolute; left: 50%; top: 50%; width: 340px; height: 300px; transform: translate(-50%, -50%); background: radial-gradient(closest-side, var(--c), transparent); opacity: .5; }
-.stage .key { cursor: default; }
+.stage .key { cursor: default; } .stage.back::before { opacity: 0; }
 .rail-tools { display: flex; gap: 8px; flex: none; }
 .rail-tools .btn { flex: 1; padding: 0 8px; }
 /* Página: su panel en miniatura */
 .stage .thumb { position: relative; width: 84%; display: grid; gap: 4%; border-radius: 6px; }
-.thumb i { border-radius: 14%; background: var(--slot); } .thumb i.k { background: radial-gradient(75% 85% at 50% 42%, rgba(255,255,255,.2), rgba(255,255,255,0) 62%), var(--c); }
+.thumb i { border-radius: 14%; background: #171d2c; } .thumb i.k { background: radial-gradient(75% 85% at 50% 42%, rgba(255,255,255,.2), rgba(255,255,255,0) 62%), var(--c); }
 /* Ajustes: sus apartados */
 .nav { display: flex; flex-direction: column; gap: 2px; }
 .nav button { display: flex; align-items: center; gap: 11px; min-height: 46px; padding: 0 12px; border-radius: 12px; font-weight: 600; color: var(--muted); text-align: left; }
@@ -267,6 +309,31 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
 .seg .sel { background: var(--card); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,.22); }
 .iconbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; } .iconbar .field { flex: 1 1 170px; width: auto; }
 
+/* ---------- Personalizar: el panel se queda a la vista y se va viendo cada cambio */
+@media not all and (min-width: 1080px) and (min-height: 560px) {
+  .sheet.look { inset: 0 0 0 auto; width: 356px; grid-template: "bar" 52px "body" minmax(0, 1fr) / minmax(0, 1fr); box-shadow: -12px 0 34px rgba(0,0,0,.35); }
+  .looking header { padding-right: 364px; } .looking .table, .app.looking .table { padding: 0 376px 14px 20px; }
+  .looking #lookBtn, .looking #settingsBtn, .looking #doneBtn, .looking .pages .sel .i, .looking .pages .add { display: none; }
+  .looking .grid { pointer-events: none; }
+}
+.sheet.look .rail { display: none; } .sheet.look .sheet-body { padding-top: 8px; } .sheet.look .tabs { gap: 17px; }
+.looking .slot .i { display: none; } .looking.nohole .slot { visibility: hidden; }
+.app.looking body { background: var(--bg); } .app.looking .mesa { display: none; } .app.looking header { --muted: #9ba5ba; --card2: #232a3a; }
+.temas { display: grid; gap: 13px 10px; justify-content: space-between; }
+.tema { font-size: 15.5px; font-weight: 600; line-height: 1.25; color: var(--muted); } .tema:hover { color: var(--text); }
+.tema .pan { position: relative; display: grid; margin-bottom: 6px; border-radius: 11px; } .tema .key { cursor: pointer; }
+.tema.sel { color: var(--text); } .tema.sel .pan, .fondos .sel, .modos .sel .pan { outline: 2.5px solid var(--accent); outline-offset: 2px; }
+.fondos { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 9px; margin-top: 14px; }
+.fondos > * { position: relative; aspect-ratio: 851 / 393; border-radius: 10px; cursor: pointer; } .fondos > * > button:first-child { width: 100%; height: 100%; border-radius: inherit; }
+.fondos .new { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; background: var(--card2); font-size: 13px; font-weight: 600; } .fondos .new .i { width: 18px; height: 18px; }
+.fondos input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.fondos .del { position: absolute; top: -6px; right: -6px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--line); } .fondos .del .i { width: 13px; height: 13px; }
+.modos { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 8px; }
+.modos button { font-size: 13px; font-weight: 600; line-height: 1.2; color: var(--muted); } .modos .sel { color: var(--text); }
+.modos .pan { display: grid; place-items: center; height: 62px; margin-bottom: 6px; border-radius: 12px; } .modos .key { cursor: pointer; }
+.letras { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.letras button { height: 52px; border-radius: 12px; background: var(--card2); font-size: 19px; font-weight: 650; } .letras .sel { background: var(--fill); color: #fff; }
+
 .capture { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px; min-height: 68px; padding: 12px; margin-bottom: 10px; border-radius: 14px; border: 2px dashed var(--line); color: var(--muted); cursor: pointer; text-align: center; }
 .capture:focus { border-color: var(--accent); color: var(--accent); outline: none; }
 .scan { position: fixed; inset: 0; z-index: 60; background: rgba(6,8,12,.95); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px; text-align: center; }
@@ -285,17 +352,17 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
   .brand svg { width: 30px; height: 30px; }
   .pages button { font-size: 15.5px; }
   main { display: grid; grid-template-columns: minmax(0, 1fr) 436px; }
-  .table, .app .table { padding: 34px 40px; justify-content: center; }
+  .table, .app .table { padding: 30px 40px; justify-content: center; }
   .hint { display: block; }
-  .deck { box-shadow: 0 0 0 11px #181d28, 0 0 0 12px #3a4256, var(--shadow); }
+  #lookBtn { display: flex; align-items: center; gap: 8px; width: auto; padding: 0 13px; } #lookBtn b { display: inline; }
   .side { display: block; min-height: 0; overflow-y: auto; padding: 22px 24px 30px; background: var(--card); border-left: 1px solid var(--line); }
   .side h2 { margin-bottom: 14px; }
   .sheet { position: absolute; inset: 0 0 0 auto; width: 436px; border-left: 1px solid var(--line); grid-template: "rail" auto "bar" 56px "body" minmax(0, 1fr) / minmax(0, 1fr); transform: translateX(14px); opacity: 0; transition: transform .18s, opacity .18s, visibility 0s .18s; }
   .sheet.open { opacity: 1; transition: transform .18s, opacity .18s; }
   .rail, .app .rail { background: none; padding: 20px 24px 6px; overflow: visible; }
-  .sheet:not(.full) .rail { display: grid; grid-template: "stage name" 44px "stage tools" 44px / 158px minmax(0, 1fr); gap: 10px; }
+  .sheet:not(.full, .look) .rail { display: grid; grid-template: "stage name" 44px "stage tools" 44px / 158px minmax(0, 1fr); gap: 10px; }
   .stage { grid-area: stage; min-height: 0; } .name { grid-area: name; } .rail-tools { grid-area: tools; }
-  .bar, .app .bar { padding: 0 24px; }
+  .bar, .app .bar { padding: 0 24px; } .sheet.look { grid-template: "bar" 62px "body" minmax(0, 1fr) / minmax(0, 1fr); }
   .sheet-body { padding: 6px 24px 30px; }
   .acts-in { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .find .jump { flex: 1 1 100%; justify-content: space-between; } .find .jump button { height: 34px; padding: 0 9px; }
@@ -312,6 +379,7 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
 @media (max-width: 640px) {
   .sheet { grid-template: "rail" auto "bar" 50px "body" minmax(0, 1fr) / minmax(0, 1fr); }
   .rail { overflow-x: auto; } .stage { flex: none; height: 130px; }
+  .sheet.look { inset: auto 0 0; width: auto; height: 56%; box-shadow: 0 -12px 34px rgba(0,0,0,.35); } .looking header { padding-right: 12px; } .looking .table { padding: 0 14px 58vh; }
   .nav { flex-direction: row; } .nav button { white-space: nowrap; }
   .link .txt { display: none; } .two { grid-template-columns: 1fr; } .two h3 { margin-top: 18px; }
   .find .jump { overflow-x: auto; }
@@ -322,6 +390,7 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
 </style>
 </head>
 <body>
+<div class="mesa" id="mesa"></div>
 <header>
   <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7.5" fill="#1a2030"/><g><rect x="4" y="8.2" width="7" height="7" rx="2" fill="#ff4d4d"/><rect x="12.5" y="8.2" width="7" height="7" rx="2" fill="#8b5cf6"/><rect x="21" y="8.2" width="7" height="7" rx="2" fill="#3b82f6"/><rect x="4" y="16.8" width="7" height="7" rx="2" fill="#14b8a6"/><rect x="12.5" y="16.8" width="7" height="7" rx="2" fill="#f59e0b"/><rect x="21" y="16.8" width="7" height="7" rx="2" fill="#22c55e"/></g></svg>SDM</div>
   <b class="mode">Editando</b>
@@ -329,12 +398,13 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
   <div class="link" id="status" role="status"><i></i><span class="txt"></span></div>
   <button class="tool" id="undo" title="Deshacer" aria-label="Deshacer"></button>
   <button class="tool" id="redo" title="Rehacer" aria-label="Rehacer"></button>
+  <button class="tool" id="lookBtn" title="Personalizar" aria-label="Personalizar"><b>Personalizar</b></button>
   <button class="tool" id="settingsBtn" title="Ajustes" aria-label="Ajustes"></button>
-  <button class="go" id="doneBtn">Salir</button>
+  <button class="go" id="doneBtn">Listo</button>
 </header>
 <main>
   <section class="table" id="table">
-    <div class="deck" id="deck"><div class="grid" id="grid"></div><div class="tip" id="tip" hidden></div></div>
+    <div class="deck" id="deck"><div class="screen" id="screen" aria-hidden="true"></div><div class="grid" id="grid"></div><div class="tip" id="tip" hidden></div></div>
     <p class="hint" id="hint">Toca una tecla para cambiarla. Arrástrala para moverla, también a la pestaña de otra página. Las páginas se ordenan igual: arrastra su pestaña.</p>
   </section>
   <aside class="side" id="side"></aside>
@@ -359,16 +429,21 @@ const UI = {"ellipsis": "<circle cx='12' cy='12' r='1'/><circle cx='19' cy='12' 
   "redo-2": "<path d='m15 14 5-5-5-5'/><path d='M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13'/>",
   "cable": "<path d='M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z'/><path d='M17 21v-2'/><path d='M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10'/><path d='M21 21v-2'/><path d='M3 5V3'/><path d='M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z'/><path d='M7 5V3'/>"};
 // Imagen → PNG del tamaño pedido, o "" si el navegador no puede (Safari devuelve «data:,»: guardarlo dejaría la tecla vacía).
-function toPng(img, w, h) {
+function toPng(img, w, h, type = "image/png", cut = [0, 0, img.width, img.height]) {
   // willReadFrequently: se dibuja en memoria normal y no en la tarjeta gráfica, que es donde falla (y para leerla enseguida es más rápido).
   for (const opt of [{ willReadFrequently: true }, undefined]) {
     const c = document.createElement("canvas"); c.width = w; c.height = h;
     const x = c.getContext("2d", opt); if (!x) continue;
-    x.drawImage(img, 0, 0, w, h);
-    const u = c.toDataURL("image/png"); if (u.length > 100) return u;
+    x.imageSmoothingQuality = "high"; x.drawImage(img, ...(cut[2] ? cut : [0, 0, w, h]), 0, 0, w, h); // un SVG puede no decir cuánto mide
+    const u = c.toDataURL(type, .82); if (u.length > 100) return u;
   }
   return "";
 }
+// Lee una imagen elegida por la persona. null: no es una imagen, o el navegador no la entiende.
+const readImage = f => new Promise(ok => { const img = new Image(), u = URL.createObjectURL(f), end = r => { URL.revokeObjectURL(u); ok(r); }; img.onload = () => end(img.width ? img : null); img.onerror = () => end(null); img.src = u; });
+// Los colores de una imagen, en pequeño: para saber si es opaca y cuál es su color a ojo.
+function pixels(img, w = 24, h = 12, cut = [0, 0, img.width, img.height]) { const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(img, ...cut, 0, 0, w, h); return x.getImageData(0, 0, w, h).data; }
+const isOpaque = img => { const d = pixels(img, 48, 48); for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return false; return img.width * img.height > 9; };
 // Convierte un icono en imagen PNG del color pedido (la tecla lo dibuja como cualquier imagen).
 const drawn = new Map(); // los ya dibujados: al elegir otra vez el mismo, sale al momento
 function iconPng(name, color) {
@@ -538,7 +613,8 @@ function ensureObsHotkey(a) {
 
 // El editor es el mismo en los dos sitios: dentro del móvil (APP) o en el navegador del ordenador, por el cable.
 const APP = /SDMPanel/.test(navigator.userAgent) || location.search.includes("movil");
-if (APP) { const r = document.documentElement; r.classList.add("app"); r.style.setProperty("--esq", (+new URLSearchParams(location.search).get("esquina") || 0) + "px"); }
+if (APP) { const r = document.documentElement, q = new URLSearchParams(location.search), back = q.get("fondo"); r.classList.add("app"); r.style.setProperty("--esq", (+q.get("esquina") || 0) + "px");
+  if (/^[0-9a-f]{6}$/.test(back)) r.style.setProperty("--deck", "#" + back); } // el color del panel: mientras se lee la configuración no hay ningún destello
 const wide = matchMedia("(min-width: 1080px) and (min-height: 560px)"); // hay sitio para el panel y la hoja a la vez
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 let build = "", pendingReload = false;
@@ -570,7 +646,7 @@ function textColorFor(hex) {
 const icon = name => h("span", { class: "i", "aria-hidden": "true", html: `<svg viewBox="0 0 24 24">${UI[name] || ICONS[name][1]}</svg>` });
 const cap = (name, color) => h("span", { class: "cap" + (textColorFor(color) === "#111111" ? " dark" : ""), style: "--c:" + color }, icon(name)); // una tecla pequeña
 const button = (text, onclick, { ic, cls = "btn", off, id } = {}) => h("button", { class: cls, id, disabled: off, onclick }, ic ? icon(ic) : null, text);
-for (const [id, name] of [["undo", "undo-2"], ["redo", "redo-2"], ["settingsBtn", "settings"], ["sheetLeft", "chevron-left"]]) document.getElementById(id).prepend(icon(name));
+for (const [id, name] of [["undo", "undo-2"], ["redo", "redo-2"], ["lookBtn", "palette"], ["settingsBtn", "settings"], ["sheetLeft", "chevron-left"]]) document.getElementById(id).prepend(icon(name));
 
 // ------------------------------------------------------------------ API
 async function api(method, url, body, ms = 30000, more = {}) {
@@ -611,16 +687,18 @@ function normalize(c) {
   if (c.twitch) tidy(c.twitch, { text: ["channel"] });
   if (c.nombres_apps) tidy(c.nombres_apps, { text: Object.keys(c.nombres_apps) });
   const texts = (o, n) => { if (n in o) o[n] = Array.isArray(o[n]) ? o[n].filter(x => typeof x === "string") : []; };
-  texts(c, "mis_iconos");
+  texts(c, "mis_iconos"); tidyLook(c);
   c.pages = c.pages.map(p => isObj(p) ? p : { name: "", keys: [] }); // sin quitarla: las teclas dicen el número de su página
   if (c.pages.every(p => p.folder)) c.pages.push({ name: "Inicio", keys: [] });
   c.pages.forEach((p, i) => {
     tidy(p, { text: ["id", "name", "overflow_of"] }); texts(p, "perfil");
     if ("folder" in p && typeof p.folder !== "boolean") delete p.folder;
+    if ("fondo" in p && !(p.fondo = tidyBack(p.fondo, c.fotos))) delete p.fondo;
     p.keys = Array.isArray(p.keys) ? p.keys.filter(isObj) : [];
     for (const k of p.keys) {
       tidy(k, { text: ["id", "label", "icon", "color", "text_color", "image", "svg"], num: ["pos", "w", "h", "orig_r", "orig_c", "orig_w", "orig_h"] });
       if ("action" in k && !tidyAction(k.action)) delete k.action;
+      if ("lleno" in k && k.lleno !== true) delete k.lleno;
       const int = (n, min) => Number.isInteger(k[n]) && k[n] >= min;
       if (!int("pos", 0)) k.pos = c.cols * c.rows; // fuera: adopt() le busca sitio
       for (const n of ["w", "h", "orig_w", "orig_h"]) if (!int(n, 1)) delete k[n];
@@ -693,9 +771,9 @@ function relink(action, to) {
 // el sitio de cada tecla, por fila y columna (el número cambia con la cuadrícula).
 function pieces(c) {
   const { pages, saved, ...top } = c, keys = new Map();
-  for (const p of pages) for (const { id, pos, w = 1, h: hh = 1, orig_r, orig_c, orig_w, orig_h, icon, image, svg, color, text_color, action, ...rest } of p.keys)
+  for (const p of pages) for (const { id, pos, w = 1, h: hh = 1, orig_r, orig_c, orig_w, orig_h, icon, image, svg, lleno, color, text_color, action, ...rest } of p.keys)
     keys.set(id, { ...rest, place: { page: p.id, r: Math.floor(pos / c.cols), c: pos % c.cols, w, h: hh, orig_r, orig_c, orig_w, orig_h },
-      look: { icon, image, svg, color, text_color }, action: relink(action, n => pages[n - 1] ? pages[n - 1].id : n) });
+      look: { icon, image, svg, lleno, color, text_color }, action: relink(action, n => pages[n - 1] ? pages[n - 1].id : n) });
   return { top, keys, pages: new Map(pages.map(({ keys, ...own }) => [own.id, own])), order: pages.map(p => p.id) };
 }
 // Junta en «cfg» lo de aquí con lo que ha cambiado el otro desde «base». Lo que ha tocado uno solo, como lo ha dejado; lo
@@ -816,7 +894,7 @@ function redrawSheet() {
   const e = document.activeElement;
   stale = !!e && e.matches("select, textarea, input:not([type=checkbox]):not([type=range]):not([type=color]):not([type=file])");
   if (stale) return;
-  if (!isOpen()) drawSide(); else if (sheetMode === "settings") drawSettings(true); else if (sheetMode === "page") drawPage(true); else if (editing) drawKeySheet(true);
+  if (!isOpen()) drawSide(); else if (sheetMode === "settings") drawSettings(true); else if (sheetMode === "page") drawPage(true); else if (sheetMode === "look") drawLook(true); else if (editing) drawKeySheet(true);
 }
 // Arriba, si está guardado y si hay conexión. En el móvil solo se dice lo que no va bien.
 let linked = false, usb = true, savedAt = 0, linkTimer = null;
@@ -866,18 +944,23 @@ function change(fn, tag) {
 }
 // Deshacer: como mucho 200 pasos y ~25 MB (las imágenes pesan: así el editor nunca se queda sin memoria).
 function remember(keepFuture) {
-  naming(cfg, true); const snap = JSON.stringify(cfg); past.push(snap); pastChars += snap.length; if (!keepFuture) future = [];
+  naming(cfg, true); const snap = pack(); past.push(snap); pastChars += snap.length; if (!keepFuture) future = [];
   while (past.length > 1 && (past.length > 200 || pastChars > 25e6)) pastChars -= past.shift().length;
 }
-function undo() { if (!past.length) return; future.push(JSON.stringify(cfg)); const prev = past.pop(); pastChars -= prev.length; restore(prev); toast("Deshecho"); }
+// En esos pasos, de cada foto de fondo solo va su nombre: pesan mucho y no cambian.
+const album = {};
+const pack = () => { if (!cfg.fotos) return JSON.stringify(cfg); const { fotos, ...c } = cfg; Object.assign(album, fotos); return JSON.stringify({ ...c, fotos: Object.keys(fotos) }); };
+const unpack = text => { const c = JSON.parse(text); if (Array.isArray(c.fotos)) c.fotos = Object.fromEntries(c.fotos.map(id => [id, album[id]])); return c; };
+function undo() { if (!past.length) return; future.push(pack()); const prev = past.pop(); pastChars -= prev.length; restore(prev); toast("Deshecho"); }
 function redo() { if (!future.length) return; remember(true); restore(future.pop()); toast("Rehecho"); }
 // Con sitio para verlo todo, la tecla que se estaba cambiando sigue abierta.
 function restore(text) {
   const id = wide.matches && sheetMode === "key" && editing && editing.id, was = sheetMode, on = tab, at = (cfg.pages[page] || {}).id;
-  cfg = JSON.parse(text); lastTag = null; editing = null;
+  cfg = unpack(text); lastTag = null; editing = null;
   const i = cfg.pages.findIndex(p => p.id === at); if (i >= 0) page = i; else if (!cfg.pages[page]) page = firstMain(); // la que se ve sigue siendo la misma
   const k = id && keys().find(x => x.id === id);
-  if (was === "settings" && wide.matches) { render(); drawSettings(true); }
+  if (was === "look") { render(); drawLook(true); }
+  else if (was === "settings" && wide.matches) { render(); drawSettings(true); }
   else { shut(true); if (k && !isBlank(k)) { openKey(k); tab = on; drawKeySheet(); } else render(); }
   save();
 }
@@ -942,16 +1025,155 @@ function deleteKey(k) {
   });
 }
 
+// ------------------------------------------------------------------ El aspecto
+// Lo que se elige en «Personalizar». El panel lo dibuja con estas mismas cuentas (Skin.kt): lo que se ve aquí es lo que sale en
+// el móvil. Si se cambia algo aquí, allí también.
+const BG = "#0b0d11", PANEL = "#1a1f2a", WHITE = "#ffffff", BLACK = "#000000";
+const hexOk = c => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
+const rgb = c => { const n = parseInt(c.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const rgba = (c, a) => `rgba(${rgb(c).join(",")},${+a.toFixed(3)})`;
+const mix = (a, b, t) => { const y = rgb(b); return "#" + rgb(a).map((v, i) => Math.trunc(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join(""); };
+const luma = c => { const [r, g, b] = rgb(c); return .299 * r + .587 * g + .114 * b; };
+// El mismo color, aclarado (raise) u oscurecido (lower) lo justo para llegar a esa luz.
+const raise = (c, to) => { const l = luma(c); return l < to ? mix(c, WHITE, (to - l) / (255 - l)) : c; };
+const lower = (c, to) => { const l = luma(c); return l > to ? mix(c, BLACK, 1 - to / l) : c; };
+// En pastel, los grises se quedan casi blancos: como los demás, pero sin color, parecerían apagados.
+const pastel = c => { const v = rgb(c); return raise(c, 205 + 30 * (1 - Math.min(1, (Math.max(...v) - Math.min(...v)) / 90))); };
+// La tapa de una tecla sobria: algo más clara que el fondo; si es un fondo a media luz, más oscura, para que se lea lo de encima.
+const plainCap = base => luma(base) < 64 ? mix(base, WHITE, .09) : mix(base, BLACK, .5);
+// Lo que se puede elegir: valor y nombre. «» es lo de siempre, y no se guarda.
+const LOOKS = {
+  estilo: [["", "Relieve"], ["plana", "Lisas"], ["cristal", "Cristal"], ["neon", "Neón"], ["sobria", "Sobrias"]],
+  forma: [["recta", "Rectas"], ["", "Normales"], ["suave", "Suaves"], ["redonda", "Redondas"]],
+  separacion: [["junta", "Juntas"], ["", "Normal"], ["amplia", "Separadas"]],
+  colores: [["", "Vivos"], ["pastel", "Pastel"], ["oscuros", "Oscuros"], ["uno", "Uno solo"]],
+  letra: [["", "Normal"], ["redonda", "Redonda"], ["futurista", "Futurista"], ["pixel", "Píxel"], ["mano", "A mano"], ["elegante", "Elegante"]],
+  nombres: [["pequenos", "Pequeños"], ["", "Normales"], ["grandes", "Grandes"], ["no", "Sin nombres"]],
+};
+function skinOf(a = {}) {
+  const r = { recta: 4, suave: 22, redonda: 30 }[a.forma] || 14, curve = Math.max(0, r - 14), one = hexOk(a.color) ? a.color : "#3E63DD";
+  const tone = { pastel, oscuros: c => mix(c, "#12151d", .45), uno: () => one }[a.colores] || (c => c);
+  return { style: a.estilo || "", r, gap: { junta: 3, amplia: 14 }[a.separacion] || 8, side: 6 + curve * .22, foot: 8 + curve * .1, font: a.letra ? "SDM-" + a.letra : "SDM",
+    names: a.nombres === "no" ? 0 : { pequenos: .82, grandes: 1.25 }[a.nombres] || 1,
+    // Los colores de una tecla: su tapa, lo escrito, el icono, la luz del borde y lo que lleva debajo. «base»: lo que hay detrás de ella.
+    tint(color, text, base) {
+      const c = tone(hexOk(color) ? color : BLANK), deep = mix(c, BLACK, .72), light = luma(base) > 150;
+      if (a.estilo === "cristal") { const i = luma(mix(base, c, .5)) > 150 ? deep : WHITE; return { fill: c, ink: i, icon: i, glow: c, under: light ? "rgba(255,255,255,.2)" : "rgba(0,0,0,.2)" }; }
+      if (a.estilo === "neon") { const g = raise(c, 150); return { fill: c, ink: mix(g, WHITE, .78), icon: mix(g, WHITE, .2), glow: g, under: "rgba(10,13,20,.88)" }; }
+      if (a.estilo === "sobria") return light ? { fill: c, ink: "#1b2030", icon: lower(c, 110), glow: c, under: "rgba(255,255,255,.72)" } : { fill: c, ink: "#e9edf6", icon: raise(c, 150), glow: c, under: plainCap(base) };
+      const i = { pastel: deep, oscuros: mix(c, WHITE, .82), uno: luma(c) > 150 ? "#111111" : WHITE }[a.colores] || (hexOk(text) ? text : WHITE);
+      return { fill: c, ink: i, icon: i, glow: c, under: "" };
+    } };
+}
+// Un fondo: degradado («c», con el ángulo «a»), luces (x, y, ancho, alto, color, fuerza) y dibujo («trama»); o una foto («foto» es su
+// nombre en «fotos»), con el «velo» que la oscurece. «b» es su color a ojo: con él se decide si lo de encima va en claro o en oscuro.
+const BACKS = [
+  { id: "medianoche", n: "Medianoche", c: ["#0a0f2c", "#1c1850", "#0c1030"], a: 160, luces: [[.2, .1, .6, .9, "#5b5bff", .4], [.86, .9, .6, .9, "#7a2cff", .32]], trama: ["estrellas", "#ffffff", .85], b: "#221d60" },
+  { id: "aurora", n: "Aurora", c: ["#050d18", "#0a2130", "#0a1322"], a: 180, luces: [[.24, 0, .6, .8, "#19e6a0", .4], [.6, -.05, .5, .85, "#2aa8ff", .34], [.92, .2, .5, .8, "#9a4dff", .36]], b: "#132e43" },
+  { id: "sakura", n: "Sakura", c: ["#5a2342", "#8a3d63", "#4a1d3b"], a: 150, luces: [[.82, .08, .6, .95, "#ffb3cf", .42], [.08, .95, .6, .85, "#ff6fa3", .3]], trama: ["petalos", "#ffd3e2", .5], b: "#884164" },
+  { id: "neon", n: "Neón", c: ["#0b0618", "#170a30"], a: 180, luces: [[.14, .95, .6, .85, "#ff2fb3", .36], [.86, .05, .6, .85, "#18d7ff", .32]], trama: ["cuadros", "#b26bff", .17], b: "#201639" },
+  { id: "algodon", n: "Algodón de azúcar", c: ["#ffd3e6", "#e4d8ff", "#c9e6ff"], a: 118, luces: [[.12, .1, .5, .8, "#ffffff", .5]], trama: ["lunares", "#ffffff", .32], b: "#e5ddfb" },
+  { id: "atardecer", n: "Atardecer", c: ["#22103d", "#7a2458", "#c04a3c"], a: 172, luces: [[.5, 1.08, .75, .75, "#ffb35c", .5]], b: "#7e314f" },
+  { id: "bosque", n: "Bosque", c: ["#0b1d17", "#17402d", "#0a1b15"], a: 155, luces: [[.2, 0, .6, .9, "#a6e27f", .26], [.92, 1, .6, .9, "#2fbf8f", .24]], b: "#1a402d" },
+  { id: "oceano", n: "Océano", c: ["#031b29", "#07577a", "#042a42"], a: 172, luces: [[.5, -.05, .75, .85, "#5fe0ff", .34]], b: "#0c4d6a" },
+  { id: "rubi", n: "Rubí", c: ["#12060a", "#3f0b18", "#14060b"], a: 140, luces: [[.78, .12, .6, .9, "#ff3b55", .38]], b: "#400d19" },
+  { id: "arcade", n: "Arcade", c: ["#1b1147", "#120b33"], a: 180, trama: ["lunares", "#6d5cff", .24], b: "#180f40" },
+  { id: "grafito", n: "Grafito", c: ["#262a32", "#14161b"], a: 168, luces: [[.5, -.1, .85, .9, "#ffffff", .08]], b: "#20232a" },
+  { id: "lavanda", n: "Lavanda", c: ["#d6c9ff", "#efdcff"], a: 150, luces: [[.85, .1, .5, .8, "#ffffff", .45]], trama: ["petalos", "#ffffff", .5], b: "#e4d6ff" },
+  { id: "nieve", n: "Nieve", c: ["#f3f5fa", "#d9e0ec"], a: 170, luces: [[.2, 0, .6, .9, "#ffffff", .8]], b: "#e8ecf4" },
+  { id: "cuaderno", n: "Cuaderno", c: ["#fbf7ea"], trama: ["cuadros", "#8fb4dc", .42], b: "#f8f5ea" },
+];
+const THEMES = [
+  ["Clásico", {}], ["Medianoche", { fondo: "medianoche", estilo: "cristal" }], ["Sakura", { fondo: "sakura", estilo: "cristal", forma: "suave", letra: "redonda" }],
+  ["Neón", { fondo: "neon", estilo: "neon", letra: "futurista" }], ["Algodón", { fondo: "algodon", estilo: "plana", colores: "pastel", forma: "redonda", letra: "redonda" }],
+  ["Aurora", { fondo: "aurora", estilo: "cristal", forma: "suave" }], ["Atardecer", { fondo: "atardecer", estilo: "cristal", forma: "suave" }],
+  ["Bosque", { fondo: "bosque", estilo: "sobria", letra: "elegante" }], ["Océano", { fondo: "oceano", forma: "suave" }], ["Rubí", { fondo: "rubi", estilo: "sobria", forma: "suave" }],
+  ["Arcade", { fondo: "arcade", estilo: "plana", forma: "recta", separacion: "junta", letra: "pixel", nombres: "grandes" }], ["Grafito", { fondo: "grafito", estilo: "sobria" }],
+  ["Nieve", { fondo: "nieve", estilo: "sobria", forma: "suave" }], ["Cuaderno", { fondo: "cuaderno", estilo: "plana", colores: "pastel", letra: "mano", nombres: "grandes" }],
+].map(([n, a]) => { const f = BACKS.find(x => x.id === a.fondo); return { n, a: f ? { ...a, fondo: plainBack(f) } : a }; });
+function plainBack({ n, ...f }) { return f; } // como se guarda: sin su nombre
+const isLight = f => !!f && luma(f.b) > 150;
+const backdropOf = i => (cfg.pages[i] || {}).fondo || (cfg.aspecto || {}).fondo || null;
+const folderTone = () => { const f = (cfg.aspecto || {}).fondo; return f ? mix(f.b, WHITE, isLight(f) ? .5 : .1) : PANEL; };
+// El azar es siempre el mismo (y el de Skin.kt): las estrellas salen en el mismo sitio aquí y en el móvil.
+const patterns = new Map();
+function pattern([kind, color, force]) {
+  const id = kind + color + force; if (patterns.has(id)) return patterns.get(id);
+  let seed = 7, out = ""; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, n = v => +v.toFixed(2), o = v => ` fill-opacity="${n(force * v)}"`;
+  if (kind === "estrellas") for (let i = 0; i < 130; i++) { const x = rnd() * 1170, y = rnd() * 540, r = rnd(); out += `<circle cx="${n(x)}" cy="${n(y)}" r="${n(.7 + r * r * r * 2)}"${o(.25 + .75 * rnd())}/>`; }
+  if (kind === "lunares") for (let j = 0; j < 10; j++) for (let i = 0; i < 20; i++) out += `<circle cx="${i * 62 + (j % 2 ? 31 : 0)}" cy="${8 + j * 58}" r="8"${o(1)}/>`;
+  if (kind === "cuadros") { for (let i = 0; i < 27; i++) out += `<path d="M${i * 45} 0h1.3v540h-1.3z"${o(1)}/>`; for (let j = 0; j < 13; j++) out += `<path d="M0 ${j * 45}h1170v1.3H0z"${o(1)}/>`; }
+  if (kind === "petalos") for (let i = 0; i < 38; i++) { const x = rnd() * 1170, y = rnd() * 540, r = 6 + rnd() * 9, a = rnd() * 180; out += `<ellipse transform="translate(${n(x)} ${n(y)}) rotate(${n(a)})" rx="${n(r)}" ry="${n(r * .52)}"${o(.25 + .75 * rnd())}/>`; }
+  const css = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1170 540" fill="${color}">${out}</svg>`)}") center / cover no-repeat`;
+  patterns.set(id, css); return css;
+}
+const FALL = [[0, 1], [25, .72], [50, .36], [75, .1], [100, 0]];
+// Las fotos, como dirección corta: así no se vuelven a leer en cada cambio.
+const photoUrls = new Map();
+function photoUrl(data) {
+  if (!photoUrls.has(data)) { const [head, body] = data.split(","), bin = atob(body); photoUrls.set(data, URL.createObjectURL(new Blob([Uint8Array.from(bin, c => c.charCodeAt(0))], { type: head.slice(5).split(";")[0] }))); }
+  return photoUrls.get(data);
+}
+function backCss(f) { // el «background» de un fondo
+  if (!f) return BG;
+  if (f.foto) { const v = c => rgba(isLight(f) ? WHITE : BLACK, c), dark = rgba(BLACK, f.velo || 0);
+    return `linear-gradient(${v(.45)}, ${v(0)} 13%, ${v(0)} 87%, ${v(.45)}), linear-gradient(${dark} 0 0), url("${photoUrl(cfg.fotos[f.foto])}") center / cover no-repeat ${f.b}`; }
+  const lights = (f.luces || []).map(([x, y, w, hh, c, o]) => `radial-gradient(${w * 100}% ${hh * 100}% at ${x * 100}% ${y * 100}%, ${FALL.map(([at, k]) => rgba(c, o * k) + ` ${at}%`).join(", ")})`).reverse();
+  return [...(f.trama ? [pattern(f.trama)] : []), ...lights, f.c.length > 1 ? `linear-gradient(${f.a ?? 180}deg, ${f.c.join(", ")})` : f.c[0]].join(", ");
+}
+// Lo que no se entiende se quita: el editor y el panel solo reciben aspectos que saben dibujar.
+function tidyBack(f, fotos) {
+  if (!isObj(f) || !hexOk(f.b)) return;
+  const num = (v, min, max, def) => Number.isFinite(v) ? Math.min(Math.max(v, min), max) : def, text = typeof f.id === "string" ? { id: f.id } : {};
+  if (typeof f.foto === "string" && f.foto) return isObj(fotos) && fotos[f.foto] ? { ...text, foto: f.foto, velo: num(f.velo, 0, .8, 0), b: f.b } : undefined;
+  if (!Array.isArray(f.c) || !f.c.length || f.c.length > 6 || !f.c.every(hexOk)) return;
+  const luces = (Array.isArray(f.luces) ? f.luces : []).filter(l => Array.isArray(l) && l.length === 6 && hexOk(l[4]) && [0, 1, 2, 3, 5].every(i => Number.isFinite(l[i])) && l[2] > 0 && l[3] > 0).slice(0, 6);
+  const t = Array.isArray(f.trama) && ["estrellas", "lunares", "cuadros", "petalos"].includes(f.trama[0]) && hexOk(f.trama[1]) ? [f.trama[0], f.trama[1], num(f.trama[2], 0, 1, .3)] : null;
+  return { ...text, c: f.c, ...(f.a === undefined ? {} : { a: num(f.a, 0, 360, 180) }), ...(luces.length ? { luces } : {}), ...(t ? { trama: t } : {}), b: f.b };
+}
+function tidyLook(c) {
+  if ("fotos" in c) { c.fotos = isObj(c.fotos) ? Object.fromEntries(Object.entries(c.fotos).filter(([, v]) => /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v))) : {}; if (!Object.keys(c.fotos).length) delete c.fotos; }
+  if (!("aspecto" in c)) return; const a = isObj(c.aspecto) ? c.aspecto : {};
+  for (const n of Object.keys(LOOKS)) if (n in a && (!a[n] || !LOOKS[n].some(x => x[0] === a[n]))) delete a[n];
+  if ("fondo" in a && !(a.fondo = tidyBack(a.fondo, c.fotos))) delete a.fondo;
+  if ("color" in a && !hexOk(a.color)) delete a.color;
+  if (a.huecos !== false) delete a.huecos;
+  if (Object.keys(a).length) c.aspecto = a; else delete c.aspecto;
+}
+// Se pone el aspecto: lo leen las teclas (sk, ground) y la hoja de estilos.
+let sk = skinOf(), ground = BG; const asked = new Set(["SDM"]);
+const framed = () => !APP || sheetMode === "look"; // se ve la pantalla entera del móvil, y no solo sus teclas
+function wear() {
+  const inside = isFolderPage(page), f = backdropOf(rootOf(page)), light = isLight(inside ? { b: folderTone() } : f), root = document.documentElement, set = (n, v) => root.style.setProperty(n, v);
+  sk = skinOf(cfg.aspecto); ground = inside ? folderTone() : f ? f.b : BG;
+  for (const [n, v] of [["--r", sk.r], ["--gap", sk.gap], ["--side", sk.side], ["--foot", sk.foot], ["--letra", sk.font], ["--folder", folderTone()], ["--deck", f ? f.b : BG],
+    ["--hole", ground === PANEL ? "#252c3d" : ground === BG ? "#171d2c" : light ? "rgba(255,255,255,.42)" : "rgba(255,255,255,.1)"], ["--plus", ground === PANEL || ground === BG ? "#7f93c9" : light ? "rgba(27,32,48,.62)" : "rgba(255,255,255,.66)"]]) set(n, v);
+  root.classList.toggle("claro", !inside && isLight(f) && !framed()); root.classList.toggle("nohole", (cfg.aspecto || {}).huecos === false);
+  if (!asked.has(sk.font) && document.fonts) { const n = sk.font; asked.add(n); document.fonts.load(`650 16px ${n}`).catch(() => {}).then(() => { long.clear(); if (sk.font === n) { render(); redrawSheet(); } }); } // al llegar la letra, los nombres se miden otra vez
+  drawBack(f);
+}
+// Detrás de las teclas, el fondo: en el móvil llena la pantalla; en el ordenador y al personalizar, la del móvil en pequeño.
+let backNow = "";
+function drawBack(f = backdropOf(rootOf(page))) {
+  const el = framed() ? $("#screen") : $("#mesa"), css = backCss(f), id = el.id + css, inside = isFolderPage(page);
+  if (id !== backNow) { backNow = id; el.style.background = css; } // solo si cambia: las fotos cuestan
+  el.classList.toggle("fold", inside); if (!framed()) return;
+  el.classList.toggle("claro", isLight(f));
+  const main = cfg.pages.map((p, i) => i).filter(i => !isFolderPage(i)), at = rootOf(page);
+  el.replaceChildren(...(cfg.barra === false ? [] : [h("div", { class: "up" }, h("i", { class: "dot" }), "OBS conectado", h("b", {}, hhmm()))]),
+    h("div", { class: "down" }, icon("pencil"), h("b", {}, "Editar"), h("span", {}, main.length > 1 ? main.map(i => h("em", { class: i === at ? "sel" : "" }, cfg.pages[i].name || `Página ${i + 1}`)) : null), h("i", { class: "dot" })));
+}
+
 // ------------------------------------------------------------------ Dibujo
 // La pantalla del móvil, en dp (la de verdad, cuando el editor está abierto en él) y lo que mide aquí cada cosa.
 const P = { w: 851, h: 393 }, geo = { u: 1, cw: 100, ch: 100, g: 8 }; let deckCss = "";
 function fitDeck() {
   if (APP) { if (P.w !== innerWidth) P.h = 0; P.w = innerWidth; P.h = Math.max(P.h, innerHeight); } // con el teclado abierto mide menos: no cuenta
   const t = $("#table"), s = getComputedStyle(t), n = x => parseFloat(s[x]) || 0, hint = $("#hint").offsetHeight;
-  const ph = P.h - 26 - (cfg.barra === false ? 0 : 26); // lo que dejan la barra de OBS y las pestañas
-  const u = Math.max(.2, Math.min((t.clientWidth - n("paddingLeft") - n("paddingRight")) / P.w, (t.clientHeight - n("paddingTop") - n("paddingBottom") - (hint && hint + n("rowGap"))) / ph, 1.7));
-  Object.assign(geo, { u, g: 8 * u, cw: (P.w * u - 8 * u * (cols() + 1)) / cols(), ch: (ph * u - 8 * u * (rows() + 1)) / rows() });
-  const css = `--u:${u};width:${P.w * u}px;height:${ph * u}px`; if (css !== deckCss) $("#deck").style.cssText = deckCss = css;
+  const up = cfg.barra === false ? 0 : 26, ph = P.h - 26 - up, tall = framed() ? P.h : ph; // las teclas ocupan lo que dejan la barra de OBS y las pestañas
+  const u = Math.max(.2, Math.min((t.clientWidth - n("paddingLeft") - n("paddingRight")) / P.w, (t.clientHeight - n("paddingTop") - n("paddingBottom") - (hint && hint + n("rowGap"))) / tall, 1.7)), g = sk.gap * u;
+  Object.assign(geo, { u, g, cw: (P.w * u - g * (cols() + 1)) / cols(), ch: (ph * u - g * (rows() + 1)) / rows() });
+  const css = `--u:${u};--up:${up};--q:${Math.min(23, Math.max(13, Math.min(geo.cw, geo.ch) * .26))}px;width:${P.w * u}px;height:${ph * u}px${framed() ? `;margin:${up * u}px 0 ${26 * u}px` : ""}`; if (css !== deckCss) $("#deck").style.cssText = deckCss = css;
 }
 const keySize = k => [(k.w || 1) * geo.cw + ((k.w || 1) - 1) * geo.g, (k.h || 1) * geo.ch + ((k.h || 1) - 1) * geo.g];
 const two = n => String(n).padStart(2, "0"), hhmm = () => { const d = new Date(); return two(d.getHours()) + ":" + two(d.getMinutes()); };
@@ -964,20 +1186,25 @@ function shows(a) {
   if (a.type === "timer") { const s = a.mode === "stopwatch" ? 0 : Math.max(0, Math.round(a.seconds || 300)); return (s >= 3600 ? Math.floor(s / 3600) + ":" + two(Math.floor(s / 60) % 60) : Math.floor(s / 60)) + ":" + two(s % 60); }
   return null;
 }
-// Una tecla como se ve en el móvil: las mismas medidas que en DeckView. w y hh, su tamaño; u, lo que mide aquí 1 dp de allí.
-function face(k, w, hh, u) {
-  const c = k.color || BLANK, ink = k.text_color || "#FFFFFF" /* como el móvil */, e = h("div", { class: "key" + (textColorFor(ink) === "#111111" ? " lit" : "") });
-  e.style.setProperty("--c", c); e.style.setProperty("--u", u); e.style.color = ink;
-  const size = Math.min(Math.max(Math.min(w, hh) * .15, 10 * u), 22 * u), label = linesOf(k.label || "", (w - 12 * u) / size);
-  const tight = (s, size) => measure(s) * size > (w - 12 * u) * .98; // solo lo que no cabe se mide después en la página (cuesta más)
-  const free = hh - size * 1.15 * label.length, ar = Math.max(Math.min(free, w) * .5, 12 * u), own = shows(k.action), fp = folderOf(k), top = `top:${free / 2}px;`;
-  if (own !== null) e.append(h("div", { class: "ic num", "data-min": tight(own, ar) ? 10 * u : null, style: `${top}font-size:${ar}px` }, own));
-  else if (k.image) e.append(h("img", { class: "ic", src: k.image, alt: "", draggable: "false", style: `${top}width:${ar * 1.5}px;height:${ar * 1.5}px` }));
-  else if (k.icon) e.append(h("div", { class: "ic", style: `${top}font-size:${ar}px` }, k.icon));
+// Una tecla como se ve en el móvil: las mismas medidas que en DeckView. w y hh, su tamaño; u, lo que mide aquí 1 dp de allí; s, el
+// aspecto; base, el color que hay detrás.
+function face(k, w, hh, u, s = sk, base = ground) {
+  const own = shows(k.action), fp = folderOf(k), photo = !!k.lleno && !!k.image && !k.svg, t = s.tint(k.color, k.text_color, base), ink = photo ? WHITE : t.ink;
+  const e = h("div", { class: "key" + (s.style ? " " + s.style : "") + (luma(ink) > 150 ? " lit" : ""), style: `--c:${t.fill};--g:${t.glow};--k:${t.under || "none"};--u:${u};color:${ink}` });
+  const bare = !s.names && (own !== null || k.image || k.icon || fp); // «sin nombres»: se siguen viendo en las que no tienen otra cosa
+  const room = w - 2 * s.side * u, size = Math.min(Math.max(Math.min(w, hh) * .15, 10 * u), 22 * u) * (s.names || 1), label = bare ? [] : linesOf(k.label || "", room / size, s.font);
+  const tight = (x, size) => measure(x, s.font) * size > room * .98; // solo lo que no cabe se mide después en la página (cuesta más)
+  const free = hh - size * 1.15 * label.length, ar = Math.max(Math.min(free, w) * .5, 12 * u), top = `top:${free / 2}px;`, side = `width:${ar * 1.5}px;height:${ar * 1.5}px;`, tone = `color:${photo ? ink : t.icon};`;
+  if (photo) e.append(h("img", { class: "photo", src: k.image, alt: "", draggable: "false" }), label.length || own !== null ? h("i", { class: "shade" }) : "");
+  if (own !== null) e.append(h("div", { class: "ic num", "data-min": tight(own, ar) ? 10 * u : null, style: `${top}${tone}font-size:${ar}px` }, own));
+  else if (photo) ; // ya está
+  else if (k.image && ICONS[k.svg]) e.append(h("div", { class: "ic", style: top + side + tone, html: `<svg viewBox="0 0 24 24">${ICONS[k.svg][1]}</svg>` }));
+  else if (k.image) e.append(h("img", { class: "ic", src: k.image, alt: "", draggable: "false", style: top + side }));
+  else if (k.icon) e.append(h("div", { class: "ic", style: `${top}${tone}font-size:${ar}px` }, k.icon));
   else if (fp) e.append(h("div", { class: "minis", style: `${top}width:${Math.min(w * .62, free * .78)}px` }, fp.keys.slice().sort((a, b) => a.pos - b.pos).slice(0, 9)
-    .map(x => { const i = h("i", {}); i.style.setProperty("--c", x.color || BLANK); return i; })));
+    .map(x => { const i = h("i", {}); i.style.setProperty("--c", s.tint(x.color, x.text_color, base).fill); return i; })));
   if (k.action && k.action.type === "obs" && k.action.request === "VolumeSlider") e.append(h("div", { class: "vol" + (w > hh * 1.3 ? " across" : "") }));
-  if (label.length) e.append(h("div", { class: "lb" + (e.firstChild ? "" : " mid"), "data-min": label.some(s => tight(s, size)) ? 8 * u : null, style: `font-size:${size}px` }, label.join("\n")));
+  if (label.length) e.append(h("div", { class: "lb" + (e.firstChild ? "" : " mid"), "data-min": label.some(x => tight(x, size)) ? 8 * u : null, style: `font-size:${size}px` }, label.join("\n")));
   return e;
 }
 // Un nombre largo se estrecha antes que encogerse: se lee mejor. (Igual que DeckView.fitSize.)
@@ -991,11 +1218,11 @@ function fitText(root) {
 }
 // El nombre, en una o dos líneas: el que es demasiado largo para una se parte por el espacio que mejor lo reparte.
 const ruler = document.createElement("canvas").getContext("2d"), long = new Map();
-const measure = s => { if (!long.has(s)) { if (long.size > 600) long.clear(); ruler.font = "650 100px SDM"; long.set(s, ruler.measureText(s).width / 100); } return long.get(s); };
-function linesOf(label, room) { // «room»: lo que cabe a lo ancho, en tamaños de letra
-  const ls = label.split("\n").slice(0, 2).filter(Boolean); if (ls.length !== 1 || measure(ls[0]) <= room * 1.3) return ls;
+const measure = (s, font) => { const id = font + s; if (!long.has(id)) { if (long.size > 600) long.clear(); ruler.font = "650 100px " + font; long.set(id, ruler.measureText(s).width / 100); } return long.get(id); };
+function linesOf(label, room, font) { // «room»: lo que cabe a lo ancho, en tamaños de letra
+  const ls = label.split("\n").slice(0, 2).filter(Boolean); if (ls.length !== 1 || measure(ls[0], font) <= room * 1.3) return ls;
   const w = ls[0].split(" "); let best = ls, min = Infinity;
-  for (let i = 1; i < w.length; i++) { const two = [w.slice(0, i).join(" "), w.slice(i).join(" ")], m = Math.max(measure(two[0]), measure(two[1])); if (m < min) { min = m; best = two; } }
+  for (let i = 1; i < w.length; i++) { const two = [w.slice(0, i).join(" "), w.slice(i).join(" ")], m = Math.max(measure(two[0], font), measure(two[1], font)); if (m < min) { min = m; best = two; } }
   return best;
 }
 function keyEl(k) {
@@ -1005,15 +1232,51 @@ function keyEl(k) {
   el.style.gridRow = `${Math.floor(k.pos / cols()) + 1} / span ${k.h || 1}`;
   if (lack && k !== editing) el.append(h("i", { class: "todo", title: lack }));
   if (k === editing) el.classList.add("editing");
+  if (APP) el.append(quitButton(k, el));
   el.addEventListener("pointerdown", e => startDrag(e, k, el));
   el.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); openKey(k); } });
   if (folderOf(k)) el.addEventListener("dblclick", () => { if (keys().includes(k) && folderOf(k)) openFolderEditor(k); });
   return el;
 }
+// Cuánto gira y a qué ritmo tiembla cada tecla. El retraso sale del reloj: al volver a dibujarla sigue por donde iba.
+function tremble(el, k) {
+  const [w, hh] = keySize(k), s = .15 + (k.pos * 7 % 5) * .009, t = performance.now() / 1000 + k.pos * .37;
+  el.style.setProperty("--a", (1.25 * geo.u / Math.hypot(w / 2, hh / 2)).toFixed(4) + "rad"); el.style.setProperty("--t", s + "s"); el.style.setProperty("--d", (-(t % (2 * s))).toFixed(3) + "s");
+}
+// Si se queda abierto sin que nadie lo toque, a los tres minutos dejan de temblar: el móvil descansa. Al tocar, siguen.
+let calm = 0;
+function awake() { document.documentElement.classList.remove("calm"); clearTimeout(calm); calm = setTimeout(() => document.documentElement.classList.add("calm"), 180000); }
+if (APP) { awake(); addEventListener("pointerdown", awake, true); }
+// El «−» de una tecla. El primer toque pregunta y el segundo la quita (y se puede deshacer).
+// El dedo es ancho, y el navegador elige el «−» aunque solo esté cerca: cuenta dónde se ha tocado de verdad (aimed: en él; beside: al lado).
+let aimed = false, beside = null;
+addEventListener("pointerdown", () => { aimed = false; beside = null; }, true);
+function quitButton(k, el) {
+  tremble(el, k);
+  const b = h("button", { class: "quit", "aria-label": "Eliminar " + (k.label || "la tecla") }, icon("minus"));
+  b.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return; const z = b.getBoundingClientRect(), m = z.height * .35, { clientX: x, clientY: y } = e;
+    aimed = x > z.left - m && x < z.right + m && y > z.top - m && y < z.bottom + m;
+    if (!aimed) beside = document.elementsFromPoint(x, y).find(t => t.parentNode === $("#grid")) || el;
+    if (aimed || beside !== el) e.stopPropagation(); if (beside && beside !== el && beside.matches(".key")) beside.dispatchEvent(new PointerEvent("pointerdown", e));
+  });
+  b.addEventListener("keydown", e => e.stopPropagation());
+  b.addEventListener("click", e => {
+    e.stopPropagation(); if (e.detail && !aimed) { if (beside && beside.matches(".slot")) beside.click(); return; }
+    const was = $(".asking", $("#grid")); if (was) was.classList.remove("asking");
+    if (was !== el) { el.classList.add("asking"); setTimeout(() => el.classList.remove("asking"), 3500); return; }
+    if (!keys().includes(k)) return;
+    const ghost = el.cloneNode(true); ghost.classList.add("lifted"); // se va encogiendo donde estaba
+    ghost.style.cssText += `;position:absolute;pointer-events:none;left:${el.offsetLeft}px;top:${el.offsetTop}px;width:${el.offsetWidth}px;height:${el.offsetHeight}px`; dropKey(k); $("#deck").append(ghost);
+    ghost.animate([{ transform: "none", opacity: 1 }, { transform: "scale(.3)", opacity: 0 }], { duration: still.matches ? 0 : 180, easing: "ease-in" }).onfinish = () => ghost.remove();
+  });
+  return b;
+}
 function render() {
   // El móvil vuelve a esta página al salir del editor.
   if (window.SDM && SDM.page) try { SDM.page(page, isFolderPage(page) ? rootOf(page) : -1); } catch (e) {}
-  if (isOpen() && !wide.matches) return; // la hoja lo tapa todo: el panel se dibuja al cerrarla
+  wear();
+  if (covers()) return; // la hoja lo tapa todo: el panel se dibuja al cerrarla
   fitDeck();
   const grid = $("#grid"), inside = isFolderPage(page), had = document.activeElement && grid.contains(document.activeElement) ? document.activeElement.dataset.pos : undefined;
   grid.style.gridTemplateColumns = `repeat(${cols()}, 1fr)`;
@@ -1049,7 +1312,7 @@ function render() {
   $("#undo").disabled = !past.length; $("#redo").disabled = !future.length;
   drawTip(); drawSide();
 }
-function goPage(i) { shut(true); page = i; render(); }
+function goPage(i) { const looking = sheetMode === "look"; if (!looking) shut(true); page = i; render(); if (looking) drawLook(true); }
 // Encima del panel, solo cuando hace falta: qué hacer con una página vacía o si el móvil no contesta.
 function drawTip() {
   const t = $("#tip"), off = !loaded, empty = loaded && !keys().length && !isOpen();
@@ -1073,6 +1336,7 @@ function startDrag(e, k, el) {
   if (e.button !== 0) return;
   const sx = e.clientX, sy = e.clientY, start = cellAt(e);
   const offC = start.c - k.pos % cols(), offR = start.r - Math.floor(k.pos / cols());
+  const asking = $(".asking", $("#grid")); if (asking) { asking.classList.remove("asking"); return; } // un toque fuera es que no se quita
   let dragging = false, drop = null, target = null; const t0 = performance.now();
   el.setPointerCapture(e.pointerId);
   let lastX = 0, lastY = 0;
@@ -1100,7 +1364,7 @@ function startDrag(e, k, el) {
     const tab = tabAt(lastX, lastY);
     if (tab !== null && tab !== page) { moveToPage(k, tab); return; }
     if (target === null || target === k.pos || !canPlace(k, target)) {
-      render(); if (target !== null && target !== k.pos) { const n = $(`.key[data-pos="${k.pos}"]`, $("#grid")); n && n.classList.add("shake"); toast("No cabe ahí"); }
+      render(); if (target !== null && target !== k.pos) { const n = $(`.key[data-pos="${k.pos}"]`, $("#grid")); if (n) { n.classList.add("shake"); n.addEventListener("animationend", () => n.classList.remove("shake"), { once: true }); } toast("No cabe ahí"); }
       return;
     }
     place(k, target);
@@ -1111,7 +1375,7 @@ function startDrag(e, k, el) {
 // ------------------------------------------------------------------ Dos dedos: cambiar de página, como en el panel
 let dropDrag = null; // suelta la tecla que tiene el primer dedo. null: no hay, o ya se está arrastrando de verdad
 const fingers = new Map(); let swipe = null;
-const canSwipe = () => cfg && loaded && !(isOpen() && !wide.matches) && cfg.gesto_paginas !== false;
+const canSwipe = () => cfg && loaded && !covers() && cfg.gesto_paginas !== false;
 function turnPage(dir) { // 1: la siguiente; -1: la anterior
   const grid = $("#grid"), ms = still.matches ? 0 : 200;
   if (isFolderPage(page)) { closeFolderEditor(); return; }
@@ -1229,15 +1493,18 @@ function place(k, target) {
 // ------------------------------------------------------------------ La hoja
 // A la izquierda (o arriba), lo que se cambia: la tecla, la página o los apartados de Ajustes. Al lado, lo que se puede cambiar.
 const isOpen = () => $("#sheet").classList.contains("open");
+const covers = () => isOpen() && !wide.matches && sheetMode !== "look"; // tapa el panel
 let tab = "what", gesture = "", trail = []; // pestaña de la tecla; toque que se edita («», doble, mantener); pantallas de dentro (elegir, un paso)
 let editingStep = null; // { parent, proxy, st, logic, sync }: el paso, o la acción de un doble toque, que se está cambiando
 let sheetOpenedAt = 0;
 function openSheetUI(mode) {
   sheetMode = mode; sheetOpenedAt = Date.now();
-  const s = $("#sheet"); s.classList.toggle("full", mode === "settings"); s.classList.add("open");
+  const s = $("#sheet"); s.classList.toggle("full", mode === "settings"); s.classList.toggle("look", mode === "look"); s.classList.add("open"); moods();
   $("#sheetBody").scrollTop = 0; $("#rail").scrollTop = 0;
   render();
 }
+// Con la hoja encima, las teclas de debajo no tiemblan. Al personalizar, tampoco: se ve el panel como quedará.
+function moods() { const c = document.documentElement.classList; c.toggle("looking", sheetMode === "look"); c.toggle("covered", covers()); }
 // Con el dedo, el mismo toque que abre la hoja le llega también a lo que hay debajo: ese no cuenta.
 $("#sheet").addEventListener("click", e => { if (e.pointerType === "touch" && Date.now() - sheetOpenedAt < 320) { e.stopPropagation(); e.preventDefault(); } }, true);
 const isBlank = k => !k.label && !k.icon && !k.image && (!k.action || k.action.type === "none");
@@ -1245,16 +1512,22 @@ const isBlank = k => !k.label && !k.icon && !k.image && (!k.action || k.action.t
 function dropBlank(k) {
   if (!k || !isBlank(k)) return false;
   for (const p of cfg.pages) p.keys = p.keys.filter(x => x !== k);
-  if (past.length && past[past.length - 1] === JSON.stringify(cfg)) pastChars -= past.pop().length;
+  if (past.length && past[past.length - 1] === pack()) pastChars -= past.pop().length;
   return true;
 }
-function closeSheet(silent) { shut(silent); render(); }
+function closeSheet(silent) { morph(sheetMode === "look", () => { shut(silent); render(); }); }
+// Al empezar a personalizar, el panel se encoge hasta dejar sitio a la hoja; al terminar, vuelve a su tamaño.
+function morph(moves, go) {
+  const d = $("#deck"), a = d.getBoundingClientRect(); go(); if (!moves || wide.matches || still.matches) return;
+  const b = d.getBoundingClientRect(), mid = r => [r.left + r.width / 2, r.top + r.height / 2], [ax, ay] = mid(a), [bx, by] = mid(b);
+  d.animate([{ transform: `translate(${ax - bx}px, ${ay - by}px) scale(${a.width / b.width})` }, { transform: "none" }], { duration: 300, easing: "cubic-bezier(.2,.8,.2,1)" });
+}
 // Deja de editar, sin dibujar el panel: para cuando se va a dibujar justo después.
 function shut(silent) {
   const f = document.activeElement; if (f && $("#sheet").contains(f)) f.blur(); // si no, lo que se teclee después seguiría cambiando la tecla
   if (sheetMode === "key" && dropBlank(editing) && !silent) save();
   editing = null; sheetMode = null; editingStep = null; gesture = ""; trail = [];
-  $("#sheet").classList.remove("open");
+  $("#sheet").classList.remove("open"); moods();
 }
 $("#sheetDone").onclick = () => closeSheet();
 $("#sheetLeft").onclick = goBack;
@@ -1321,7 +1594,8 @@ function drawRail() {
   }
   const st = $("#stage"), name = $("#f-label"), a = (editingStep ? editingStep.proxy : k).action, [w, hh] = keySize(k);
   const z = Math.min((st.clientWidth - 30) / w, (st.clientHeight - 34) / hh, 1.7) || 1, el = face(k, w * z, hh * z, geo.u * z);
-  st.style.setProperty("--c", k.color || BLANK); el.style.removeProperty("--c"); // hereda el de la mesa: así se enciende poco a poco
+  st.style.setProperty("--c", el.style.getPropertyValue("--c")); el.style.removeProperty("--c"); // hereda el de la mesa: así se enciende poco a poco
+  const f = backdropOf(rootOf(page)); st.classList.toggle("back", !!f); st.style.background = f ? backCss(f) : "";
   el.style.width = w * z + "px"; el.style.height = hh * z + "px";
   st.replaceChildren(el); fitText(st);
   if (name !== document.activeElement && name.value !== (k.label || "")) name.value = k.label || "";
@@ -1330,7 +1604,11 @@ function drawRail() {
 function removeKey() {
   const k = editing; if (!k) return;
   if (isBlank(k)) return closeSheet();
-  shut(true); deleteKey(k); toast("Tecla eliminada", ["Deshacer", undo]);
+  shut(true); dropKey(k);
+}
+function dropKey(k) {
+  const fp = folderOf(k), n = fp ? fp.keys.length : 0; deleteKey(k);
+  toast(n ? `Carpeta eliminada, con ${n === 1 ? "la tecla" : `las ${n} teclas`} de dentro` : "Tecla eliminada", ["Deshacer", undo]);
 }
 // Vuelve a dibujar el contenido. Con «keep», sin perder por dónde iba ni lo que estaba marcado con el teclado.
 const FOCUSABLE = "button, input, select, textarea, a[href], summary, [tabindex]";
@@ -1343,11 +1621,12 @@ function paint(keep, ...kids) {
   const e = id ? document.getElementById(id) : body.querySelectorAll(FOCUSABLE)[at]; if (!e) return;
   e.focus({ preventScroll: true }); if (caret !== null && caret !== undefined) try { e.setSelectionRange(caret, caret); } catch {}
 }
-function drawBar(title, back) {
+const KEY_TABS = [["what", "Qué hace"], ["look", "Aspecto"]];
+function drawBar(title, back, list = KEY_TABS, now = tab, go = id => { tab = id; drawKeySheet(); }) {
   $("#sheetLeft").hidden = !back; $("#sheetTitle").textContent = title; $("#sheetTitle").hidden = !title;
   const tabs = $("#sheetTabs"); tabs.hidden = !!title;
-  if (!title) tabs.replaceChildren(...[["what", "Qué hace"], ["look", "Aspecto"]].map(([id, n]) =>
-    h("button", { class: tab === id ? "sel" : "", role: "tab", "aria-selected": String(tab === id), "data-tab": id, onclick: () => { if (tab !== id) { tab = id; drawKeySheet(); } } }, n)));
+  if (!title) tabs.replaceChildren(...list.map(([id, n]) =>
+    h("button", { class: now === id ? "sel" : "", role: "tab", "aria-selected": String(now === id), "data-tab": id, onclick: () => { if (now !== id) go(id); } }, n)));
 }
 function drawKeySheet(keep) {
   const k = editing; if (!k) return;
@@ -1451,9 +1730,10 @@ function lookView(k) {
   if (lookOf !== k.id) { lookOf = k.id; iconQuery = ""; iconTab = k.image && !k.svg ? "mine" : k.icon ? "emoji" : "lib"; }
   const paintIt = c => { const tag = "color" + ++gives; upd(() => { k.color = c; k.text_color = textColorFor(c); }, tag); retint(k, tag); };
   const sw = COLORS.map(c => { const b = h("button", { class: (k.color || BLANK).toUpperCase() === c ? "sel" : "", "aria-label": "Color " + c, onclick: () => paintIt(c) }); b.style.setProperty("--c", c); return b; });
-  const other = !COLORS.includes((k.color || BLANK).toUpperCase());
+  const other = !COLORS.includes((k.color || BLANK).toUpperCase()), one = looks("colores") === "uno";
   return [h("div", { class: "two" },
-    h("div", {}, h("h3", {}, "Color"), h("div", { class: "colors" }, sw, h("label", { class: other ? "sel" : "", title: "Cualquier otro color" }, h("input", { type: "color", "aria-label": "Cualquier otro color", value: /^#[0-9a-f]{6}$/i.test(k.color || "") ? k.color : BLANK, onchange: e => paintIt(e.target.value.toUpperCase()) })))),
+    h("div", {}, h("h3", {}, "Color"), h("div", { class: "colors" }, sw, h("label", { class: other ? "sel" : "", title: "Cualquier otro color" }, h("input", { type: "color", "aria-label": "Cualquier otro color", value: /^#[0-9a-f]{6}$/i.test(k.color || "") ? k.color : BLANK, onchange: e => paintIt(e.target.value.toUpperCase()) }))),
+      one ? note("Ahora todas las teclas llevan el mismo color. Se cambia en «Personalizar», en Teclas.") : null),
     h("div", {}, h("h3", {}, "Tamaño"), sizeMap(k))),
     h("h3", {}, "Icono"), iconPicker(k)];
 }
@@ -1469,21 +1749,18 @@ function sizeMap(k) {
 }
 function iconPicker(k) {
   const grid = h("div", { class: "icons" }), mine = cfg.mis_iconos || [];
-  const use = png => upd(() => { k.image = png; delete k.svg; k.icon = ""; });
+  // Una foto llena la tecla; un dibujo con el fondo transparente va como icono. Se puede cambiar.
+  const put = src => { k.image = src; delete k.svg; k.icon = ""; if (/^data:image\/jpeg/.test(src)) k.lleno = true; else delete k.lleno; }, use = src => upd(() => put(src));
   const file = h("input", { type: "file", accept: "image/*", style: "display:none", onchange: e => {
     const f = e.target.files[0]; if (!f) return;
-    const img = new Image(), ready = new Promise(done => { img.onload = () => done(true); img.onerror = () => done(false); });
-    untilPainted(ready.then(fine => {
-      if (!fine) { toast("Ese archivo no es una imagen que se pueda usar"); return; }
-      // Se reduce a 144 px para que la configuración siga siendo ligera.
-      const sc = Math.min(144 / img.width, 144 / img.height, 1);
-      const png = toPng(img, Math.max(1, Math.round(img.width * sc)), Math.max(1, Math.round(img.height * sc)));
-      URL.revokeObjectURL(img.src);
+    untilPainted(readImage(f).then(img => {
+      if (!img) { toast("Ese archivo no es una imagen que se pueda usar"); return; }
+      // Se reduce para que la configuración siga siendo ligera: 144 px un icono, 320 una foto.
+      const photo = isOpaque(img), max = photo ? 320 : 144, sc = Math.min(max / Math.min(img.width, img.height), 640 / Math.max(img.width, img.height), 1), at = photo ? sc : Math.min(144 / img.width, 144 / img.height, 1);
+      const png = toPng(img, Math.max(1, Math.round(img.width * at)), Math.max(1, Math.round(img.height * at)), photo ? "image/jpeg" : "image/png");
       if (!png) { toast("El navegador no ha podido leer esa imagen"); return; }
-      upd(() => { k.image = png; delete k.svg; k.icon = "";
-        cfg.mis_iconos = (cfg.mis_iconos || []).filter(x => x !== png); cfg.mis_iconos.unshift(png); cfg.mis_iconos.splice(40); });
+      upd(() => { put(png); cfg.mis_iconos = (cfg.mis_iconos || []).filter(x => x !== png); cfg.mis_iconos.unshift(png); cfg.mis_iconos.splice(40); });
     }));
-    img.src = URL.createObjectURL(f);
   } });
   const nada = h("button", { class: !k.icon && !k.image ? "sel" : "", title: "Sin icono", "aria-label": "Sin icono", onclick: () => upd(() => { k.icon = ""; delete k.svg; delete k.image; }) }, icon("ban"));
   const fill = () => {
@@ -1502,9 +1779,103 @@ function iconPicker(k) {
     iconTab === "lib" ? h("input", { id: "f-isearch", class: "field", type: "search", placeholder: "Buscar: micro, chat, fuego…", "aria-label": "Buscar un icono", value: iconQuery, oninput: e => { iconQuery = e.target.value; fill(); } })
       : iconTab === "emoji" ? h("input", { id: "f-icon", class: "field", type: "text", placeholder: "O escribe otro emoji", "aria-label": "Otro emoji", value: EMOJIS.includes(k.icon) ? "" : (k.icon || ""), maxlength: 8,
         oninput: e => typed(() => { k.icon = e.target.value.trim(); if (k.icon) { delete k.svg; delete k.image; } }, "icon") }) : null),
-    grid, file, iconTab === "mine" ? h("p", { class: "note" }, "Tus imágenes (PNG, JPG…), para usarlas en cualquier tecla. Quedan mejor con el fondo transparente.",
+    grid, file, iconTab === "mine" && k.image && !k.svg ? toggle("Que llene toda la tecla", "Para fotos. Sin esto, va pequeña, como un icono.", !!k.lleno, on => upd(() => { if (on) k.lleno = true; else delete k.lleno; })) : null,
+    iconTab === "mine" ? h("p", { class: "note" }, "Tus imágenes (PNG, JPG…), para usarlas en cualquier tecla: las fotos la llenan entera y los dibujos con el fondo transparente van como icono.",
       APP ? " Para elegir una que tengas en el ordenador, abre allí este editor: http://192.168.77.1" : null) : null);
 }
+
+// ------------------------------------------------------------------ Personalizar
+const LOOK_TABS = [["temas", "Temas"], ["fondo", "Fondo"], ["teclas", "Teclas"], ["letra", "Letra"]];
+let lookTab = "temas", onlyHere = null, raw = null; // raw: la foto recién elegida, entera; mientras se está aquí se puede encuadrar
+function openLook() {
+  if (sheetMode === "look") return closeSheet();
+  onlyHere = null; morph(!isOpen(), () => { shut(true); openSheetUI("look"); }); drawLook();
+}
+function drawLook(keep) {
+  drawBar("", false, LOOK_TABS, lookTab, id => { lookTab = id; drawLook(); });
+  paint(keep, { temas: themeView, fondo: backView, teclas: keysView, letra: fontView }[lookTab]());
+}
+// Cambia algo del aspecto. Lo de siempre no se guarda: una configuración sin tocar se queda como estaba.
+function dress(fn, tag) {
+  change(() => { const a = cfg.aspecto || (cfg.aspecto = {}); fn(a); for (const n of Object.keys(a)) if (a[n] === "" || a[n] === undefined) delete a[n]; if (!Object.keys(a).length) delete cfg.aspecto; }, tag);
+  drawLook(true);
+}
+const looks = n => (cfg.aspecto || {})[n] || "";
+const choice = n => chips(LOOKS[n].map(([v, name]) => ({ n: name, v })), x => looks(n) === x.v, x => dress(a => { a[n] = x.v; }));
+const clone = x => JSON.parse(JSON.stringify(x));
+// Las teclas de las muestras: las primeras del panel o, si aún no hay bastantes, unas de ejemplo.
+function samples() {
+  const mine = cfg.pages.filter(p => !p.folder).flatMap(p => p.keys).filter(k => k.image && !k.lleno && k.color !== BLANK).slice(0, 6);
+  return mine.length === 6 ? mine : ["mic", "radio", "music", "message-square", "star", "gamepad-2"].map((n, i) => ({ svg: n, image: n, color: COLORS[[5, 0, 9, 8, 2, 3][i]], text_color: textColorFor(COLORS[[5, 0, 9, 8, 2, 3][i]]) }));
+}
+// Un trozo de pantalla con seis teclas, vestidas con otro aspecto.
+function pane(a, w, ks) {
+  const hh = w * 393 / 851, s = skinOf({ ...a, nombres: "no" }), u = w / 430, g = s.gap * u, kw = (w - 4 * g) / 3, kh = (hh - 3 * g) / 2;
+  return h("span", { class: "pan", style: `width:${w}px;height:${hh}px;background:${backCss(a.fondo)};--r:${s.r};gap:${g}px;padding:${g}px;grid:1fr 1fr / repeat(3, 1fr)` }, ks.map(k => face({ ...k, action: null }, kw, kh, u, s, a.fondo ? a.fondo.b : BG)));
+}
+function themeView() {
+  const room = $("#sheetBody").clientWidth - 2 * (parseFloat(getComputedStyle($("#sheetBody")).paddingLeft) || 0), n = Math.max(2, Math.floor((room + 10) / 170)), w = Math.floor((room - 10 * (n - 1)) / n), ks = samples(), now = cfg.aspecto || {};
+  const own = cfg.pages.some(p => p.fondo);
+  return [h("div", { class: "temas", style: `grid-template-columns:repeat(${n}, ${w}px)` }, THEMES.map(t => h("button", { class: "tema" + (!own && same(t.a, now) ? " sel" : ""), "data-tema": t.n,
+      style: t.a.letra ? `font-family:SDM-${t.a.letra}` : null, onclick: () => { dress(a => { for (const x of Object.keys(a)) delete a[x]; Object.assign(a, clone(t.a)); for (const p of cfg.pages) delete p.fondo; }); if (own) toast("Puesto en todas las páginas", ["Deshacer", undo]); } }, pane(t.a, w, ks), t.n))),
+    note("Un tema no toca lo que hace cada tecla ni el color que le has dado: al volver a «Clásico» sigue todo como estaba. Después puedes cambiar cada cosa por separado.")];
+}
+function backView() {
+  const root = cfg.pages[rootOf(page)], many = cfg.pages.filter(p => !p.folder).length > 1, here = many && (onlyHere ?? !!root.fondo), now = (here || root.fondo ? root.fondo : (cfg.aspecto || {}).fondo) || null, fotos = cfg.fotos || {};
+  const put = (f, tag) => dress(a => { if (here) { if (f) root.fondo = clone(f); else delete root.fondo; } else { for (const p of cfg.pages) delete p.fondo; a.fondo = f ? clone(f) : ""; } }, tag);
+  const sw = (f, on, name) => h("button", { class: on ? "sel" : "", title: name, "aria-label": "Fondo " + name, "data-fondo": f.id || f.foto, style: `background:${backCss(f)}`, onclick: () => put(f.id === "liso" && !here ? null : f) });
+  const file = h("input", { type: "file", id: "f-foto", accept: "image/*", "aria-label": "Elegir una foto", onchange: e => { const f = e.target.files[0]; if (f) untilPainted(readImage(f).then(img => { if (!img) return toast("Ese archivo no es una imagen que se pueda usar"); raw = { img, id: "", at: img.width / img.height > 851 / 393 ? .5 : .35 }; cropPhoto(put); })); } });
+  const flat = { id: "liso", c: [BG], b: BG }, own = now && now.id === "color", liso = here ? !!now && now.id === "liso" : !now;
+  const out = [many ? h("div", { class: "seg", role: "tablist" }, [[false, "Todas las páginas"], [true, `Solo «${root.name || "esta"}»`]].map(([v, n]) => h("button", { class: here === v ? "sel" : "", role: "tab", "aria-selected": String(here === v), onclick: () => { onlyHere = v; drawLook(true); } }, n))) : null,
+    h("div", { class: "fondos" }, h("label", { class: "new" }, icon("image"), "Foto", file), h("label", { class: "new" + (own ? " sel" : "") }, icon("palette"), "Color", h("input", { type: "color", "aria-label": "Un color", value: own ? now.c[0] : "#3E63DD",
+        onchange: e => { const c = e.target.value; put({ id: "color", c: [c, mix(c, BLACK, .35)], a: 168, b: mix(c, BLACK, .16) }); } })), sw(flat, liso, "Liso"),
+      Object.keys(fotos).map(id => { const f = now && now.foto === id ? now : photoBack(id, .25); return h("div", {}, sw(f, now && now.foto === id, "de tu foto"),
+        h("button", { class: "del", title: "Quitar esta foto", "aria-label": "Quitar esta foto", onclick: () => { change(() => { dropPhoto(id); }); drawLook(true); toast("Foto quitada", ["Deshacer", undo]); } }, icon("x"))); }),
+      BACKS.map(b => sw(plainBack(b), now && now.id === b.id, b.n)))];
+  if (now && now.foto) {
+    const slider = (name, v, max, live, end) => h("div", { class: "row" }, h("span", { style: "width:78px" }, name), h("input", { type: "range", class: "slide", style: `--v:${v / max * 100}%`, "aria-label": name, min: 0, max, value: v,
+      oninput: e => { e.target.style.setProperty("--v", +e.target.value / max * 100 + "%"); if (live) live(+e.target.value); }, onchange: e => end(+e.target.value) }));
+    const veil = v => photoBack(now.foto, v / 100);
+    out.splice(1, 0, h("div", { style: "margin:8px 0 -4px" }, slider("Oscurecer", Math.round(now.velo * 100), 80, v => { if (!framed()) return; $("#screen").style.background = backCss(veil(v)); backNow = ""; }, v => put(veil(v))),
+      raw && raw.id === now.foto ? slider("Encuadre", Math.round(raw.at * 100), 100, null, v => { raw.at = v / 100; cropPhoto(put, now.velo); }) : null));
+  }
+  if (here && root.fondo) out.push(h("div", { class: "btns" }, button("Que sea como las demás", () => { onlyHere = null; put(null); })));
+  out.push(note(APP ? "Para poner una foto que tengas en el ordenador, abre allí este editor: http://192.168.77.1" : "Las fotos se recortan a la forma de la pantalla y se guardan en el móvil."));
+  return out;
+}
+// Una foto como fondo. Su nombre termina con su color a ojo; con el velo encima, es «b».
+const photoBack = (id, velo) => { const c = "#" + id.slice(-6); return { foto: id, velo, b: mix(hexOk(c) ? c : "#6b7280", BLACK, velo) }; };
+// Se recorta a la forma de la pantalla, por donde diga el encuadre, y se guarda con otro nombre: el móvil sabe así que ha cambiado.
+function cropPhoto(put, velo = .25) {
+  const { img, at, id: old } = raw, R = 851 / 393, sw = Math.min(img.width, img.height * R), sh = sw / R, cut = [(img.width - sw) * at, (img.height - sh) * at, sw, sh], w = Math.round(Math.min(1400, Math.max(sw, 400)));
+  const data = toPng(img, w, Math.round(w / R), "image/jpeg", cut); if (!data) return toast("El navegador no ha podido leer esa imagen");
+  const d = pixels(img, 24, 11, cut), sum = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (const j of [0, 1, 2]) sum[j] += d[i + j];
+  const id = raw.id = newId() + "-" + sum.map(v => Math.round(v / (d.length / 4)).toString(16).padStart(2, "0")).join(""), all = cfg.fotos || {};
+  const tag = "foto" + ++gives; change(() => { cfg.fotos = { ...all, [id]: data }; }, tag); put(photoBack(id, velo), tag);
+  change(() => { const used = f => cfg.pages.some(p => p.fondo && p.fondo.foto === f) || ((cfg.aspecto || {}).fondo || {}).foto === f, spare = Object.keys(cfg.fotos).filter(f => !used(f));
+    if (old && spare.includes(old)) delete cfg.fotos[old]; for (const f of spare.slice(0, Math.max(0, Object.keys(cfg.fotos).length - 6))) delete cfg.fotos[f]; }, tag); drawLook(true); // como mucho, seis
+}
+function dropPhoto(id) {
+  delete cfg.fotos[id]; if (!Object.keys(cfg.fotos).length) delete cfg.fotos;
+  for (const p of cfg.pages) if (p.fondo && p.fondo.foto === id) delete p.fondo;
+  if (cfg.aspecto && cfg.aspecto.fondo && cfg.aspecto.fondo.foto === id) { delete cfg.aspecto.fondo; if (!Object.keys(cfg.aspecto).length) delete cfg.aspecto; }
+}
+function keysView() {
+  const f = backdropOf(rootOf(page)), a = cfg.aspecto || {}, k = samples()[0];
+  // Cada opción, dibujada en una tecla de muestra sobre el fondo que hay puesto.
+  const row = (n, w, hh) => h("div", { class: "modos", style: `--n:${LOOKS[n].length}` }, LOOKS[n].map(([v, name]) => { const s = skinOf({ ...a, nombres: "no", [n]: v }), e = face({ ...k, action: null }, w, hh, .5, s, f ? f.b : BG);
+    e.style.width = w + "px"; e.style.height = hh + "px"; return h("button", { class: looks(n) === v ? "sel" : "", "data-op": v, onclick: () => dress(a => { a[n] = v; }) }, h("span", { class: "pan", style: `background:${backCss(f)};--r:${s.r}` }, e), name); }));
+  const one = looks("colores") === "uno", pick = c => dress(a => { a.color = c; });
+  return [h("h3", {}, "Estilo"), row("estilo", 42, 38), h("h3", {}, "Forma"), row("forma", 52, 38), h("h3", {}, "Colores"), choice("colores"),
+    one ? h("div", { class: "colors", style: "margin-top:12px" }, COLORS.map(c => { const b = h("button", { class: (a.color || "#3E63DD").toUpperCase() === c ? "sel" : "", "aria-label": "Color " + c, onclick: () => pick(c) }); b.style.setProperty("--c", c); return b; }),
+      h("label", { class: COLORS.includes((a.color || "#3E63DD").toUpperCase()) ? "" : "sel", title: "Cualquier otro color" }, h("input", { type: "color", "aria-label": "Cualquier otro color", value: a.color || "#3E63DD", onchange: e => pick(e.target.value.toUpperCase()) }))) : null,
+    h("h3", {}, "Separación"), choice("separacion"), h("div", { style: "margin-top:14px" }, toggle("Enseñar los huecos vacíos", null, a.huecos !== false, on => dress(a => { a.huecos = on ? "" : false; })))];
+}
+function fontView() {
+  return [h("div", { class: "letras" }, LOOKS.letra.map(([v, n]) => h("button", { class: looks("letra") === v ? "sel" : "", "data-op": v, style: `font-family:SDM${v && "-" + v}`, onclick: () => dress(a => { a.letra = v; }) }, n))),
+    h("h3", {}, "Nombres"), choice("nombres"), note("Sin nombres, se siguen viendo los que cambian solos («Silenciado», el tiempo que llevas…) y los de las teclas que no tienen icono.")];
+}
+$("#lookBtn").onclick = openLook;
 
 const newId = () => Math.random().toString(36).slice(2, 12);
 // ¿Puede tener la acción doble toque y mantener pulsado? Las que ya se mantienen (hablar, confirmar…), no. Igual que en el móvil (Local.logic).
@@ -2060,7 +2431,7 @@ const SECTIONS = {
     const br = cfg.brightness > 0 ? cfg.brightness : 0, ss = cfg.salvapantallas ?? 10, total = cfg.pages.reduce((n, q) => n + q.keys.length, 0);
     const size = (label, v, min, max, set) => h("div", { class: "row" }, h("span", { class: "grow" }, label), stepper(v, v > min && (() => { set(v - 1); drawSettings(true); }), v < max && (() => { set(v + 1); drawSettings(true); })));
     const val = h("span", { class: "val", style: "min-width:52px;text-align:right" }, br ? Math.round(br * 100) + " %" : "Normal");
-    return [size("Columnas", cols(), 2, 10, n => resizeGrid(n, rows())), size("Filas", rows(), 1, 6, n => resizeGrid(cols(), n)),
+    return [h("button", { class: "row", onclick: openLook }, icon("palette"), h("span", { class: "grow" }, "Personalizar", h("small", {}, "Temas, fondo, estilo de las teclas y letra.")), icon("chevron-right")), size("Columnas", cols(), 2, 10, n => resizeGrid(n, rows())), size("Filas", rows(), 1, 6, n => resizeGrid(cols(), n)),
       note(`${cols() * rows()} teclas por página; tienes ${total} en total. Si al reducir no caben todas, las que sobran pasan a otra página y vuelven solas al ampliar.`),
       h("div", { style: "margin-top:16px" },
         h("div", { class: "row" }, "Brillo", h("input", { type: "range", class: "slide", style: `--v:${br * 100}%`, "aria-label": "Brillo", min: 0, max: 100, value: Math.round(br * 100),

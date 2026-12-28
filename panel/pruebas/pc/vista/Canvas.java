@@ -1,5 +1,9 @@
 package android.graphics;
 public class Canvas { public boolean isHardwareAccelerated() { return false; }
+    public Canvas() {}
+    public Canvas(Bitmap b) {}
+    public void rotate(float g) {}
+    public void drawOval(float a, float b, float c, float d, Paint p) {}
     public void drawColor(int c) {}
     public int save() { return 1; }
     public void restore() {}
