@@ -24,7 +24,16 @@ def ready(t=40):
         except Exception: pass
         time.sleep(0.5)
 def shot(n):  # guarda la pantalla y dice cuánto mide
-    d = adb("exec-out", "screencap", "-p", raw=True); open(n, "wb").write(d); return struct.unpack(">II", d[16:24])
+    for i in range(3):
+        d = adb("exec-out", "screencap", "-p", raw=True)
+        if d[:4] == b"\x89PNG": open(n, "wb").write(d); return struct.unpack(">II", d[16:24])
+        time.sleep(2)
+    lost(f"no se puede guardar la pantalla ({n})")
+def lost(what):  # el emulador ha dejado de contestar: todo lo que se pueda saber de por qué
+    check(False, what); print("  ", adb("devices").replace("\n", " ")); print("  ", sh("uptime; ls -la /data/tombstones; pidof surfaceflinger system_server " + PKG))
+    print(sh("logcat -d -b crash | tail -n 60")); print(sh("logcat -d *:E | tail -n 60"))
+    if os.path.exists("emulador.log"): print("--- emulador\n" + open("emulador.log", errors="replace").read()[-3000:])
+    print("\nFALLOS: " + "; ".join(bad)); sys.exit(1)
 def pixels(): d = adb("exec-out", "screencap", raw=True); w, h = struct.unpack("<II", d[:8]); return w, h, d[len(d) - w * h * 4:]  # la pantalla, sin comprimir
 def pixel(p, x, y): i = (int(y) * p[0] + int(x)) * 4; return tuple(p[2][i:i + 3])
 def moved(y0, y1, shots=4):  # de una foto de la pantalla a la siguiente, cuántas filas han cambiado
@@ -134,7 +143,7 @@ if a and b:  # mantener pulsada la primera y llevarla detrás de la segunda, con
     h = where("Crear una tecla aquí")
     if t and h: sh(f"input draganddrop {t[0]} {t[1]} {h[0]} {h[1]} 1300"); time.sleep(2); p = [x["pos"] for x in json.loads(http_("GET", "/api/config")[1])["pages"][1]["keys"] if x["label"] == "Tecla 0"]; check(p == [12], "con un dedo, una tecla se arrastra a un hueco", p)
     g = sh(f"dumpsys gfxinfo {PKG}"); print("  · fluidez en el editor:", " · ".join(l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th|90th|99th", l))[:300])
-    p = where("Personalizar"); p and tap(*p); time.sleep(2); n = where("Neón"); n and tap(*n); time.sleep(2.5); shot("editor-temas.png"); a = json.loads(http_("GET", "/api/config")[1]).get("aspecto", {}); check(a.get("estilo") == "neon" and a.get("letra") == "futurista", "«Personalizar» pone un tema de un toque", (p, n, a))
+    p = where("Personalizar"); p and tap(*p); time.sleep(2.5); shot("editor-personalizar.png"); n = where("Neón"); n and tap(*n); time.sleep(2.5); shot("editor-temas.png"); a = json.loads(http_("GET", "/api/config")[1]).get("aspecto", {}); check(a.get("estilo") == "neon" and a.get("letra") == "futurista", "«Personalizar» pone un tema de un toque", (p, n, a))
     sh("input keyevent 4"); time.sleep(1.5); shot("editor-neon.png"); check("EditorActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "«Atrás» cierra «Personalizar» y sigue en el editor")
 if "EditorActivity" in f: sh("input keyevent 4"); time.sleep(2); check("MainActivity" in sh("dumpsys activity activities | grep -E 'ResumedActivity|topResumed'"), "y vuelve al panel")
 margin = lambda: (lambda p: [pixel(p, 8, y) for y in range(H // 4, 3 * H // 4, 12)])(pixels())  # el fondo, a la izquierda de las teclas

@@ -284,7 +284,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   });
   if (N === 'chromium') await caso('gesto cortado', async () => {
     const c2 = await b.newContext({ viewport: { width: 1200, height: 950 }, hasTouch: true }), q = await c2.newPage(); await poner([{ name: 'Inicio', keys: [tecla(0, media())] }]);
-    await q.goto(U + '?movil=1'); await q.waitForSelector('.key'); const r = await q.locator('#grid .key').first().boundingBox(), s = await c2.newCDPSession(q), pt = [{ x: r.x + 30, y: r.y + 30 }];
+    await q.goto(U + '?movil=1'); await q.waitForSelector('.key'); const r = await q.locator('#grid .key').first().boundingBox(), s = await c2.newCDPSession(q), pt = [{ x: r.x + r.width / 2, y: r.y + r.height / 2 }];
     await s.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt }); await s.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }); await q.waitForTimeout(200);
     const cut = await q.locator('#sheet.open').count(); await s.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt }); await s.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await q.waitForTimeout(200);
     ck(cut === 0 && await q.locator('#sheet.open').count() === 1, 'si el sistema corta el gesto, no se abre la tecla (y al tocarla, sí)', cut); await c2.close();

@@ -112,7 +112,9 @@ jobs:
           import base64, glob, io
           from PIL import Image
           for f in sorted(glob.glob('*.png')):
-              i = Image.open(f).convert('RGB'); i.thumbnail((1170, 1170)); b = io.BytesIO(); i.save(b, 'JPEG', quality=72)
+              try: i = Image.open(f).convert('RGB')
+              except Exception as e: print(f, e); continue
+              i.thumbnail((1170, 1170)); b = io.BytesIO(); i.save(b, 'JPEG', quality=72)
               print('CAPTURA', f, base64.b64encode(b.getvalue()).decode())"
       - name: Capturas
         if: ${{ !cancelled() }}
