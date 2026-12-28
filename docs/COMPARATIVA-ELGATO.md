@@ -17,7 +17,7 @@ Qué hace el Stream Deck de Elgato (software 7.x y su plugin de OBS) y cómo lo 
 | Soundboard (sonidos) | ✅ | Con SDM Escritorio, por tus auriculares; sin ella, por OBS (fuente «🔊 Sonidos del móvil (SDM Panel)»), también en el directo |
 | Temporizador, reloj, contador | ✅ | En el propio móvil |
 | Biblioteca de iconos e iconos propios | ✅ | Phosphor (215) con buscador y «Mis iconos». Una foto puede llenar toda la tecla |
-| Cambiar el fondo y el aspecto del panel | ✅ | «Personalizar»: 32 temas de un toque (18 con dibujos y pegatinas); fondos (también con una foto tuya, o uno por página); estilo, forma, colores y separación de las teclas, y seis letras |
+| Cambiar el fondo y el aspecto del panel | ✅ | «Personalizar»: 29 temas de un toque (15 con pinturas y grabados de museo); pegatinas; fondos (también con una foto tuya, o uno por página); estilo, forma, colores y separación de las teclas, y seis letras |
 | Brillo, salvapantallas | ✅ | En el propio móvil |
 | Exportar/importar perfiles | ✅ | Editor desde el ordenador (`http://192.168.77.1`) → Copia de seguridad. SDM Escritorio, además, guarda copias solo |
 | Chat de Twitch | ✅ (solo lectura) | Por el wifi del móvil |

@@ -89,8 +89,8 @@ Dentro de `aspecto`, todo es opcional. No cambia el color que tiene puesto cada 
 | `adorno` | Las pegatinas de las esquinas de las teclas: una lista de dibujos como los de `dibujos`, o de imágenes (`data:image/png…`) | sin ellas |
 | `huecos` | `false`: no se ven los huecos vacíos | se ven |
 
-Con `"mueve": true`, cualquiera de los dos tipos de fondo se mueve muy despacio.
-Un fondo es una foto, `{"foto": "una", "velo": 0.25, "b": "#173047"}`, con su nombre en `fotos` y lo que se oscurece (0–0,9), o un dibujo:
+Con `"mueve": true`, cualquier fondo se mueve muy despacio.
+Un fondo es una foto, `{"foto": "una", "velo": 0.25, "b": "#173047"}`, con su nombre en `fotos` y lo que se oscurece (0–0,9); una obra de las que vienen con la app (`shared/obras`), `{"obra": "ola", "velo": 0, "b": "#b5bab4"}`; o un dibujo:
 
 | Campo | Qué es |
 |---|---|

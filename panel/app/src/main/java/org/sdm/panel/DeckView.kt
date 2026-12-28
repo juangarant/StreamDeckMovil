@@ -358,7 +358,10 @@ class DeckView(ctx: Context) : View(ctx) {
     // Si la pantalla desaparece con una tecla pulsada, se suelta.
     override fun onDetachedFromWindow() { releaseAll(); super.onDetachedFromWindow() }
 
-    init { isHapticFeedbackEnabled = true }
+    init {
+        isHapticFeedbackEnabled = true
+        Backdrop.open = { n -> try { ctx.assets.open("obras/$n.webp").use { it.readBytes() }.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) } } catch (_: Exception) { null } }
+    }
 
     private fun mainPages() = deck.pages.indices.filter { !deck.pages[it].isFolder }
 

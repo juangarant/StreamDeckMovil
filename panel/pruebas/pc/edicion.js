@@ -251,7 +251,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   });
   await caso('fondo con movimiento', async () => {
     await poner([{ name: 'Inicio', keys: [tecla(0)] }]); await p.evaluate(() => { openLook(); lookTab = 'fondo'; drawLook(); }); const antes = await p.getByText('Con movimiento').count(); await p.locator('.fondos > button[data-fondo]').nth(3).click(); await p.locator('#sheetBody .toggle').last().click(); let g = await leer(); const uno = g.aspecto.fondo; await p.locator('.fondos > button[data-fondo]').nth(4).click(); g = await leer(); const dos = g.aspecto.fondo;
-    await p.locator('.fondos > button[data-fondo]').first().click(); g = await leer(); ck(!antes && uno.mueve === true && dos.mueve === true && dos.id !== uno.id && !g.aspecto && !errs.length, 'se pone en movimiento, sigue al cambiar de fondo y el liso no lo lleva', errs[0] || JSON.stringify([uno.mueve, dos.mueve, g.aspecto]));
+    await p.locator('.fondos > button[data-fondo]').first().click(); g = await leer(); ck(!antes && uno.mueve === true && dos.mueve === true && (dos.id || dos.obra) !== (uno.id || uno.obra) && !g.aspecto && !errs.length, 'se pone en movimiento, sigue al cambiar de fondo y el liso no lo lleva', errs[0] || JSON.stringify([uno.mueve, dos.mueve, g.aspecto]));
   });
   await caso('GIF', async () => {
     await poner([{ name: 'Inicio', keys: [tecla(0), tecla(1)] }]); const pon = async (i, b64, mas = 0) => { await abrir(i); await p.evaluate(() => { tab = 'look'; drawKeySheet(); iconTab = 'mine'; drawKeySheet(); }); await p.locator('#sheetBody input[type=file][accept="image/*"]').setInputFiles({ name: 'x.gif', mimeType: 'image/gif', buffer: Buffer.concat([Buffer.from(b64, 'base64'), Buffer.alloc(mas)]) }); await p.waitForTimeout(700); };

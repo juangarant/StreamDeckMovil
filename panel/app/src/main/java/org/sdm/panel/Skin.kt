@@ -145,7 +145,7 @@ class Shape private constructor(private val parts: List<Pair<List<Any>, Int>>, p
 
 /**
  * Un fondo: un degradado («c», con el ángulo «a»), sus luces («luces»: x, y, ancho, alto, color, fuerza) y un dibujo («trama»);
- * o una foto («foto» es su nombre en las «fotos» de la configuración), oscurecida lo que diga «velo». «b» es su color a ojo, que
+ * una foto («foto» es su nombre en las «fotos» de la configuración) o una obra de las que vienen con la app («obra»), oscurecida lo que diga «velo». «b» es su color a ojo, que
  * calcula el editor. Con «mueve», las luces van a la deriva, el dibujo flota y las fotos se acercan y se alejan muy despacio.
  */
 class Backdrop private constructor(private val o: JSONObject, private val photo: String) {
@@ -155,10 +155,12 @@ class Backdrop private constructor(private val o: JSONObject, private val photo:
     /** Para reconocerlo aunque la configuración se haya vuelto a leer. */
     val id = java.util.UUID.nameUUIDFromBytes(o.toString().toByteArray()).toString() // corto: se mira en cada fotograma
     val moves = o.optBoolean("mueve")
+    private val art = o.optString("obra")
+    private val flat = photo.isNotEmpty() || art.isNotEmpty()
 
     /** Ya dibujado, para una pantalla de [w] × [h]. Las fotos y los degradados, algo más pequeños: no se nota y pesan la tercera parte. */
     fun bitmap(w: Int, h: Int): Bitmap {
-        val s = if (scene.isNotEmpty() || (o.has("trama") && !moves)) 1f else 0.6f
+        val s = if (art.isNotEmpty()) 0.8f else if (scene.isNotEmpty() || (o.has("trama") && !moves)) 1f else 0.6f
         val b = Bitmap.createBitmap((w * s).toInt().coerceAtLeast(1), (h * s).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         paint(Canvas(b), b.width.toFloat(), b.height.toFloat())
         return b
@@ -167,8 +169,8 @@ class Backdrop private constructor(private val o: JSONObject, private val photo:
     fun paint(c: Canvas, w: Float, h: Float) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG or Paint.FILTER_BITMAP_FLAG)
         c.drawColor(base)
-        if (photo.isNotEmpty()) {
-            val b = Deck.image(photo) ?: return
+        if (flat) {
+            val b = (if (art.isNotEmpty()) open(art) else Deck.image(photo)) ?: return
             val s = maxOf(w / b.width, h / b.height); val pw = b.width * s; val ph = b.height * s
             c.drawBitmap(b, null, RectF((w - pw) / 2, (h - ph) / 2, (w + pw) / 2, (h + ph) / 2), p)
             p.color = Color.argb((o.optDouble("velo", 0.0).coerceIn(0.0, 0.9) * 255).toInt(), 0, 0, 0)
@@ -177,7 +179,7 @@ class Backdrop private constructor(private val o: JSONObject, private val photo:
             val veil = if (light) Color.WHITE else Color.BLACK
             for (up in booleanArrayOf(true, false)) {
                 val y = if (up) 0f else h; val to = if (up) h * 0.13f else h * 0.87f
-                p.color = Color.BLACK; p.shader = LinearGradient(0f, y, 0f, to, Skin.alpha(veil, 0.45f), Skin.alpha(veil, 0f), Shader.TileMode.CLAMP)
+                p.color = Color.BLACK; p.shader = LinearGradient(0f, y, 0f, to, Skin.alpha(veil, if (light) 0.85f else 0.45f), Skin.alpha(veil, 0f), Shader.TileMode.CLAMP)
                 c.drawRect(0f, minOf(y, to), w, maxOf(y, to), p)
             }
             return
@@ -194,11 +196,11 @@ class Backdrop private constructor(private val o: JSONObject, private val photo:
     }
 
     /** Lo que se mueve, encima del dibujo ya hecho. [t]: segundos. */
-    fun live(c: Canvas, w: Float, h: Float, t: Float) { if (photo.isEmpty()) { lights(c, w, h, t); pattern(c, w, h, t); scene(c, w, h, t, false) } }
+    fun live(c: Canvas, w: Float, h: Float, t: Float) { if (!flat) { lights(c, w, h, t); pattern(c, w, h, t); scene(c, w, h, t, false) } }
     /** Dónde va el dibujo hecho: una foto con movimiento ocupa un poco más que la pantalla, y va cambiando. */
     fun place(screen: RectF, t: Float, out: RectF) {
         out.set(screen)
-        if (!moves || photo.isEmpty()) return
+        if (!moves || !flat) return
         val z = 0.045f - 0.035f * cos(t * TURN / 48f); val dx = screen.width() * z; val dy = screen.height() * z; val x = dx * 0.7f * sin(t * TURN / 71f)
         out.set(screen.left - dx + x, screen.top - dy, screen.right + dx + x, screen.bottom + dy)
     }
@@ -291,7 +293,11 @@ class Backdrop private constructor(private val o: JSONObject, private val photo:
         /** Cómo se apaga una luz del centro al borde: poco a poco, sin que se le vea el final. */
         private val STEPS = floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)
         private val FALL = floatArrayOf(1f, 0.72f, 0.36f, 0.1f, 0f)
+        /** Abre una obra (assets/obras). La pone [DeckView], que es quien tiene los archivos de la app. */
+        @Volatile var open: (String) -> android.graphics.Bitmap? = { null }
+        private val ART = Regex("[a-z]{1,24}")
         fun of(o: JSONObject?, photos: JSONObject?): Backdrop? {
+            if (o != null && o.optString("obra").isNotEmpty()) return if (ART.matches(o.optString("obra"))) Backdrop(o, "") else null
             val photo = o?.optString("foto").orEmpty().let { if (it.isEmpty()) "" else photos?.optString(it).orEmpty() }
             return if (o != null && (photo.isNotEmpty() || (o.optString("foto").isEmpty() && o.optJSONArray("c") != null))) Backdrop(o, photo) else null
         }

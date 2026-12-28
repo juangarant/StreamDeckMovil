@@ -8,6 +8,29 @@
   caracteres latinos y a los grosores y anchos que se usan) — SIL Open Font License 1.1. Copyright 2020 The Archivo Project
   Authors, https://github.com/Omnibus-Type/Archivo. El texto de la licencia va al lado, en `letra-OFL.txt`.
 
+## Obras de los fondos
+
+Las imágenes de `shared/obras` son recortes de obras en dominio público, de la colección de acceso abierto del Museo Metropolitano
+de Nueva York (The Metropolitan Museum of Art, Open Access, CC0 1.0). El museo no patrocina ni avala esta app.
+
+| Archivo | Obra | Autoría | Ficha |
+|---|---|---|---|
+| `gato` | L’Hiver: Chat sur un coussin | Théophile-Alexandre Steinlen | [359835](https://www.metmuseum.org/art/collection/search/359835) |
+| `unicornio` | The Unicorn Rests in a Garden | tapiz de los Países Bajos del Sur | [467642](https://www.metmuseum.org/art/collection/search/467642) |
+| `carteles` | montaje de cinco carteles | Edward Penfield, Jules Chéret y Henri de Toulouse-Lautrec | [339519](https://www.metmuseum.org/art/collection/search/339519) [680740](https://www.metmuseum.org/art/collection/search/680740) [333990](https://www.metmuseum.org/art/collection/search/333990) [339551](https://www.metmuseum.org/art/collection/search/339551) [339207](https://www.metmuseum.org/art/collection/search/339207) |
+| `dragon` | Saint George and the Dragon (coloreado para la app) | Enea Vico, según Giulio Clovio | [368441](https://www.metmuseum.org/art/collection/search/368441) |
+| `caballero` | Knight, Death, and the Devil | Albrecht Dürer | [336223](https://www.metmuseum.org/art/collection/search/336223) |
+| `infierno` | Christ’s Descent into Hell (aclarado para la app) | seguidor de Hieronymus Bosch | [435725](https://www.metmuseum.org/art/collection/search/435725) |
+| `abadia` | Tintern Abbey by Moonlight | John «Warwick» Smith | [359576](https://www.metmuseum.org/art/collection/search/359576) |
+| `cripta` | diseño para un decorado: una cripta | anónimo italiano | [390174](https://www.metmuseum.org/art/collection/search/390174) |
+| `carceles` | The Gothic Arch, de «Carceri d’invenzione» | Giovanni Battista Piranesi | [362798](https://www.metmuseum.org/art/collection/search/362798) |
+| `luna` | Two Men Contemplating the Moon | Caspar David Friedrich | [438417](https://www.metmuseum.org/art/collection/search/438417) |
+| `flores` | Bouquet of Flowers | Odilon Redon | [437379](https://www.metmuseum.org/art/collection/search/437379) |
+| `lirios` | Irises at Yatsuhashi (Eight Bridges) | Ogata Kōrin | [39664](https://www.metmuseum.org/art/collection/search/39664) |
+| `ola` | Under the Wave off Kanagawa | Katsushika Hokusai | [45434](https://www.metmuseum.org/art/collection/search/45434) |
+| `nenufares` | Water Lilies | Claude Monet | [438008](https://www.metmuseum.org/art/collection/search/438008) |
+| `campo` | Wheat Field with Cypresses | Vincent van Gogh | [436535](https://www.metmuseum.org/art/collection/search/436535) |
+
 ## Texto de la licencia de Lucide
 
 ```

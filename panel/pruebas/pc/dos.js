@@ -31,8 +31,8 @@ const taller = () => {
     if (q < 94) return change(() => { cfg.pages[page].name = azar(3) ? 'Casa' : nuevo(); }); // también con nombres repetidos
     if (q < 96) return change(() => { cfg.mis_iconos = [nuevo(), ...(cfg.mis_iconos || [])]; if (azar(2)) cfg.mis_iconos.splice(azar(3), 1); });
     if (q < 97) return change(() => { cfg.obs = { ...cfg.obs, [uno(['password', 'host'])]: nuevo() }; });
-    if (q < 98 && azar(2)) return change(() => { const a = { ...cfg.aspecto }, [n, l] = uno(Object.entries(LOOKS)), v = uno(l)[0]; if (azar(4)) { if (v) a[n] = v; else delete a[n]; } else a.fondo = plainBack(uno(BACKS)); if (Object.keys(a).length) cfg.aspecto = a; else delete cfg.aspecto; });
-    if (q < 98 && azar(2)) return change(() => { const f = plainBack(uno(BACKS)); if (azar(3)) cfg.pages[page].fondo = f; else delete cfg.pages[page].fondo; });
+    if (q < 98 && azar(2)) return change(() => { const a = { ...cfg.aspecto }, [n, l] = uno(Object.entries(LOOKS)), v = uno(l)[0]; if (azar(4)) { if (v) a[n] = v; else delete a[n]; } else a.fondo = uno([...BACKS.map(plainBack), ...OBRAS.map(o => artBack(o[0]))]); if (Object.keys(a).length) cfg.aspecto = a; else delete cfg.aspecto; });
+    if (q < 98 && azar(2)) return change(() => { const f = uno([...BACKS.map(plainBack), ...OBRAS.map(o => artBack(o[0]))]); if (azar(3)) cfg.pages[page].fondo = f; else delete cfg.pages[page].fondo; });
     if (q < 98) return change(() => { cfg.pages[page].perfil = [...(cfg.pages[page].perfil || []), nuevo()]; });
     return change(() => { cfg.brightness = (1 + azar(9)) / 10; });
   };
