@@ -51,7 +51,7 @@ def hid(orders, want, n):
 
 adb("logcat", "-c")
 print("—", sh("getprop ro.build.fingerprint"))
-sh("wm size 1080x2340; wm density 420; settings put system accelerometer_rotation 0; settings put system user_rotation 1; svc power stayon true; settings put global window_animation_scale 1")
+sh("wm size 1080x2340; wm density 420; settings put system accelerometer_rotation 0; settings put system user_rotation 1; svc power stayon true; settings put global window_animation_scale 1; settings put secure immersive_mode_confirmations confirmed")
 adb("forward", "tcp:17880", "tcp:7880")
 colors = ["#C0392B", "#8E44AD", "#2C3E50", "#16A085", "#6C5CE7", "#D35400"]
 cfg = {"version": 1, "saved": 5, "cols": 5, "rows": 3, "iconos_lucide": 1, "salvapantallas": 0, "marca": "conservar", "pages": [

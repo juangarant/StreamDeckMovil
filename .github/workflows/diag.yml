@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        img: ["android-34;default", "android-35;default", "android-35;google_apis", "android-36;default", "android-36;google_apis"]
+        img: ["android-35;default", "android-36;default", "android-36;google_apis"]
+        n: [1, 2]
         gpu: [swiftshader_indirect, swangle_indirect]
     runs-on: ubuntu-latest
     timeout-minutes: 20
