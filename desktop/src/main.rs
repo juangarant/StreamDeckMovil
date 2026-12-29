@@ -108,7 +108,12 @@ fn main() {
         install::Next::Relaunch(exe) => {
             drop(lock);
             match std::process::Command::new(&exe).arg("--bienvenida").spawn() {
-                Ok(_) => return,
+                Ok(_new) => {
+                    // A esta la acaba de abrir alguien, y puede ponerse delante: le cede el sitio a la bienvenida, que la enseña la otra.
+                    #[cfg(windows)]
+                    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(_new.id()) };
+                    return;
+                }
                 Err(e) => {
                     log::line(&format!("No se pudo abrir la copia instalada ({e}); sigo desde aquí"));
                     match acquire_lock() {

@@ -15,7 +15,10 @@ Start-Sleep 2; if (-not (barra)) { Stop-Process -Name explorer -Force -ErrorActi
 for ($i = 0; $i -lt 40 -and -not (barra); $i++) { Start-Sleep 0.5 }; Start-Sleep 3
 "después: barra de tareas $(barra); $(mios)"
 if ($Sonido) {
-  $t = Join-Path $env:TEMP 'vbcable'; New-Item $t -ItemType Directory -Force | Out-Null; Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip -OutFile "$t.zip"; Expand-Archive "$t.zip" $t -Force
+  $t = Join-Path $env:TEMP 'vbcable'; New-Item $t -ItemType Directory -Force | Out-Null
+  # Es de otra web, que a veces no contesta: se insiste unos minutos.
+  for ($i = 1; $i -le 10; $i++) { curl.exe -fsSL --connect-timeout 20 --max-time 120 -o "$t.zip" https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip; if ($LASTEXITCODE -eq 0) { break }; "la salida de sonido no se ha podido descargar (intento $i, código $LASTEXITCODE)"; Start-Sleep (4 * $i) }
+  Expand-Archive "$t.zip" $t -Force
   $s = Get-ChildItem $t\*.sys | Where-Object Name -like '*arm*' | Select-Object -First 1
   if ($s) { $c = (Get-AuthenticodeSignature $s.FullName).SignerCertificate; $st = New-Object Security.Cryptography.X509Certificates.X509Store 'TrustedPublisher', 'LocalMachine'; $st.Open('ReadWrite'); $st.Add($c); $st.Close() }
   Start-Service audiosrv; Start-Process -Wait -FilePath "$t\VBCABLE_Setup_x64.exe" -ArgumentList '-i', '-h' -WorkingDirectory $t; Start-Sleep 5
