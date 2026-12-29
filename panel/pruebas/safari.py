@@ -48,7 +48,13 @@ def foto(name):  # la pantalla del Mac, que queda en el registro en pequeño. De
     print(f"CAPTURA {name}.jpg {base64.b64encode(Path('pantalla.jpg').read_bytes()).decode()}", flush=True)
     subprocess.run(["sips", "-Z", "640", "pantalla.png", "--out", "mini.png"], capture_output=True); ancho, f = barra.filas(Path("mini.png").read_bytes(), 640)
     return {n: sum(max(abs(r[x + i] - c[i]) for i in range(3)) < 50 for r in f[len(f) // 6:len(f) * 7 // 8] for x in range(0, ancho * 3, 3)) for n, c in COLORES.items()}
-s = wd("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "safari"}}}); sid = "/session/" + s["sessionId"]; print("  Safari", s["capabilities"].get("browserVersion"))
+for vez in range(3):  # a veces Safari no se abre a la primera en estos Mac: se vuelve a intentar, con su mando recién arrancado
+    try: s = wd("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "safari"}}}); break
+    except OSError as e:
+        print("  · Safari no se ha abierto:", e, getattr(e, "read", bytes)()[:500], flush=True)
+        if vez == 2: raise
+        drv.kill(); drv.wait(); subprocess.run(["pkill", "-x", "Safari"]); time.sleep(5); drv = subprocess.Popen(["safaridriver", "-p", "4444"]); time.sleep(3)
+sid = "/session/" + s["sessionId"]; print("  Safari", s["capabilities"].get("browserVersion"))
 js = lambda code, *a: wd("POST", sid + "/execute/sync", {"script": code, "args": list(a)})
 try:
     t0 = time.time(); wd("POST", sid + "/url", {"url": "http://localhost:7880/?movil=1"}); time.sleep(1.5)
