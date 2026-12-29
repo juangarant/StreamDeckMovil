@@ -284,6 +284,9 @@ if SYS != "linux":
         t = time.perf_counter(); r, ms = ph.ask(t="open", app=i, **({"name": n} if n else {})); at, m = ph.wait_active(t, lambda m: m["app"] == a, 40)
         check(r.get("ok") is True and at is not None, f"la tecla «{n or 'Calculadora (sin nombre, de un móvil sin actualizar)'}» de Ubuntu la abre aquí, y su página salta sola", m or (r, since(t)))
         if at: measure("de pulsar a tenerla delante (ms)", f"{(at - t) * 1000:.0f}")
+        # La primera vez, Firefox enseña antes una ventanita, la cierra y pone delante la de verdad: tapa lo que se abra en medio.
+        end = time.time() + 30
+        while SYS == "windows" and i == FF and "MozillaWindowClass" not in marco() and time.time() < end: time.sleep(0.2)
         time.sleep(1)
     r, _ = ph.ask(t="open", app=D + "org.gnome.Characters.desktop", name="Caracteres"); check("«Caracteres» no está instalada" in r.get("error", ""), "si no está, lo dice", r)
     if SYS == "windows": sh("taskkill", "/F", "/IM", "firefox.exe")  # la ha abierto esta prueba

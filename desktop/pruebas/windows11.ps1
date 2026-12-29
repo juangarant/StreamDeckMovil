@@ -10,6 +10,8 @@ function mios { $s = (Get-Process -Id $PID).SessionId; (Get-Process | Where-Obje
 foreach ($k in 'HKLM\SOFTWARE\Policies\Microsoft\Windows\OOBE', 'HKCU\SOFTWARE\Policies\Microsoft\Windows\OOBE') { reg add $k /v DisablePrivacyExperience /t REG_DWORD /d 1 /f | Out-Null }
 reg add HKCU\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement /v ScoobeSystemSettingEnabled /t REG_DWORD /d 0 /f | Out-Null
 reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Privacy /v PrivacyConsentStatus /t REG_DWORD /d 1 /f | Out-Null
+# Al minuto de empezar la sesión, Windows abre los programas de arranque: SDM, si se acaba de instalar, se abriría otra vez en mitad de la prueba. Que lo haga ya.
+foreach ($n in 'StartupDelayInMSec', 'WaitForIdleState') { reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize /v $n /t REG_DWORD /d 0 /f | Out-Null }
 # Dos ventanas que estas máquinas abren solas, y se llevan el teclado en mitad de una prueba: la de actualizar WSL (cada vez que arranca el
 # Explorador: que en su lugar no se abra nada) y la del archivo de paginación.
 reg add 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe' /v Debugger /t REG_SZ /d "$env:windir\System32\systray.exe" /f | Out-Null
