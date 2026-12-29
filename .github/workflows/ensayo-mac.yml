@@ -44,3 +44,4 @@ jobs:
       - run: |
           for i in 1 2; do sudo ifconfig lo0 alias 192.168.77.$i; done
           python3 desktop/pruebas/directo_mac.py /Applications/SDM.app clases
+# segunda vuelta
