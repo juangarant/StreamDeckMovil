@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [m, "m 2", c, "c 2"]
+        n: [m, "m 2", c, r, q]
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
@@ -20,4 +20,4 @@ jobs:
       - run: |
           P=desktop/target/aarch64-apple-darwin/release/sdm-escritorio; A=/Applications/SDM.app/Contents; mkdir -p $A/MacOS $A/Helpers; sed s/COMPILACION/900/ desktop/mac/Info.plist > $A/Info.plist; for f in MacOS/sdm-escritorio Helpers/SDM; do cp $P $A/$f; done
           codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - $A/Helpers/SDM; codesign --force --options runtime -s - /Applications/SDM.app
-          sudo ifconfig lo0 alias 127.0.0.2; python3 .github/ensayo/estres.py /Applications/SDM.app 150 ${{ matrix.n }}
+          sudo ifconfig lo0 alias 127.0.0.2; python3 .github/ensayo/arreglo.py /Applications/SDM.app 180 ${{ matrix.n }}
