@@ -173,7 +173,8 @@ fn session(s: TcpStream) {
     if let Ok(mut g) = OUT.lock() {
         *g = Some(s);
     }
-    send(&json!({ "t": "hello", "app": "sdm-escritorio", "version": crate::VERSION, "build": crate::update::build(), "os": crate::system::OS, "can": if crate::mixer::here() { json!(["copias", "volumen", "volumenes"]) } else { json!(["copias"]) } }));
+    let can = [&["copias"], crate::mixer::can()].concat();
+    send(&json!({ "t": "hello", "app": "sdm-escritorio", "version": crate::VERSION, "build": crate::update::build(), "os": crate::system::OS, "can": can }));
     let mut r = BufReader::new(reader);
     let mut line = Vec::new();
     loop {

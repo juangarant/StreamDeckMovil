@@ -6,7 +6,7 @@ Hace falta el BlackHole (una salida que se puede volver a oír) y poder dar los 
 import base64, json, os, queue, shutil, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
-SDM = Path(sys.argv[1]).resolve(); here = Path(__file__).parent; tmp = Path(tempfile.mkdtemp()); bad = 0
+SDM = Path(sys.argv[1]).resolve(); old = sys.argv[2:] == ["antigua"]; here = Path(__file__).parent; tmp = Path(tempfile.mkdtemp()); bad = 0
 LOG = Path.home() / "Library/Application Support/SDM/sdm.log"
 def check(ok, what, extra=""):
     global bad; bad += not ok; print(("  ✓ " if ok else "  ✗ ") + what + (f"  [{extra}]" if extra != "" else ""), flush=True); return ok
@@ -42,7 +42,7 @@ def sounds(a, b, limit=5): return until(lambda: (h := heard()) and near(h[0], a)
 check(sounds(1, 1, 15), "se oyen los dos, enteros", heard())
 def obs(when): time.sleep(1); print("  · OBS,", when + ": el escritorio", heard(tmp / "todo.nivel"), "· solo Musica", heard(tmp / "uno.nivel"), flush=True)
 obs("con todo entero")
-print(sh(str(tmp / "sonido"), "procesos").stdout, sh("bash", "-c", f"cat {tmp}/*.txt; ps -Ao pid,ppid,args | grep sonido; ls -t ~/Library/Logs/DiagnosticReports | head").stdout, flush=True)
+print(sh(str(tmp / "sonido"), "procesos").stdout, sh("bash", "-c", f"grep -hv '^H ' {tmp}/*.txt; ps -Ao pid,ppid,args | grep sonido; ls -t ~/Library/Logs/DiagnosticReports | head").stdout, flush=True)
 if bad:
     foto("sin-sonido")
     for f in sorted((Path.home() / "Library/Logs/DiagnosticReports").glob("sonido*"))[-1:]: print(f.read_text()[:3500])
@@ -66,7 +66,7 @@ try:
     now = lambda: {a["id"]: a for a in m.ask(t="volumes").get("volumes", [])}
     l = until(lambda: (x := now()) and A in x and B in x and x) or m.ask(t="volumes"); check(A in l and B in l, "ve los dos programas", l)
     r = m.ask(t="volume", app=A, name="Musica", vol=0.5); check("permiso" in r.get("error", ""), "sin permiso, lo dice", r); time.sleep(2)
-    foto("permiso"); check(sounds(1, 1), "y no deja mudo a nadie", heard()); m.close()
+    check(("descárgala otra vez" in r.get("error", "")) == old == ("descargar" in m.hello["can"]), "si la app instalada no puede pedirlo, dice que hay que descargarla", m.hello["can"]); check(sounds(1, 1), "y no deja mudo a nadie", heard()); m.close()
     permit("kTCCServiceAudioCapture", "org.sdm.escritorio"); m = Movil()
     until(lambda: A in now()); t = time.time(); r = m.ask(t="volume", app=A, name="Musica", vol=0.5); check(r.get("ok"), "con permiso, baja uno", r)
     check(sounds(0.25, 1), "se oye bajo, y el otro igual que antes", heard()); print("  · en", round(time.time() - t, 2), "s")
@@ -76,8 +76,19 @@ try:
     r = m.ask(t="volume", app=A, name="", vol=1); r = m.ask(t="volume", app=A, name=""); check(r.get("muted") is False and sounds(1, 1), "y de vuelta, entero", (r, heard())); time.sleep(3); check(sounds(1, 1), "también cuando SDM se aparta", heard())
     m.ask(t="volume", app=B, name="", vol=0); m.ask(t="volume", app=A, name="", vol=0.5); check(sounds(0.25, 0), "los dos a la vez", heard())
     sh("pkill", "-x", "Musica"); sh("pkill", "-f", "tono 440"); check(sounds(0, 0), "se cierra uno", heard()); musica(); check(sounds(0.25, 0, 10), "y al volver a abrirlo, sigue bajo", heard())
-    print("  · procesador:", sh("bash", "-c", "ps -Ao pcpu,comm | grep -i sdm").stdout.strip())
-    m.close(); check(sounds(1, 1), "si SDM se cierra, vuelven a su sitio", heard()); obs("sin SDM")
+    def cpu(when): print("  · procesador,", when + ":", " · ".join(l.strip() for l in sh("bash", "-c", "top -l 2 -s 4 -stats command,cpu | grep -i '^sdm'").stdout.splitlines()[2:]), flush=True)
+    def pause(): sh("pkill", "-USR1", "-f", "tono 440")
+    def peak(since): time.sleep(0.6); return max([float(l.split()[2]) for l in (tmp / "Oido.txt").read_text().splitlines() if l.startswith("H ") and float(l.split()[1]) >= since] or [-1])
+    awake = lambda: [l.strip() for l in sh("pmset", "-g", "assertions").stdout.splitlines() if "sdm" in l.lower() or "SDM" in l]
+    cpu("uno bajado y otro en silencio"); print("  · despierto:", awake())
+    pause(); check(sounds(0, 0), "en pausa", heard()); time.sleep(1); t = time.time(); pause(); check(sounds(0.25, 0), "sigue tras una pausa corta", heard()); p = peak(t); check(p < 0.35, "sin oírse de golpe", p)
+    pause(); time.sleep(7); check(A in now(), "en pausa, sigue en la lista"); check(not awake(), "y el Mac se puede dormir", awake()); cpu("en pausa"); t = time.time(); pause(); check(sounds(0.25, 0), "sigue tras una pausa larga", heard()); p = peak(t); check(p < 0.35, "sin oírse de golpe", p)
+    m.ask(t="volume", app=B, name="", vol=1); check(sounds(0.25, 1), "el otro vuelve a sonar", heard()); time.sleep(1.5); sh("pkill", "-9", "-x", "SDM"); check(sounds(1, 1, 3), "si SDM se cae, se oye como siempre", heard()); obs("sin SDM"); m.close()
+    m = Movil(); check(sounds(0.25, 1, 6), "al abrirlo otra vez, sigue bajo", heard()); m.ask(t="volume", app=A, name="", vol=0.8); check(sounds(0.64, 1), "y se puede cambiar", heard())
+    time.sleep(1.5); m.close(); check(sounds(1, 1), "si SDM se cierra, vuelven a su sitio", heard()); m = Movil()
+    for n in ("tono 440", "tono 1000"): sh("pkill", "-f", n)
+    multi = subprocess.Popen([str(tmp / "sonido"), "multi"], stdout=subprocess.PIPE, text=True); print("  ·", multi.stdout.readline().strip(), multi.stdout.readline().strip()); time.sleep(1); musica(); juego(); check(sounds(0.64, 1, 10), "con una salida múltiple, también", heard())
+    r = m.ask(t="volume", app=B, name="", vol=0.5); check(sounds(0.64, 0.25), "los dos", (r, heard())); sh("pkill", "-f", "Oido.app"); sh("pkill", "-f", "Obs.app"); time.sleep(2); foto("indicador"); multi.kill(); m.close()
 except Exception as e: check(False, "la prueba ha llegado al final", repr(e))
 finally:
     for n in ("sonido", "sdm-escritorio", "SDM"): sh("pkill", "-x", n)

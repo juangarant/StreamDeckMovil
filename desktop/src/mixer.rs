@@ -15,6 +15,21 @@ pub fn here() -> bool {
     true
 }
 
+/// Al abrir SDM. En Windows y Linux, el volumen de cada programa lo recuerda el sistema; en Mac, SDM.
+pub fn start() {
+    #[cfg(target_os = "macos")]
+    os::start();
+}
+
+/// Lo que sabe hacer, para que el móvil no ofrezca lo que aquí no se puede. «descargar»: hay que volver a descargar la app.
+pub fn can() -> &'static [&'static str] {
+    #[cfg(target_os = "macos")]
+    if os::old_app() {
+        return &["volumen", "volumenes", "descargar"];
+    }
+    if here() { &["volumen", "volumenes"] } else { &[] }
+}
+
 /// Un programa que tiene sonido abierto (aunque ahora esté callado). Puede tener varios a la vez, como las pestañas del
 /// navegador: aquí van juntos.
 #[derive(Clone, Debug, PartialEq)]

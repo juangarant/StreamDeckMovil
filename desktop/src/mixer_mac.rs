@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 const OLD: &str = "para cambiar el volumen de cada programa hace falta macOS 14.2 o posterior";
 const ASK: &str = "el Mac te está pidiendo permiso para el audio: acéptalo y vuelve a probar";
 const DENIED: &str = "falta un permiso en el Mac: Ajustes del Sistema → Privacidad y seguridad → Grabación del audio del sistema, y activa SDM";
+const OLD_APP: &str = "la app de SDM del Mac es antigua y no puede pedir el permiso del audio: descárgala otra vez, solo esta vez";
 
 const fn sys(s: &[u8; 4]) -> Address {
     Address { selector: code(s), scope: GLOBAL, element: 0 }
@@ -70,7 +71,9 @@ extern "C" {
     fn AudioDeviceStart(dev: u32, f: Option<IoProc>) -> i32;
     fn AudioDeviceStop(dev: u32, f: Option<IoProc>) -> i32;
     fn AudioObjectSetPropertyData(id: u32, a: *const Address, qsize: u32, q: *const c_void, size: u32, data: *const c_void) -> i32;
+    fn AudioObjectAddPropertyListener(id: u32, a: *const Address, f: Listener, data: *mut c_void) -> i32;
 }
+type Listener = unsafe extern "C" fn(u32, u32, *const Address, *mut c_void) -> i32;
 
 // ---------------------------------------------------------------- El permiso
 
@@ -100,6 +103,13 @@ fn permit() -> Permit {
         1 => Permit::No,
         _ => Permit::Unasked,
     }
+}
+
+/// La app que ya estaba instalada antes de existir esto no dice para qué quiere el permiso, y entonces macOS lo niega sin
+/// preguntar. SDM no se cambia a sí mismo (launcher.rs), así que hay que descargarla otra vez.
+pub fn old_app() -> bool {
+    let plist = crate::launcher::app_exe().ok().and_then(|p| std::fs::read(p.parent()?.parent()?.join("Info.plist")).ok());
+    here() && plist.is_some_and(|t| !String::from_utf8_lossy(&t).contains("NSAudioCaptureUsageDescription")) && permit() != Permit::Yes
 }
 
 fn request() {
@@ -133,24 +143,37 @@ fn owner(pid: i32) -> Option<App> {
 
 struct Sound {
     app: App,
-    /// Los procesos con los que suena, como los llama CoreAudio.
+    /// Los procesos con los que suena, como los llama CoreAudio. En pausa, ninguno.
     procs: Vec<u32>,
     device: Option<u32>,
 }
 
-fn sounding() -> Vec<Sound> {
+/// Los que han sonado desde que se abrió SDM y siguen abiertos: en pausa también se les puede cambiar el volumen.
+static SEEN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn programs() -> Vec<Sound> {
     autoreleasepool(|_| {
         let me = std::process::id() as i32;
+        let all = list(SYSTEM, &sys(b"prs#"));
+        let Ok(mut seen) = SEEN.lock() else { return Vec::new() };
+        seen.retain(|p| all.contains(p));
         let mut out: Vec<Sound> = Vec::new();
-        for p in list(SYSTEM, &sys(b"prs#")) {
-            if get::<u32>(p, &sys(b"piro")).unwrap_or(0) == 0 {
+        for p in all {
+            let on = get::<u32>(p, &sys(b"piro")).unwrap_or(0) != 0;
+            if !on && !seen.contains(&p) {
                 continue;
             }
             let Some(app) = get::<i32>(p, &sys(b"ppid")).filter(|p| *p > 0 && *p != me).and_then(owner) else { continue };
-            let device = list(p, &Address { selector: code(b"pdv#"), scope: OUTPUT, element: 0 }).first().copied();
-            match out.iter_mut().find(|s| s.app.id == app.id) {
-                Some(s) => s.procs.push(p),
-                None => out.push(Sound { app, procs: vec![p], device }),
+            if on && !seen.contains(&p) {
+                seen.push(p);
+            }
+            let i = out.iter().position(|s| s.app.id == app.id).unwrap_or_else(|| {
+                out.push(Sound { app, procs: Vec::new(), device: None });
+                out.len() - 1
+            });
+            if on {
+                out[i].procs.push(p);
+                out[i].device = out[i].device.or_else(|| list(p, &Address { selector: code(b"pdv#"), scope: OUTPUT, element: 0 }).first().copied());
             }
         }
         out.iter_mut().for_each(|s| s.procs.sort());
@@ -199,6 +222,9 @@ struct Route {
     procs: Vec<u32>,
     out: u32,
     rate: f64,
+    /// Desde cuándo está en pausa el programa, y si ya se ha parado esto.
+    quiet: Option<Instant>,
+    resting: bool,
 }
 
 unsafe extern "C" fn play(_: u32, _: *const c_void, input: *const Buffers, _: *const c_void, output: *mut Buffers, _: *const c_void, data: *mut c_void) -> i32 {
@@ -264,6 +290,21 @@ fn dict(items: &[(&str, &AnyObject)]) -> Retained<AnyObject> {
     d
 }
 
+/// De qué se compone una salida: qué aparatos, cuál manda y si suenan todos lo mismo. Lo normal es uno; una «salida múltiple»
+/// (la que se hace para oírse y que OBS lo recoja) no puede ir dentro de otra, así que se usan los suyos.
+unsafe fn parts(out: u32, uid: &str) -> (Retained<AnyObject>, Retained<AnyObject>, Retained<AnyObject>) {
+    let own = get::<usize>(out, &sys(b"acom")).filter(|p| *p != 0).and_then(|p| Retained::from_raw(p as *mut AnyObject));
+    let of = |k: &str| own.as_ref().and_then(|d| -> Option<Retained<AnyObject>> { msg_send![&**d, objectForKey: &*NSString::from_str(k)] });
+    if let (Some(subs), Some(main)) = (of("subdevices"), of("master")) {
+        let n: usize = msg_send![&*subs, count];
+        if n > 0 {
+            return (subs, main, of("stacked").unwrap_or_else(|| number(0)));
+        }
+    }
+    let uid: Retained<AnyObject> = Retained::cast_unchecked(NSString::from_str(uid));
+    (array(&[&dict(&[("uid", &uid)])]), uid, number(0))
+}
+
 /// Permiso comprobado de verdad: ya ha llegado sonido de un programa.
 static HEARD: AtomicBool = AtomicBool::new(false);
 
@@ -283,30 +324,30 @@ impl Route {
             let desc: Retained<AnyObject> = msg_send![desc, initStereoMixdownOfProcesses: &*ids];
             let _: () = msg_send![&*desc, setName: &*NSString::from_str("SDM")];
             let _: () = msg_send![&*desc, setPrivate: Bool::YES];
-            // 2: callado mientras alguien lo recoge. Si SDM se cierra o se cuelga, vuelve a oírse solo.
-            let _: () = msg_send![&*desc, setMuteBehavior: if live { 2isize } else { 0isize }];
+            // 1: callado. Es de SDM: si se cierra o se cae, macOS lo quita y el programa vuelve a oírse solo.
+            let _: () = msg_send![&*desc, setMuteBehavior: if live { 1isize } else { 0isize }];
             let uuid: Retained<AnyObject> = msg_send![&*desc, UUID];
             let uuid: Retained<NSString> = msg_send![&*uuid, UUIDString];
 
             let gain = Gain { want: AtomicU32::new(vol.to_bits()), now: AtomicU32::new(vol.to_bits()), heard: AtomicBool::new(false), live, left: at(0), right: at(1) };
-            let mut r = Route { tap: 0, device: 0, run: None, gain: Arc::new(gain), procs: s.procs.clone(), out, rate: rate(out) };
+            let mut r = Route { tap: 0, device: 0, run: None, gain: Arc::new(gain), procs: s.procs.clone(), out, rate: rate(out), quiet: None, resting: false };
             let e = (api.create_tap)(&*desc, &mut r.tap);
             if e != 0 || r.tap == 0 {
                 return Err(fail("recogerlo", e));
             }
-            let (yes, no, uid) = (number(1), number(0), NSString::from_str(&out_uid));
-            let sub = dict(&[("uid", &uid)]);
+            let yes = number(1);
+            let (subs, main, stacked) = parts(out, &out_uid);
             let tap = dict(&[("uid", &uuid), ("drift", &yes)]);
             static N: AtomicU32 = AtomicU32::new(0);
             let mine = NSString::from_str(&format!("org.sdm.escritorio.{}.{}", std::process::id(), N.fetch_add(1, Relaxed)));
             let d = dict(&[
                 ("uid", &mine),
                 ("name", &NSString::from_str("SDM")),
-                ("master", &uid),
+                ("master", &main),
                 ("private", &yes),
-                ("stacked", &no),
+                ("stacked", &stacked),
                 ("tapautostart", &yes),
-                ("subdevices", &array(&[&sub])),
+                ("subdevices", &subs),
                 ("taps", &array(&[&tap])),
             ]);
             let e = AudioHardwareCreateAggregateDevice(&*d, &mut r.device);
@@ -341,6 +382,20 @@ impl Route {
         if e != 0 {
             crate::log::line(&format!("volumen: no se ha podido dejar aparte el micrófono de la salida ({e})"));
         }
+    }
+}
+
+impl Route {
+    /// Con el programa en pausa no se tiene nada en marcha, o el Mac no se dormiría nunca. Al volver a sonar lo arranca macOS
+    /// («tapautostart»), sin que se escape ni un instante a su volumen de antes. Falso si no se ha podido.
+    fn rest(&mut self, on: bool, now: Instant) -> bool {
+        if on {
+            (self.quiet, self.resting) = (None, false);
+        } else if !self.resting && now - *self.quiet.get_or_insert(now) > Duration::from_secs(3) {
+            self.resting = true;
+            return unsafe { AudioDeviceStop(self.device, self.run) == 0 && AudioDeviceStart(self.device, self.run) == 0 };
+        }
+        true
     }
 }
 
@@ -384,8 +439,11 @@ impl Level {
 struct State {
     /// Los que no están al máximo.
     levels: HashMap<String, Level>,
-    /// Sube con cada cambio.
+    /// Sube con cada cambio: de un volumen, o de lo que suena en el Mac.
     turn: u64,
+    /// Hasta qué cambio se ha llegado, y a cuáles no se ha podido y por qué.
+    done: u64,
+    failed: HashMap<String, (Instant, String)>,
 }
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 static CHANGED: Condvar = Condvar::new();
@@ -394,11 +452,54 @@ fn level(id: &str) -> Level {
     STATE.lock().ok().and_then(|s| s.as_ref()?.levels.get(id).copied()).unwrap_or(Level::FULL)
 }
 
+/// macOS avisa: un programa empieza a sonar o se calla, se abre o se cierra otro, cambia la salida.
+unsafe extern "C" fn moved(_: u32, _: u32, _: *const Address, _: *mut c_void) -> i32 {
+    if let Some(s) = STATE.lock().ok().as_mut().and_then(|g| g.as_mut()) {
+        s.turn += 1;
+    }
+    CHANGED.notify_all();
+    0
+}
+
+/// macOS no recuerda estos volúmenes, así que se apuntan: al volver a abrir SDM, o al actualizarse, siguen como estaban.
+fn file() -> std::path::PathBuf {
+    crate::install::data_dir().join("volumenes.json")
+}
+
+fn saved() -> HashMap<String, Level> {
+    let all: HashMap<String, (f32, bool)> = std::fs::read(file()).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
+    all.into_iter().map(|(id, (vol, muted))| (id, Level { vol: vol.clamp(0.0, 1.0), muted })).filter(|(_, l)| *l != Level::FULL).collect()
+}
+
+fn save(levels: &HashMap<String, Level>) {
+    let all: HashMap<&String, (f32, bool)> = levels.iter().map(|(id, l)| (id, (l.vol, l.muted))).collect();
+    if let Err(e) = serde_json::to_vec(&all).map_err(|e| e.to_string()).and_then(|t| std::fs::write(file(), t).map_err(|e| e.to_string())) {
+        crate::log::line(&format!("volumen: no se ha podido apuntar ({e})"));
+    }
+}
+
+/// Al abrir SDM: los programas que se dejaron bajados.
+pub fn start() {
+    if here() && permit() == Permit::Yes && !saved().is_empty() {
+        ready();
+    }
+}
+
+fn ready() {
+    static START: Once = Once::new();
+    START.call_once(|| {
+        if let Ok(mut g) = STATE.lock() {
+            *g = Some(State { levels: saved(), turn: 1, done: 0, failed: HashMap::new() });
+        }
+        let _ = std::thread::Builder::new().name("sdm-volumen".into()).spawn(keep);
+    });
+}
+
 pub fn streams() -> Result<Vec<Stream<String>>, String> {
     if !here() {
         return Err(OLD.into());
     }
-    Ok(sounding()
+    Ok(programs()
         .into_iter()
         .map(|s| {
             let l = level(&s.app.id);
@@ -418,6 +519,7 @@ pub fn set_mute(id: &String, on: bool) -> Result<(), String> {
 fn change(id: &str, f: impl FnOnce(&mut Level)) -> Result<(), String> {
     match permit() {
         Permit::Yes => {}
+        _ if old_app() => return Err(OLD_APP.into()),
         Permit::No => return Err(DENIED.into()),
         Permit::Unasked => {
             static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
@@ -430,50 +532,69 @@ fn change(id: &str, f: impl FnOnce(&mut Level)) -> Result<(), String> {
             return Err(ASK.into());
         }
     }
-    static START: Once = Once::new();
-    START.call_once(|| {
-        let _ = std::thread::Builder::new().name("sdm-volumen".into()).spawn(keep);
-    });
+    ready();
     let mut g = STATE.lock().map_err(|_| "el volumen está ocupado")?;
-    let s = g.get_or_insert_with(|| State { levels: HashMap::new(), turn: 0 });
+    let s = g.as_mut().ok_or("el volumen no está en marcha")?;
     let l = s.levels.entry(id.to_string()).or_insert(Level::FULL);
     f(l);
     if *l == Level::FULL {
         s.levels.remove(id);
     }
     s.turn += 1;
+    let mine = s.turn;
     CHANGED.notify_all();
-    Ok(())
+    // Se espera a que esté hecho: si no se puede, hay que decirlo.
+    let (g, _) = CHANGED.wait_timeout_while(g, Duration::from_millis(500), |g| g.as_ref().is_some_and(|s| s.done < mine)).map_err(|_| "el volumen está ocupado")?;
+    match g.as_ref().and_then(|s| s.failed.get(id)) {
+        Some((_, e)) => Err(e.clone()),
+        None => Ok(()),
+    }
 }
 
 /// Tiene en marcha un camino para cada programa bajado, y lo rehace si cambia la salida o si empieza a sonar desde otro proceso.
 fn keep() {
     let mut routes: HashMap<String, Route> = HashMap::new();
     let mut idle: HashMap<String, Instant> = HashMap::new();
-    let mut failed: HashMap<String, Instant> = HashMap::new();
+    let mut watched: Vec<(u32, u32)> = Vec::new();
+    let mut written = saved();
+    let mut touched: Option<Instant> = None;
+    let (mut allowed, mut asked) = (true, Instant::now());
     let mut turn = 0;
+    // Que macOS avise de lo que cambia, en vez de estar mirando.
+    let mut watch = |id: u32, what: Address| {
+        if !watched.contains(&(id, what.selector)) && unsafe { AudioObjectAddPropertyListener(id, &what, moved, std::ptr::null_mut()) } == 0 {
+            watched.push((id, what.selector));
+        }
+        if watched.len() > 2000 {
+            watched.clear();
+        }
+    };
+    watch(SYSTEM, sys(b"prs#"));
+    watch(SYSTEM, sys(b"dOut"));
     loop {
         let levels = {
             let Ok(mut g) = STATE.lock() else { return };
             loop {
-                match g.as_ref() {
-                    // Nadie bajado y nada en marcha: a dormir hasta que haga falta.
-                    Some(s) if s.turn != turn || !s.levels.is_empty() || !routes.is_empty() => {
-                        if s.turn != turn {
-                            break;
-                        }
-                        let wait = if HEARD.load(Relaxed) { 300 } else { 50 };
-                        let Ok((next, _)) = CHANGED.wait_timeout(g, Duration::from_millis(wait)) else { return };
-                        g = next;
-                        break;
-                    }
-                    _ => {
-                        let Ok(next) = CHANGED.wait(g) else { return };
-                        g = next;
-                    }
+                let Some(s) = g.as_ref() else { return };
+                // Nadie bajado y nada en marcha: a dormir hasta que haga falta.
+                let busy = !s.levels.is_empty() || !routes.is_empty() || touched.is_some();
+                if busy && s.turn != turn {
+                    break;
+                }
+                if !busy {
+                    let Ok(next) = CHANGED.wait(g) else { return };
+                    g = next;
+                    continue;
+                }
+                let proving = !HEARD.load(Relaxed) && !routes.is_empty();
+                let wait = if proving { 50 } else if touched.is_some() || !idle.is_empty() { 500 } else { 2000 };
+                let Ok((next, late)) = CHANGED.wait_timeout(g, Duration::from_millis(wait)) else { return };
+                g = next;
+                if late.timed_out() {
+                    break;
                 }
             }
-            let Some(s) = g.as_ref() else { continue };
+            let Some(s) = g.as_ref() else { return };
             turn = s.turn;
             s.levels.clone()
         };
@@ -484,7 +605,25 @@ fn keep() {
             }
         }
         let now = Instant::now();
-        let all = sounding();
+        // Mientras se arrastra el dedo no se escribe nada: solo cuando lleva un momento quieto.
+        if levels != written {
+            touched.get_or_insert(now);
+        } else {
+            touched = None;
+        }
+        if touched.is_some_and(|t| now - t > Duration::from_secs(1)) {
+            save(&levels);
+            (written, touched) = (levels.clone(), None);
+        }
+        // Si se quita el permiso, macOS da silencio: hay que soltarlos todos, o se quedarían mudos.
+        if now - asked > Duration::from_secs(5) {
+            (allowed, asked) = (permit() == Permit::Yes, now);
+        }
+        let mut all = programs();
+        for p in list(SYSTEM, &sys(b"prs#")) {
+            watch(p, sys(b"piro"));
+        }
+        all.retain(|s| !s.procs.is_empty());
         let main = get::<u32>(SYSTEM, &sys(b"dOut")).filter(|d| *d != 0);
         // El que vuelve al máximo sigue un momento por aquí: al arrastrar el dedo se pasa por ahí.
         for id in routes.keys() {
@@ -500,24 +639,37 @@ fn keep() {
             // Con otra salida, otros procesos u otra velocidad, hay que hacerlo de nuevo. En pausa se deja como está.
             let same = s.is_none_or(|s| s.procs == r.procs && s.device.or(main) == Some(r.out)) && rate(r.out) == r.rate && get::<u32>(r.device, &sys(b"livn")).unwrap_or(0) != 0;
             let proven = r.gain.live || !HEARD.load(Relaxed);
-            !done && same && proven && !(s.is_none() && r.procs.iter().all(|p| get::<i32>(*p, &sys(b"ppid")).is_none()))
+            let gone = s.is_none() && r.procs.iter().all(|p| get::<i32>(*p, &sys(b"ppid")).is_none());
+            allowed && !done && same && proven && !gone && r.rest(s.is_some(), now)
         });
         idle.retain(|id, _| routes.contains_key(id));
-        failed.retain(|_, t| now - *t < Duration::from_secs(5));
-        for s in &all {
+        let mut wrong: HashMap<String, (Instant, String)> = HashMap::new();
+        let old = STATE.lock().ok().and_then(|g| Some(g.as_ref()?.failed.clone())).unwrap_or_default();
+        for s in all.iter().filter(|_| allowed) {
             let Some(l) = levels.get(&s.app.id) else { continue };
-            if routes.contains_key(&s.app.id) || failed.contains_key(&s.app.id) {
+            if routes.contains_key(&s.app.id) {
+                continue;
+            }
+            // Si no se ha podido, se vuelve a probar al rato, no sin parar.
+            if let Some(o) = old.get(&s.app.id).filter(|o| now - o.0 < Duration::from_secs(5)) {
+                wrong.insert(s.app.id.clone(), o.clone());
                 continue;
             }
             match s.device.or(main).ok_or_else(|| "el Mac no tiene por dónde sonar".to_string()).and_then(|d| Route::new(s, d, l.gain())) {
                 Ok(r) => {
+                    watch(r.out, sys(b"nsrt"));
+                    watch(r.device, sys(b"livn"));
                     routes.insert(s.app.id.clone(), r);
                 }
                 Err(e) => {
                     crate::log::line(&format!("volumen: {e}"));
-                    failed.insert(s.app.id.clone(), now);
+                    wrong.insert(s.app.id.clone(), (now, e));
                 }
             }
         }
+        if let Some(s) = STATE.lock().ok().as_mut().and_then(|g| g.as_mut()) {
+            (s.done, s.failed) = (turn, wrong);
+        }
+        CHANGED.notify_all();
     }
 }

@@ -142,6 +142,7 @@ fn run(lock: TcpListener, welcome: bool) {
         });
     }
     update::start();
+    mixer::start();
     editor::start();
     #[cfg(all(unix, not(target_os = "macos")))]
     std::thread::spawn(|| {
