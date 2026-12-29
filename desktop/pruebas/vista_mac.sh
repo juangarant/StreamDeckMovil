@@ -8,6 +8,6 @@ while True: c, _ = s.accept(); c.makefile("rb").readline(); c.sendall(b'{"t":"wa
 PY
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'
 open --env SDM_MOVIL=192.168.77.1 "$1"; sleep 5; foto m-inicio; sleep 4
-osascript -e 'tell application "System Events" to get name of every process whose background only is true' | tr ',' '\n' | grep -i sdm
-for p in SDM sdm-escritorio; do osascript -e "tell application \"System Events\" to tell process \"$p\" to click menu bar item 1 of menu bar 2" & done; sleep 3; foto m-menu; pkill osascript
+for p in SDM sdm-escritorio; do osascript -e "tell application \"System Events\" to tell process \"$p\" to get {name, count of menu bars, count of menu bar items of menu bar 1, description of menu bar items of menu bar 1}" 2>&1; done
+for b in 1 2; do for p in SDM sdm-escritorio; do osascript -e "tell application \"System Events\" to tell process \"$p\" to click menu bar item 1 of menu bar $b" & done; sleep 3; foto m-menu$b; pkill osascript; osascript -e 'tell application "System Events" to key code 53'; done
 osascript -e 'tell application "System Events" to key code 53'; osascript -e 'display notification "Tienes la última versión (compilación 63)." with title "SDM Escritorio está al día"'; sleep 1.5; foto m-aviso

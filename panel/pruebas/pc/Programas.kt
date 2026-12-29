@@ -43,7 +43,9 @@ fun programas(host: String) {
     check("no sale en el directo" in tap(key(game.id, game.name, "directo")).orEmpty(), "si no sale en el directo, lo dice")
     // Los sonidos de las teclas: los toca OBS, que si no, no saldrían.
     java.io.File(local.javaClass.getDeclaredField("ctx").apply { isAccessible = true }.let { (it.get(local) as android.content.Context).filesDir }, "sonidos").apply { mkdirs() }.let { java.io.File(it, "a.wav").writeBytes(ByteArray(100)) }
-    val hear = tap(JSONObject().put("type", "sound").put("file", "sonidos/a.wav")); check(hear == "" && audio(Obs.SOUND_INPUT)?.optString("orden") == "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART", "los sonidos de las teclas salen por OBS", "$hear ${audio(Obs.SOUND_INPUT)}"); ask("pon mundo('RemoveInput',{'inputName':'${Obs.SOUND_INPUT}'})")
+    fun from() = audio(Obs.SOUND_INPUT)?.optJSONObject("set")?.optString("input")
+    val hear = tap(JSONObject().put("type", "sound").put("file", "sonidos/a.wav")); val url = from().orEmpty(); check(hear == "" && "/sonidos/a.wav?toque=" in url && Obs.wantsSound(url.substringAfter("?")), "los sonidos de las teclas salen por OBS", "$hear ${audio(Obs.SOUND_INPUT)}")
+    check(!Obs.wantsSound("") && !Obs.wantsSound("toque=0") && tap(JSONObject().put("type", "sound").put("stop", true)) == "" && from() == "" && !Obs.wantsSound(url.substringAfter("?")), "y al pararlos se le quitan, para que no los repita", from()); ask("pon mundo('RemoveInput',{'inputName':'${Obs.SOUND_INPUT}'})")
     // Escenas que cambian
     ask("pon X['escenas']['Nueva']=[]"); check(wait(4000) { inside("Nueva") }, "una escena nueva también los lleva")
     ask("pon S.update(scene='Con chat')"); check(wait(4000) { scenes("Otra", "Con chat", "Juego") == "Con chat, Juego" }, "al ver sola la que iba dentro, los lleva ella", scenes("Otra", "Con chat", "Juego"))
@@ -75,7 +77,7 @@ fun mando(archivo: String?) {
     setProp(HidOut, "netUp", true); val ctx = Ctx(java.io.File.createTempFile("sdm-man", "").apply { delete(); mkdirs() }); Diag.init(ctx)
     val cfg = JSONObject(archivo?.let { java.io.File(it).readText() } ?: """{"obs":{"host":"localhost","port":4455},"barra":true,"pages":[]}"""); val local = Local(ctx)
     EditorServer(ctx, object : EditorServer.Api { override fun config() = cfg.toString(); override fun saved() = 0L; override fun saveConfig(json: JSONObject): String? = null; override fun status() = JSONObject(); override fun test(a: JSONObject): String? = null; override fun obs() = JSONObject(); override fun setCounter(id: String, value: Int) {}; override fun update(json: JSONObject) {}; override fun pc(what: String) = JSONObject(); override fun wifi() = JSONObject() }).start()
-    Directo.onChange = { AgentLink.setFollow(emptySet(), emptyList(), Directo.on) }; AgentLink.start(); Obs.deckCfg = cfg; Obs.startPolling()
+    Directo.onChange = { AgentLink.setFollow(emptySet(), emptyList(), Directo.on) }; AgentLink.start(); Obs.deckCfg = cfg; val troubles = java.util.concurrent.ConcurrentLinkedQueue<String>(); Obs.onTrouble = { troubles.add(it) }; Obs.startPolling()
     while (true) {
         val m = JSONObject(readLine() ?: System.exit(0).toString()); val a = m.optJSONObject("a") ?: JSONObject()
         val out = try {
@@ -84,6 +86,7 @@ fun mando(archivo: String?) {
                 "teclas" -> JSONObject(Obs.states.mapValues { (_, s) -> JSONObject().put("on", s.on).put("off", s.off).put("label", s.label ?: "").put("vol", s.vol.toDouble()) }.toMap()).also { o -> Obs.timers.forEach { (k, v) -> o.optJSONObject(k)?.put("label", v.label(android.os.SystemClock.elapsedRealtime())) } }
                 "barra" -> Obs.bar?.let { JSONObject().put("live", it.live != null).put("rec", it.rec != null).put("fps", it.fps).put("cpu", it.cpu).put("dropped", it.dropped).put("kbps", it.kbps) } ?: JSONObject()
                 "listas" -> Obs.lists(cfg)
+                "líos" -> JSONObject().put("líos", JSONArray(generateSequence { troubles.poll() }.toList()))
                 "ask" -> Directo.ask(cfg, a)
                 "slide" -> { var bad: String? = null; for (i in 1..40) { local.slide(cfg, a, (m.getDouble("p") * i / 40).toFloat()) { bad = it }; Thread.sleep(8) }; Thread.sleep(400); JSONObject().put("error", bad ?: JSONObject.NULL) }
                 "tap" -> { val q = java.util.concurrent.ArrayBlockingQueue<String>(1); local.run(a, cfg, "down", "0:0") { q.offer(it ?: "") }; JSONObject().put("error", q.poll(8, java.util.concurrent.TimeUnit.SECONDS) ?: "no acaba") }

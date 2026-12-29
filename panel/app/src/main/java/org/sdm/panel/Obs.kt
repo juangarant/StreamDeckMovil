@@ -71,7 +71,7 @@ object Obs {
 
     /** La red del cable acaba de (re)activarse: se reconecta con OBS ya, sin esperar a los reintentos. */
     fun kick() {
-        soundReady = false
+        soundReady = false; monitored = ""
         drop()
         thread(isDaemon = true) { bg.reset(); poke(); main.reset(); th.reset(); own.reset() }
     }
@@ -80,24 +80,27 @@ object Obs {
     const val SOUND_INPUT = "🔊 Sonidos del móvil (SDM Panel)"
     private val OLD_SOUND_INPUTS = listOf("SDM Sonidos")
     @Volatile private var soundReady = false
+    private var monitored = ""
 
     /**
      * Sonido por el ordenador (y en el directo): OBS lo reproduce con la fuente [SOUND_INPUT], que lee el
      * archivo del móvil por el cable (http://192.168.77.1:7880/sonidos/…). Todo es automático:
-     *  - se crea sola la primera vez (o se renombra la antigua) con «Monitorizar y emitir», para que suene
-     *    en tus auriculares y en el directo;
+     *  - se crea sola la primera vez (o se renombra la antigua), y suena en tus auriculares y en el directo
+     *    (una sola vez: ver [capturesItself]);
      *  - se añade a todas las escenas, bloqueada (es solo audio: no se ve);
-     *  - antes de cada sonido se comprueba que está en la escena que se emite.
+     *  - antes de cada sonido se comprueba que está en la escena que se emite;
+     *  - en cuanto acaba, se le quita ([watchEnd]).
      */
     fun playSound(cfg: JSONObject, file: String, volume: Double) {
         val input = SOUND_INPUT
-        val url = "http://192.168.77.1:${EditorServer.PORT}/sonidos/" + java.net.URLEncoder.encode(file, "UTF-8").replace("+", "%20")
+        val n = touches.incrementAndGet()
+        val url = "http://192.168.77.1:${EditorServer.PORT}/sonidos/" + java.net.URLEncoder.encode(file, "UTF-8").replace("+", "%20") + "?toque=$n"
         // Por la conexión de los estados: son muchas peticiones seguidas y no deben retrasar una tecla.
         fun r(type: String, d: JSONObject? = null) = bg.request(cfg, type, d, false)
         fun tryR(type: String, d: JSONObject? = null) = try { r(type, d) } catch (_: ObsError) { null }
         val settings = JSONObject().put("is_local_file", false).put("input", url)
             .put("restart_on_activate", false).put("close_when_inactive", false).put("clear_on_media_end", true)
-            .put("looping", false).put("hw_decode", false).put("buffering_mb", 1).put("reconnect_delay_sec", 1)
+            .put("looping", false).put("hw_decode", false).put("buffering_mb", 1).put("reconnect_delay_sec", 60)
         val scene = r("GetCurrentProgramScene").optString("currentProgramSceneName")
 
         if (!soundReady) {
@@ -107,20 +110,67 @@ object Obs {
             }
             if (!exists) {
                 r("CreateInput", JSONObject().put("sceneName", scene).put("inputName", input)
-                    .put("inputKind", "ffmpeg_source").put("inputSettings", settings).put("sceneItemEnabled", true))
+                    .put("inputKind", "ffmpeg_source").put("inputSettings", JSONObject(settings.toString()).put("input", "")).put("sceneItemEnabled", true))
                 Diag.log("OBS: creada la fuente «$input»")
             }
-            tryR("SetInputAudioMonitorType", JSONObject().put("inputName", input).put("monitorType", "OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT"))
             // En todas las escenas, bloqueada.
             val scenes = tryR("GetSceneList")?.optJSONArray("scenes") ?: JSONArray()
             for (k in 0 until scenes.length()) addSoundTo(cfg, scenes.getJSONObject(k).optString("sceneName"))
             soundReady = true
         }
         addSoundTo(cfg, scene)
-        r("SetInputSettings", JSONObject().put("inputName", input).put("inputSettings", settings).put("overlay", true))
+        val how = "OBS_MONITORING_TYPE_MONITOR_" + if (capturesItself(cfg)) "ONLY" else "AND_OUTPUT"
+        if (how != monitored && tryR("SetInputAudioMonitorType", JSONObject().put("inputName", input).put("monitorType", how)) != null) monitored = how
         tryR("SetInputVolume", JSONObject().put("inputName", input).put("inputVolumeMul", volume.coerceIn(0.0, 1.0)))
         tryR("SetInputMute", JSONObject().put("inputName", input).put("inputMuted", false))
-        r("TriggerMediaInputAction", JSONObject().put("inputName", input).put("mediaAction", "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART"))
+        playing = n
+        r("SetInputSettings", JSONObject().put("inputName", input).put("inputSettings", settings).put("overlay", true)) // con otra dirección, empieza solo
+        thread(name = "sdm-obs-sonido", isDaemon = true) { watchEnd(cfg, n) }
+    }
+
+    private val touches = java.util.concurrent.atomic.AtomicInteger()
+    /** Qué toque está sonando por OBS (0: ninguno). */
+    @Volatile private var playing = 0
+
+    /** ¿Es para la tecla que se acaba de tocar? Cualquier otra vez que OBS pida un sonido, es que lo quiere repetir. */
+    fun wantsSound(query: String) = playing != 0 && query == "toque=$playing"
+
+    /**
+     * Para OBS, un sonido que llega por la red es una emisora: al acabar (o al pararlo) cree que se ha cortado, y al rato la vuelve a
+     * poner desde el principio. Por eso, en cuanto acaba, se le quita la dirección.
+     */
+    private fun watchEnd(cfg: JSONObject, n: Int) {
+        var quiet = 0
+        while (playing == n && quiet < 2) {
+            Thread.sleep(700)
+            val st = try { bg.request(cfg, "GetMediaInputStatus", JSONObject().put("inputName", SOUND_INPUT), false).optString("mediaState") } catch (_: Exception) { "" }
+            if (st.substringAfterLast('_') in setOf("PLAYING", "OPENING", "BUFFERING", "PAUSED")) quiet = 0 else quiet++
+        }
+        if (playing == n) try { hush(bg, cfg, false) } catch (_: Exception) {}
+    }
+
+    /** Calla los sonidos que toca OBS, y se los quita. Si aún no ha tocado ninguno, no hay nada que hacer. */
+    private fun hush(cl: Client, cfg: JSONObject, quick: Boolean) {
+        playing = 0
+        try { cl.request(cfg, "SetInputSettings", JSONObject().put("inputName", SOUND_INPUT).put("inputSettings", JSONObject().put("input", "")).put("overlay", true), quick) } catch (_: ObsError) {}
+    }
+
+    /**
+     * ¿Recoge ya OBS lo que él mismo pone en los auriculares? Es lo normal en Windows y Linux: el «Audio del escritorio» es el del
+     * mismo aparato. Entonces basta con que el sonido se oiga; si además se emitiera, saldría dos veces en el directo.
+     */
+    private fun capturesItself(cfg: JSONObject): Boolean {
+        fun ask(type: String, d: JSONObject) = try { bg.request(cfg, type, d, false) } catch (_: ObsError) { JSONObject() }
+        fun JSONObject.text(k: String) = if (isNull(k)) "" else optString(k)
+        val to = ask("GetProfileParameter", JSONObject().put("parameterCategory", "Audio").put("parameterName", "MonitoringDeviceId"))
+            .let { it.text("parameterValue").ifEmpty { it.text("defaultParameterValue") }.ifEmpty { "default" } }
+        val all = ask("GetInputList", JSONObject()).optJSONArray("inputs") ?: return false
+        return (0 until all.length()).mapNotNull { all.optJSONObject(it) }.filter { "output_capture" in it.optString("inputKind") }.any {
+            val n = JSONObject().put("inputName", it.optString("inputName"))
+            (ask("GetInputSettings", n).optJSONObject("inputSettings")?.text("device_id") ?: "").ifEmpty { "default" } == to &&
+                !ask("GetInputMute", n).optBoolean("inputMuted", true) && ask("GetInputVolume", n).optDouble("inputVolumeMul", 0.0) > 0.001 &&
+                ask("GetSourceActive", JSONObject().put("sourceName", it.optString("inputName"))).optBoolean("videoActive")
+        }
     }
 
     /** Que la fuente de sonidos esté en esa escena (visible para que suene) y bloqueada. */
@@ -157,17 +207,51 @@ object Obs {
             // El mezclador, con un toque: silenciar. (Arrastrando, el volumen: Local.volume.)
             "VolumeSlider" -> return main.request(cfg, "ToggleInputMute", JSONObject().put("inputName", data?.optString("inputName").orEmpty()), quick)
             "Panic" -> return panic(cfg, data?.optString("sceneName").orEmpty())
+            "ToggleRecordPause" -> return pause(cfg, quick)
+            "SaveReplayBuffer" -> return try { main.request(cfg, type, data, quick) } catch (e: ObsError) {
+                if (e.code != 501) throw e
+                main.request(cfg, "StartReplayBuffer", null, false)
+                throw ObsError("la repetición estaba parada: ya está en marcha, y desde ahora esta tecla guarda lo último que ha pasado")
+            }
+            "ToggleStream", "ToggleRecord" -> return main.request(cfg, type, data, quick).also { if (it.optBoolean("outputActive")) starting[type] = SystemClock.elapsedRealtime() else starting.remove(type) }
             "CreateText" -> return createText(cfg, data?.optString("inputName").orEmpty(), data?.optString("text").orEmpty())
             "StopSounds" -> {
                 AgentLink.send(JSONObject().put("t", "stop_sounds")) // también los que suenan por el ordenador
+                hush(main, cfg, quick); return JSONObject()
             }
         }
-        when (type) {
-            "StopSounds" -> return try {
-                main.request(cfg, "TriggerMediaInputAction", JSONObject().put("inputName", SOUND_INPUT).put("mediaAction", "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP"), quick)
-            } catch (_: ObsError) { JSONObject() } // aún no ha sonado nada
-        }
         return main.request(cfg, type, data, quick)
+    }
+
+    /**
+     * Pausa la grabación, o sigue con ella. OBS contesta que sí aunque no pueda (con la grabación igual que la emisión, que es como
+     * viene, no sabe): se mira si lo ha hecho.
+     */
+    private fun pause(cfg: JSONObject, quick: Boolean): JSONObject {
+        val was = main.request(cfg, "GetRecordStatus", null, quick)
+        if (!was.optBoolean("outputActive")) throw ObsError("no se está grabando: no hay nada que pausar")
+        val r = main.request(cfg, "ToggleRecordPause", null, false)
+        for (i in 1..12) {
+            if (main.request(cfg, "GetRecordStatus", null, false).optBoolean("outputPaused") != was.optBoolean("outputPaused")) return r
+            Thread.sleep(50)
+        }
+        val full = main.request(cfg, "GetProfileParameter", JSONObject().put("parameterCategory", "Output").put("parameterName", "Mode"), false).optString("parameterValue") == "Advanced"
+        throw ObsError("OBS no puede pausar si graba lo mismo que emite: en OBS, Ajustes → Salida, elige " + if (full) "otro codificador para la grabación" else "otra «Calidad de grabación»")
+    }
+
+    // ---------------------------------------------------------------- al empezar
+
+    /** Directo o grabación que se acaban de pedir, y cuándo: OBS dice que sí, y luego puede no arrancar (sin internet, con otra clave…). */
+    private val starting = ConcurrentHashMap<String, Long>()
+    /** Algo que se había pedido no ha salido bien, y ya no hay ninguna tecla esperando la respuesta. */
+    var onTrouble: ((String) -> Unit)? = null
+
+    /** Lo que se ha pedido, ¿ha arrancado ya? [over]: OBS avisa de que ha terminado. */
+    private fun started(type: String, active: Boolean, over: Boolean = false) {
+        val at = starting[type] ?: return
+        if (!active && !over && SystemClock.elapsedRealtime() - at < 15_000) return
+        if (starting.remove(type) == null || active) return
+        onTrouble?.invoke((if (type == "ToggleStream") "el directo no ha empezado" else "la grabación no ha empezado") + ": mira qué dice OBS en el ordenador")
     }
 
     // ---------------------------------------------------------------- emergencia
@@ -197,7 +281,7 @@ object Obs {
             val open = mics(main, cfg).filter { try { !r("GetInputMute", JSONObject().put("inputName", it)).optBoolean("inputMuted") } catch (_: ObsError) { false } }
             val n = Before(now(), scene); before = n
             for (m in open) if (tryR("silenciar «$m»", "SetInputMute", JSONObject().put("inputName", m).put("inputMuted", true))) n.mics.add(m)
-            try { r("TriggerMediaInputAction", JSONObject().put("inputName", SOUND_INPUT).put("mediaAction", "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP")) } catch (_: ObsError) {} // aún no ha sonado nada
+            hush(main, cfg, false)
             if (scene.isNotEmpty() && scene != n.scene) tryR("poner la escena «$scene»", "SetCurrentProgramScene", JSONObject().put("sceneName", scene))
         }
         if (wrong.isNotEmpty()) throw ObsError("OBS no ha podido ${wrong.joinToString(", ")}")
@@ -258,7 +342,9 @@ object Obs {
                             if (d.optString("requestId") != id) continue
                             val st = d.optJSONObject("requestStatus")
                             if (st != null && !st.optBoolean("result")) {
-                                throw ObsError("OBS: ${st.optString("comment", "código " + st.optInt("code"))}")
+                                val code = st.optInt("code")
+                                if (!quick) Diag.log("OBS: $type → $code ${st.optString("comment")}")
+                                throw ObsError(explain(type, data, code), code)
                             }
                             return d.optJSONObject("responseData") ?: JSONObject()
                         }
@@ -274,7 +360,7 @@ object Obs {
                         if (fresh || attempt == 2) {
                             problem = e.message ?: e.toString()
                             downUntil = SystemClock.elapsedRealtime() + 2000
-                            val m = if (problem.startsWith("OBS")) problem else "OBS no responde por el cable ($problem)"
+                            val m = if (e is Down) problem else "OBS no responde por el cable ($problem)"
                             throw if (reached) Unanswered(m) else IllegalStateException(m)
                         }
                     }
@@ -288,17 +374,42 @@ object Obs {
     }
 
     /** OBS ha recibido la petición: no hay que repetirla de otra manera (con su atajo). */
-    class ObsError(msg: String) : Exception(msg)
+    class ObsError(msg: String, val code: Int = 0) : Exception(msg)
+    /** No se ha podido llegar a OBS, y se sabe por qué. */
+    private class Down(msg: String) : IllegalStateException(msg)
     /** Se le ha mandado, pero no ha contestado: puede que lo haya hecho y puede que no. */
     class Unanswered(msg: String) : IllegalStateException(msg)
 
     /** Peticiones que, repetidas, no dan lo mismo. */
     private val ONCE = Regex("^(Toggle|Trigger|Save|Split|Create)")
 
+    /** Qué decir cuando OBS no puede con una petición: él lo dice en inglés, o solo con un número. Con los nombres de su menú en español. */
+    internal fun explain(type: String, d: JSONObject?, code: Int): String {
+        fun n(k: String) = "«${d?.optString(k).orEmpty()}»"
+        val again = "elige otra en el editor"
+        return when {
+            code == 204 -> "tu OBS es antiguo y no sabe hacer esto: actualízalo"
+            code == 207 -> "OBS se está abriendo: prueba otra vez en unos segundos"
+            "ReplayBuffer" in type && code == 604 -> "la repetición está quitada en OBS: ponla en Ajustes → Salida → «Activar el búfer de repetición»"
+            "VirtualCam" in type && code == 604 -> "este ordenador no tiene instalada la cámara virtual de OBS"
+            code == 501 && (type == "SplitRecordFile" || type == "CreateRecordChapter") -> "no se está grabando"
+            type == "SplitRecordFile" -> "para dividir la grabación, en OBS: Ajustes → Salida → Grabación → «Dividir archivo automáticamente» → «Solo dividir manualmente»"
+            type == "CreateRecordChapter" -> "para marcar capítulos, OBS tiene que grabar en «MP4 híbrido»: Ajustes → Salida → Formato de grabación"
+            type == "TriggerStudioModeTransition" && code == 506 -> "el modo estudio está quitado: ponlo primero"
+            type == "TriggerHotkeyByName" -> "tu OBS es antiguo y no sabe hacer capturas: actualízalo"
+            type == "CreateInput" && code == 601 -> "en OBS ya hay algo que se llama ${n("inputName")}: ponle otro nombre"
+            type == "GetSceneItemId" -> "la escena que se ve no tiene la fuente ${n("sourceName")}"
+            "Filter" in type && code == 600 -> "OBS ya no tiene el filtro ${n("filterName")} en ${n("sourceName")}: elige otro en el editor"
+            code == 600 && d?.has("sceneName") == true -> "OBS ya no tiene la escena ${n("sceneName")}: $again"
+            code == 600 && d?.has("inputName") == true -> "OBS ya no tiene ${n("inputName")}: $again"
+            code == 604 && d?.has("inputName") == true -> "${n("inputName")} no tiene sonido en OBS: $again"
+            else -> "OBS no ha podido hacerlo (código $code)"
+        }
+    }
+
     private fun toggleSource(cl: Client, cfg: JSONObject, source: String): JSONObject {
         val scene = cl.request(cfg, "GetCurrentProgramScene", null, false).optString("currentProgramSceneName")
         val item = cl.request(cfg, "GetSceneItemId", JSONObject().put("sceneName", scene).put("sourceName", source), false).optInt("sceneItemId", -1)
-        if (item < 0) throw IllegalStateException("la escena actual no tiene la fuente «$source»")
         val on = cl.request(cfg, "GetSceneItemEnabled", JSONObject().put("sceneName", scene).put("sceneItemId", item), false).optBoolean("sceneItemEnabled", true)
         return cl.request(cfg, "SetSceneItemEnabled", JSONObject().put("sceneName", scene).put("sceneItemId", item).put("sceneItemEnabled", !on), false)
     }
@@ -314,7 +425,7 @@ object Obs {
         var host = ""; var port = 0
         var err: Exception? = null
         val all = targets(cfg)
-        val port0 = all.firstOrNull()?.second ?: throw IllegalStateException("el móvil no está conectado al ordenador")
+        val port0 = all.firstOrNull()?.second ?: throw Down("el móvil no está conectado al ordenador")
         // Si la última vez solo se llegó a través de SDM Escritorio, se empieza por ahí.
         if (viaAgent) {
             val t = AgentLink.tunnel(port0)
@@ -329,8 +440,12 @@ object Obs {
             if (!viaAgent) Diag.log("OBS: el ordenador no deja llegar directamente; va por SDM Escritorio")
             viaAgent = true
         }
-        err?.let { throw IllegalStateException(if (it.message?.contains("ECONNREFUSED") == true)
-            "el ordenador no acepta la conexión en el puerto $port0: ¿está activado el servidor WebSocket en OBS?" else it.message ?: it.toString()) }
+        err?.let {
+            // Con SDM Escritorio, lo ha intentado también él desde dentro: OBS no está. Windows no dice «cerrado», solo deja de contestar.
+            throw if (AgentLink.connected || it.message?.contains("refused", true) == true)
+                Down("OBS está cerrado. Si lo tienes abierto, activa en él Herramientas → Ajustes del servidor WebSocket")
+            else Down("no se llega a OBS (${if (it is java.net.SocketTimeoutException) "el ordenador no contesta" else it.message}). Con SDM Escritorio en el ordenador se arregla solo")
+        }
         s.soTimeout = 3000
         s.tcpNoDelay = true
         val c = Conn(s)
@@ -341,14 +456,14 @@ object Obs {
             val ident = JSONObject().put("rpcVersion", 1).put("eventSubscriptions", subs)
             hello.optJSONObject("authentication")?.let { a ->
                 val pw = cfg.optJSONObject("obs")?.optString("password").orEmpty()
-                if (pw.isEmpty()) { refused = true; throw IllegalStateException("OBS pide contraseña: escríbela en Editar → Ajustes → OBS") }
+                if (pw.isEmpty()) { refused = true; throw Down("OBS pide contraseña: escríbela en Editar → Ajustes → OBS") }
                 val secret = b64(sha256(pw + a.getString("salt")))
                 ident.put("authentication", b64(sha256(secret + a.getString("challenge"))))
             }
             c.send(JSONObject().put("op", 1).put("d", ident))
             // Si la contraseña no es la suya, OBS cuelga.
             val op = try { JSONObject(c.recv()).optInt("op") } catch (_: IllegalStateException) { 0 }
-            if (op != 2) { refused = true; throw IllegalStateException("OBS no acepta la contraseña: revísala en Editar → Ajustes → OBS") }
+            if (op != 2) { refused = true; throw Down("OBS no acepta la contraseña: revísala en Editar → Ajustes → OBS") }
             refused = false
         } catch (e: Exception) { c.close(); throw e }
         if (subs == 0) Diag.log("OBS conectado en $host:$port")
@@ -563,7 +678,12 @@ object Obs {
                     while (true) {
                         val m = c.recvOrNull()
                         if (m == null) { if (!useful()) break; continue }
-                        if (JSONObject(m).optInt("op") == 5) { poke(); if (Directo.on) Directo.poke() }
+                        val o = JSONObject(m); if (o.optInt("op") != 5) continue
+                        poke(); if (Directo.on) Directo.poke()
+                        val d = o.optJSONObject("d")
+                        if (d?.optJSONObject("eventData")?.optString("outputState") == "OBS_WEBSOCKET_OUTPUT_STOPPED") when (d.optString("eventType")) {
+                            "StreamStateChanged" -> started("ToggleStream", false, true); "RecordStateChanged" -> started("ToggleRecord", false, true)
+                        }
                     }
                 } catch (_: Exception) {
                 } finally { eventsOn = false; c?.close() }
@@ -637,10 +757,12 @@ object Obs {
             var statesAt = 0L
             var barAt = 0L
             var asked = true
+            var met = false // ya se le ha quitado el sonido que pudiera tener de otra vez
             while (true) {
                 val cfg = deckCfg
                 val now = SystemClock.elapsedRealtime()
                 try {
+                    if (!bg.connected) met = false else if (!met && cfg != null) { met = true; if (playing == 0) hush(bg, cfg, false) }
                     if (cfg == null || !HidOut.netUp) forget()
                     else {
                         if (!hasObsKeys(cfg)) setStates(emptyMap(), emptyMap())
@@ -655,7 +777,7 @@ object Obs {
                 } catch (e: Exception) {
                     forget()
                     // OBS se ha cerrado: la conexión de las teclas no se entera sola hasta la siguiente pulsación, y parecería que sigue ahí.
-                    if (!bg.connected && main.connected && bg.problem.contains("refused", true)) main.reset()
+                    if (cfg != null && !bg.connected && main.connected) try { main.request(cfg, "GetVersion", null, true) } catch (_: Exception) {}
                 }
                 if (cfg != null && bg.connected && !main.connected) warm(cfg)
                 synchronized(wake) {
@@ -718,11 +840,12 @@ object Obs {
                 val id = "$pi:${k.optInt("pos")}"
                 val d = a.optJSONObject("data") ?: JSONObject()
                 when (a.optString("request")) {
-                    "ToggleStream" -> q("GetStreamStatus")?.takeIf { it.optBoolean("outputActive") }?.let {
-                        tm[id] = Timer("En directo\n", it.optLong("outputDuration"), SystemClock.elapsedRealtime(), false)
-                        out[id] = KeyState(true, null, null)
+                    "ToggleStream" -> q("GetStreamStatus")?.let {
+                        val on = it.optBoolean("outputActive"); started("ToggleStream", on)
+                        if (on) { tm[id] = Timer("En directo\n", it.optLong("outputDuration"), SystemClock.elapsedRealtime(), false); out[id] = KeyState(true, null, null) }
+                        else if (starting.containsKey("ToggleStream")) out[id] = KeyState(false, "Conectando…", null)
                     }
-                    "ToggleRecord" -> q("GetRecordStatus")?.takeIf { it.optBoolean("outputActive") }?.let {
+                    "ToggleRecord" -> q("GetRecordStatus")?.also { started("ToggleRecord", it.optBoolean("outputActive")) }?.takeIf { it.optBoolean("outputActive") }?.let {
                         val paused = it.optBoolean("outputPaused")
                         tm[id] = Timer(if (paused) "En pausa\n" else "Grabando\n", it.optLong("outputDuration"), SystemClock.elapsedRealtime(), paused)
                         out[id] = KeyState(true, null, null)

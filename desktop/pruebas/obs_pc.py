@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """OBS de verdad, manejado por el código del móvil, en Windows y Ubuntu: cada tecla de OBS, y lo que sale en el directo.
-  obs_pc.py <programa> <carpeta con las clases del panel>      (solo en las máquinas de prueba: cambia los ajustes de OBS)
+  obs_pc.py <programa> <carpeta con las clases del panel> [teclas|sonido]      (solo en las máquinas de prueba: cambia los ajustes de OBS)
 
 Que cada tecla ha hecho lo suyo se mira en OBS, no en el móvil. El directo va a un servidor de este mismo ordenador. En Windows y
 Linux el volumen de cada programa lo cambia el sistema: se comprueba que también se nota en lo que recoge OBS."""
@@ -8,7 +8,7 @@ import json, math, os, platform, queue, shutil, socket, struct, subprocess, sys,
 from pathlib import Path
 from obs_web import Web, level, near
 
-WIN = platform.system() == "Windows"; APP, CLASES = (Path(a).resolve() for a in sys.argv[1:3]); CLAVE = "Clave ñ 1"; tmp = Path(tempfile.mkdtemp()); env = dict(os.environ); open_ = []; bad = 0
+WIN = platform.system() == "Windows"; APP, CLASES = (Path(a).resolve() for a in sys.argv[1:3]); PARTE = sys.argv[3] if len(sys.argv) > 3 else ""; CLAVE = "Clave ñ 1"; tmp = Path(tempfile.mkdtemp()); env = dict(os.environ); open_ = []; bad = 0
 try: sys.stdout.reconfigure(encoding="utf-8")
 except Exception: pass
 def check(ok, what, extra=""):
@@ -19,6 +19,7 @@ def until(f, limit=8):
         if (r := f()): return r
         time.sleep(0.05)
 def run(*a, **k): p = subprocess.Popen([str(x) for x in a], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **k); open_.append(p); return p
+def run_(*a): p = subprocess.Popen([str(x) for x in a], stdin=subprocess.DEVNULL); open_.append(p); return p
 def sh(*a, **k): return subprocess.run([str(x) for x in a], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=90, **k)
 def ffmpeg():
     if shutil.which("ffmpeg"): return shutil.which("ffmpeg")
@@ -31,8 +32,8 @@ for hz, n in ((440, "musica"), (1000, "juego")):
 with wave.open(str(tmp / "pitido.wav"), "wb") as x: x.setnchannels(2); x.setsampwidth(2); x.setframerate(44100); x.writeframes(s * 25)
 if WIN: BASE = Path(os.environ["APPDATA"]) / "obs-studio"
 else:
-    (tmp / "run").mkdir(mode=0o700); env.update(HOME=str(tmp), XDG_RUNTIME_DIR=str(tmp / "run"), DISPLAY=":77", LANG="es_ES.UTF-8", QT_QPA_PLATFORM="xcb"); [env.pop(k, None) for k in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "PULSE_SERVER", "WAYLAND_DISPLAY")]; BASE = tmp / ".config/obs-studio"
-    run("Xvfb", ":77", "-screen", "0", "1280x800x24")
+    (tmp / "run").mkdir(mode=0o700); env.update(HOME=str(tmp), XDG_RUNTIME_DIR=str(tmp / "run"), DISPLAY=f":{os.getpid() % 900 + 100}", LANG="es_ES.UTF-8", QT_QPA_PLATFORM="xcb"); [env.pop(k, None) for k in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "PULSE_SERVER", "WAYLAND_DISPLAY")]; BASE = tmp / ".config/obs-studio"
+    run("Xvfb", env["DISPLAY"], "-screen", "0", "1280x800x24")
     for p in "pipewire", "wireplumber", "pipewire-pulse": run("dbus-run-session", "--", p) if p == "wireplumber" else run(p); until(lambda: (tmp / "run/pipewire-0").exists())
     until(lambda: "PipeWire" in sh("pactl", "info").stdout); sh("pactl", "load-module", "module-null-sink", "sink_name=nada"); sh("pactl", "set-default-sink", "nada"); sh("pactl", "set-default-source", "nada.monitor")
 OUT = tmp / "vídeos"; OUT.mkdir(); P = BASE / "basic/profiles/SDM"; P.mkdir(parents=True, exist_ok=True); (BASE / "plugin_config/obs-websocket").mkdir(parents=True, exist_ok=True)
@@ -41,12 +42,14 @@ for f in ("global.ini", "user.ini"): (BASE / f).write_text(INI + f"[OBSWebSocket
 (BASE / "plugin_config/obs-websocket/config.json").write_text(json.dumps({"alerts_enabled": False, "auth_required": True, "first_load": False, "server_enabled": True, "server_password": CLAVE, "server_port": 4455}), encoding="utf-8")
 (P / "basic.ini").write_text(f"[General]\nName=SDM\n[Output]\nMode=Simple\n[SimpleOutput]\nFilePath={str(OUT).replace(chr(92), '/')}\nRecRB=true\nRecRBTime=5\nVBitrate=800\n[Video]\nBaseCX=1280\nBaseCY=720\nOutputCX=640\nOutputCY=360\nFPSCommon=30\n", encoding="utf-8")
 (P / "service.json").write_text(json.dumps({"type": "rtmp_custom", "settings": {"server": "rtmp://127.0.0.1:1935/live", "key": "clave", "use_auth": False}}))
+def audio(n, k): return {"name": n, "id": k, "versioned_id": k, "settings": {"device_id": "default"}, "mixers": 255, "sync": 0, "flags": 0, "volume": 1.0, "balance": 0.5, "enabled": True, "muted": False, "monitoring_type": 0}
+(BASE / "basic/scenes").mkdir(parents=True, exist_ok=True); K = "wasapi" if WIN else "pulse"; (BASE / "basic/scenes/SDM.json").write_text(json.dumps({"name": "SDM", "DesktopAudioDevice1": audio("Audio del escritorio", K + "_output_capture"), "AuxAudioDevice1": audio("Mic/Aux", K + "_input_capture"), "current_scene": "Escena", "current_program_scene": "Escena", "scene_order": [{"name": "Escena"}], "sources": [{"name": "Escena", "id": "scene", "versioned_id": "scene", "settings": {"custom_size": False, "id_counter": 0, "items": []}, "enabled": True, "volume": 1.0, "mixers": 0}]}), encoding="utf-8")
 def web():
-    try: s = Web(CLAVE); return s if s.ask("GetSceneList").get("scenes") else None  # acepta conexiones antes de estar listo
+    try: s = Web(CLAVE, wait=40); return s if s.ask("GetSceneList").get("scenes") else None  # acepta conexiones antes de estar listo
     except (OSError, IndexError, queue.Empty): return None
 def obs():
     args = "--multi", "--disable-shutdown-check", "--disable-updater", "--disable-missing-files-check"
-    if WIN: exe = Path(os.environ["ProgramFiles"]) / "obs-studio/bin/64bit/obs64.exe"; p = run(exe, *args, cwd=exe.parent)
+    if WIN: exe = next(x for x in Path(os.environ["ProgramFiles"], "obs-studio/bin").glob("*/obs*.exe") if x.stem in ("obs64", "obs-arm64", "obsarm64")); p = run(exe, *args, cwd=exe.parent)
     else: p = run("obs", *args)
     return p, until(web, 90)
 def play(n):
@@ -72,6 +75,7 @@ def video(f):  # el sonido de un vídeo, a mitad: cuánto hay de cada tono
     with wave.open(str(w_)) as x:
         n = x.getnframes(); x.setpos(max(0, n // 2 - 4800)); p = [v / 32768 for v in struct.unpack(f"<{min(9600, n)}h", x.readframes(9600))] if n > 9600 else []
     return (round(level(p, 440, 48000), 2), round(level(p, 1000, 48000), 2)) if p else None
+def server(): return run_(FF, "-y", "-v", "error", "-f", "flv", "-listen", "1", "-i", "rtmp://127.0.0.1:1935/live/clave", "-c", "copy", tmp / "directo.flv")
 def on_air(): w.ask("StartRecord"); time.sleep(3); f = w.ask("StopRecord").get("outputPath"); return until(lambda: time.sleep(0.7) or video(f), 10) or ("no se ha podido leer", f)
 def airs(a, b, what): g = on_air(); return check(near(g, (a, b)) or near(g := on_air(), (a, b)), what, g)
 
@@ -79,7 +83,7 @@ musica, juego = play("musica"), play("juego")
 try:
     p_obs, w = obs()
     if not check(w is not None, "OBS se abre"): raise SystemExit
-    v = w.ask("GetVersion"); print("  · OBS", v.get("obsVersion"), v.get("platformDescription"), flush=True); sp = w.ask("GetSpecialInputs"); desk, mic = sp.get("desktop1"), sp.get("mic1"); first = w.ask("GetCurrentProgramScene")["currentProgramSceneName"]; print("  · trae", first, sp)
+    v = w.ask("GetVersion"); VER = int(v.get("obsVersion", "0").split(".")[0]); print("  · OBS", v.get("obsVersion"), v.get("platformDescription"), flush=True); sp = w.ask("GetSpecialInputs"); desk, mic = sp.get("desktop1"), sp.get("mic1"); first = w.ask("GetCurrentProgramScene")["currentProgramSceneName"]; print("  · trae", first, sp)
     for s in ("Juego", "Pausa"): w.ask("CreateScene", sceneName=s)
     r = w.ask("CreateInput", sceneName="Juego", inputName="Cámara", inputKind="color_source_v3", inputSettings={"color": 4288230144, "width": 1280, "height": 720}, sceneItemEnabled=True); r = r if "error" in r else w.ask("CreateSourceFilter", sourceName="Cámara", filterName="Sin color", filterKind="color_filter_v2", filterSettings={"saturation": -1}); check("error" not in r, "todo listo en OBS", r)
     KEYS = {"escena": key("SetCurrentProgramScene", sceneName="Juego"), "pausa": key("SetCurrentProgramScene", sceneName="Pausa"), "silenciar": key("ToggleInputMute", inputName=desk), "mezclador": key("VolumeSlider", inputName=desk), "fuente": key("ToggleSourceVisibility", sourceName="Cámara"), "filtro": key("ToggleSourceFilter", sourceName="Cámara", filterName="Sin color"),
@@ -96,49 +100,64 @@ try:
     l = do("listas"); check(set(l["scenes"]) == {first, "Juego", "Pausa"} and "Cámara" in l["inputs"] and l["filters"].get("Cámara") == ["Sin color"], "el editor tiene sus escenas, fuentes y filtros", l)
     now = lambda: w.ask("GetCurrentProgramScene")["currentProgramSceneName"]; get = lambda r, f, **d: w.ask(r, **d).get(f)
 
-    print("— Las teclas de OBS")
-    key_does("escena", "cambia de escena", lambda: now() == "Juego", on=True)
-    shown = lambda: get("GetSceneItemEnabled", "sceneItemEnabled", sceneName="Juego", sceneItemId=get("GetSceneItemId", "sceneItemId", sceneName="Juego", sourceName="Cámara"))
-    key_does("fuente", "oculta una fuente", lambda: shown() is False, on=False); key_does("fuente", "y la enseña", lambda: shown() is True, on=True)
-    fil = lambda: get("GetSourceFilter", "filterEnabled", sourceName="Cámara", filterName="Sin color"); key_does("filtro", "quita un filtro", lambda: fil() is False, on=False); key_does("filtro", "y lo pone", lambda: fil() is True, on=True)
-    if check(bool(desk), "OBS recoge el sonido del ordenador", sp):
-        key_does("silenciar", "silencia un audio", lambda: get("GetInputMute", "inputMuted", inputName=desk) is True, off=True); key_does("silenciar", "y lo devuelve", lambda: get("GetInputMute", "inputMuted", inputName=desk) is False, off=False)
-        r = do("slide", KEYS["mezclador"], p=0.5); check(r["error"] is None or not r["error"], "el mezclador baja un audio arrastrando", (r, get("GetInputVolume", "inputVolumeMul", inputName=desk))); check(abs(get("GetInputVolume", "inputVolumeMul", inputName=desk) - 0.125) < 0.01 and lit("mezclador", vol=0.5), "y la tecla enseña dónde está", lit("mezclador")); do("slide", KEYS["mezclador"], p=1.0); check(abs(get("GetInputVolume", "inputVolumeMul", inputName=desk) - 1) < 0.01, "y lo sube del todo", get("GetInputVolume", "inputVolumeMul", inputName=desk))
-    rec = lambda f="outputActive": get("GetRecordStatus", f); files = lambda ext="": {f for f in OUT.rglob("*" + ext) if f.is_file()}
-    key_does("grabar", "empieza a grabar", rec, on=True, label="Grabando"); check(until(lambda: do("barra").get("rec"), 5), "arriba sale que se está grabando", do("barra")); time.sleep(1.5)
-    print("  · marcar un capítulo:", tap("capítulo")); print("  · dividir la grabación:", tap("dividir"))
-    key_does("pausar", "la pausa", lambda: rec("outputPaused"), on=True, label="En pausa"); key_does("pausar", "y sigue", lambda: rec("outputPaused") is False, on=False); time.sleep(1); key_does("grabar", "deja de grabar", lambda: rec() is False, on=False)
-    check(until(lambda: any(f.stat().st_size > 20000 for f in files()), 8), "el vídeo está en su carpeta", [(f.name, f.stat().st_size) for f in files()])
-    print("  · guardar la repetición sin tenerla en marcha:", tap("repetición")); print("  · se pone en marcha:", w.ask("StartReplayBuffer")); lit("repetición", on=True); time.sleep(4); had = files()
-    key_does("repetición", "guarda la repetición", lambda: files() - had, on=True); w.ask("StopReplayBuffer"); had = files(".png"); key_does("captura", "guarda una captura", lambda: files(".png") - had)
-    key_does("estudio", "pone el modo estudio", lambda: get("GetStudioModeEnabled", "studioModeEnabled") is True, on=True); w.ask("SetCurrentPreviewScene", sceneName="Pausa"); time.sleep(0.5); key_does("transición", "pasa a directo lo preparado", lambda: now() == "Pausa"); key_does("estudio", "y quita el modo estudio", lambda: get("GetStudioModeEnabled", "studioModeEnabled") is False, on=False)
-    if get("GetVirtualCamStatus", "outputActive") is not None: key_does("cámara", "enciende la cámara virtual", lambda: get("GetVirtualCamStatus", "outputActive") is True, on=True); key_does("cámara", "y la apaga", lambda: get("GetVirtualCamStatus", "outputActive") is False, on=False)
-    else: print("  · cámara virtual: esta máquina no la tiene;", tap("cámara"))
-    tap("escena"); until(lambda: now() == "Juego")
-    if mic:
-        muted = lambda: get("GetInputMute", "inputMuted", inputName=mic); key_does("emergencia", "la emergencia cierra el micro y pone la pausa", lambda: muted() is True and now() == "Pausa", on=True); key_does("emergencia", "y otro toque lo deja como estaba", lambda: muted() is False and now() == "Juego", on=False)
-    e = do("tap", key("CreateText", inputName="Muertes", text="0"))["error"]; do("tap", {"type": "counter", "id": "c1", "step": 1, "obs_text": "Muertes"}); check(not e and "Muertes" in do("listas")["texts"], "crea un texto en la escena", (e, get("GetInputSettings", "inputSettings", inputName="Muertes")))
+    def says(k, what, *words): e, ms = tap(k); return check(all(x in e for x in words), what, e or "no ha dicho nada")
+    def reopen():
+        global w, p_obs
+        t = time.time(); p_obs, w = obs(); return check(until(lambda: do("ver")["obs"], 60), "al abrirlo, se conecta solo", f"{time.time() - t:.0f} s")
 
-    print("— El directo")
-    live = tmp / "directo.flv"; srv = subprocess.Popen([FF, "-y", "-v", "error", "-f", "flv", "-listen", "1", "-i", "rtmp://127.0.0.1:1935/live/clave", "-c", "copy", str(live)], stdin=subprocess.DEVNULL); open_.append(srv); time.sleep(1.5)
-    key_does("directo", "empieza a emitir", lambda: get("GetStreamStatus", "outputActive"), on=True, label="En directo"); check(until(lambda: (b := do("barra")).get("live") and b["kbps"] > 100, 12), "arriba salen el directo y cuánto se envía", do("barra"))
-    time.sleep(3); key_does("directo", "deja de emitir", lambda: get("GetStreamStatus", "outputActive") is False, on=False)
-    try: srv.wait(15)
-    except subprocess.TimeoutExpired: srv.kill()
-    check(near(g := video(live) or (), (1, 1), 0.15), "lo que ha llegado al otro lado se ve y se oye", (g, live.stat().st_size if live.exists() else 0))
+    if PARTE != "sonido":
+        print("— Las teclas de OBS")
+        key_does("escena", "cambia de escena", lambda: now() == "Juego", on=True)
+        shown = lambda: get("GetSceneItemEnabled", "sceneItemEnabled", sceneName="Juego", sceneItemId=get("GetSceneItemId", "sceneItemId", sceneName="Juego", sourceName="Cámara"))
+        key_does("fuente", "oculta una fuente", lambda: shown() is False, on=False); key_does("fuente", "y la enseña", lambda: shown() is True, on=True)
+        fil = lambda: get("GetSourceFilter", "filterEnabled", sourceName="Cámara", filterName="Sin color"); key_does("filtro", "quita un filtro", lambda: fil() is False, on=False); key_does("filtro", "y lo pone", lambda: fil() is True, on=True)
+        if check(bool(desk), "OBS recoge el sonido del ordenador", sp):
+            key_does("silenciar", "silencia un audio", lambda: get("GetInputMute", "inputMuted", inputName=desk) is True, off=True); key_does("silenciar", "y lo devuelve", lambda: get("GetInputMute", "inputMuted", inputName=desk) is False, off=False)
+            r = do("slide", KEYS["mezclador"], p=0.5); check(not r["error"] and abs(get("GetInputVolume", "inputVolumeMul", inputName=desk) - 0.125) < 0.01 and lit("mezclador", vol=0.5), "el mezclador baja un audio arrastrando, y la tecla enseña dónde está", (r, lit("mezclador"))); do("slide", KEYS["mezclador"], p=1.0); check(abs(get("GetInputVolume", "inputVolumeMul", inputName=desk) - 1) < 0.01, "y lo sube del todo", get("GetInputVolume", "inputVolumeMul", inputName=desk))
+        rec = lambda f="outputActive": get("GetRecordStatus", f); files = lambda ext="": {f for f in OUT.rglob("*" + ext) if f.is_file()}
+        says("pausar", "sin grabar, dice que no hay nada que pausar", "no se está grabando"); key_does("grabar", "empieza a grabar", rec, on=True, label="Grabando"); check(until(lambda: do("barra").get("rec"), 5), "arriba sale que se está grabando", do("barra")); time.sleep(1)
+        says("pausar", "si OBS no puede pausar, dice por qué y dónde se cambia", "Ajustes → Salida", "Calidad de grabación"); says("dividir", "y cómo dividir la grabación", "Dividir archivo automáticamente") if VER > 31 else None; print("  · marcar un capítulo:", tap("capítulo"))
+        key_does("grabar", "deja de grabar", lambda: rec() is False, on=False); check(until(lambda: any(f.stat().st_size > 20000 for f in files()), 8), "el vídeo está en su carpeta", [(f.name, f.stat().st_size) for f in files()])
+        says("repetición", "la repetición parada: la pone en marcha y lo dice", "ya está en marcha"); check(until(lambda: get("GetReplayBufferStatus", "outputActive"), 5) and lit("repetición", on=True), "y es verdad"); time.sleep(3); had = files()
+        key_does("repetición", "guarda la repetición", lambda: files() - had, on=True); w.ask("StopReplayBuffer"); had = files(".png"); key_does("captura", "guarda una captura", lambda: files(".png") - had)
+        says("transición", "la transición, sin modo estudio, dice lo que falta", "modo estudio"); key_does("estudio", "pone el modo estudio", lambda: get("GetStudioModeEnabled", "studioModeEnabled") is True, on=True); w.ask("SetCurrentPreviewScene", sceneName="Pausa"); time.sleep(0.5); key_does("transición", "pasa a directo lo preparado", lambda: now() == "Pausa"); key_does("estudio", "y quita el modo estudio", lambda: get("GetStudioModeEnabled", "studioModeEnabled") is False, on=False)
+        if get("GetVirtualCamStatus", "outputActive") is not None: key_does("cámara", "enciende la cámara virtual", lambda: get("GetVirtualCamStatus", "outputActive") is True, on=True); key_does("cámara", "y la apaga", lambda: get("GetVirtualCamStatus", "outputActive") is False, on=False)
+        else: says("cámara", "sin cámara virtual, lo dice", "cámara virtual")
+        tap("escena"); until(lambda: now() == "Juego"); muted = lambda: get("GetInputMute", "inputMuted", inputName=mic)
+        if check(bool(mic), "OBS tiene un micro"): key_does("emergencia", "la emergencia cierra el micro y pone la pausa", lambda: muted() is True and now() == "Pausa", on=True); key_does("emergencia", "y otro toque lo deja como estaba", lambda: muted() is False and now() == "Juego", on=False)
+        e = do("tap", key("CreateText", inputName="Muertes", text="0"))["error"]; check(not e and "Muertes" in do("listas")["texts"], "crea un texto en la escena", e); e = do("tap", key("CreateText", inputName="Muertes", text="0"))["error"]; check("ponle otro nombre" in e, "y si ya hay uno que se llama así, lo dice", e)
+        for a, word in ((key("SetCurrentProgramScene", sceneName="Otra"), "«Otra»"), (key("ToggleInputMute", inputName="Nada"), "«Nada»"), (key("ToggleSourceVisibility", sourceName="Nada"), "«Nada»"), (key("ToggleSourceFilter", sourceName="Cámara", filterName="Nada"), "«Nada»"), (key("ToggleInputMute", inputName="Cámara"), "no tiene sonido")): e = do("tap", a)["error"]; check(word in e and "código" not in e, "lo que ya no está en OBS, por su nombre", e)
 
-    print("— El volumen de cada programa, en el directo")
-    airs(1, 1, "de partida, suenan los dos"); VA, VB = ({"type": "volume", "app": x, "name": x} for x in (A, B)); r = do("slide", VA, p=0.5); airs(GAIN(0.5), 1, "se baja uno desde el móvil: en el directo baja ese y solo ese")
-    r = do("tap", VA); airs(0, 1, "un toque lo silencia, también en el directo"); do("tap", VA); do("slide", VA, p=1.0); do("slide", VB, p=0.7); airs(1, GAIN(0.7), "vuelve, y se baja el otro"); do("slide", VB, p=1.0)
-    juego.kill(); juego.wait(); d = Path(do("dir")["dir"]) / "sonidos"; d.mkdir(parents=True, exist_ok=True); shutil.copy(tmp / "pitido.wav", d); r = do("tap", {"type": "sound", "file": "sonidos/pitido.wav"}); airs(1, 1, "el sonido de una tecla se oye también en el directo"); do("tap", {"type": "sound", "stop": True}); airs(1, 0, "y se para")
+        print("— OBS se cierra y se vuelve a abrir")
+        w.ask("SetProfileParameter", parameterCategory="SimpleOutput", parameterName="RecQuality", parameterValue="Small"); time.sleep(1); p_obs.kill(); p_obs.wait(); check(until(lambda: not do("ver")["obs"], 15), "el móvil se da cuenta", do("ver")); says("escena", "y al tocar una tecla dice que está cerrado", "OBS está cerrado")
+        ini = P / "basic.ini"; ini.write_text(ini.read_text(encoding="utf-8-sig").replace("RecRB=true\n", "RecRB=true\nRecQuality=Small\n") if "RecQuality" not in ini.read_text(encoding="utf-8-sig") else ini.read_text(encoding="utf-8-sig"), encoding="utf-8"); reopen(); key_does("pausa", "y las teclas vuelven a funcionar", lambda: now() == "Pausa", on=True)
+        key_does("grabar", "graba con una calidad que se puede pausar", rec, on=True); time.sleep(1); key_does("pausar", "la pausa", lambda: rec("outputPaused"), on=True, label="En pausa"); key_does("pausar", "y sigue", lambda: rec("outputPaused") is False, on=False); key_does("grabar", "deja de grabar", lambda: rec() is False, on=False)
+        do("líos"); e, _ = tap("directo"); check(not e and until(lambda: "no ha empezado" in str(do("líos")), 20), "si el directo no puede empezar, lo dice", e or do("líos")); check(lit("directo", on=False, label=""), "y la tecla queda como estaba", do("teclas").get(N["directo"]))
 
-    print("— OBS se cierra y se vuelve a abrir")
-    p_obs.kill(); p_obs.wait(); check(until(lambda: not do("ver")["obs"], 15), "el móvil se da cuenta", do("ver")); print("  · y al tocar una tecla:", tap("escena"))
-    t = time.time(); p_obs, w = obs(); check(until(lambda: do("ver")["obs"], 60), "al abrirlo, se conecta solo", f"{time.time() - t:.0f} s"); key_does("pausa", "y las teclas vuelven a funcionar", lambda: now() == "Pausa", on=True)
+    if PARTE != "teclas":
+        print("— El directo"); w.ask("SetInputMute", inputName=mic, inputMuted=True)  # el «micro» de esta máquina oye los altavoces
+        srv = server(); time.sleep(1.5); key_does("directo", "empieza a emitir", lambda: get("GetStreamStatus", "outputActive"), on=True, label="En directo"); check(until(lambda: (b := do("barra")).get("live") and b["kbps"] > 100, 12), "arriba salen el directo y cuánto se envía", do("barra"))
+        time.sleep(3); key_does("directo", "deja de emitir", lambda: get("GetStreamStatus", "outputActive") is False, on=False); live = tmp / "directo.flv"
+        try: srv.wait(15)
+        except subprocess.TimeoutExpired: srv.kill()
+        check(near(g := video(live) or (), (1, 1), 0.15), "lo que ha llegado al otro lado se ve y se oye", (g, live.stat().st_size if live.exists() else 0))
+
+        print("— El volumen de cada programa, en el directo")
+        airs(1, 1, "de partida, suenan los dos"); VA, VB = ({"type": "volume", "app": x, "name": x} for x in (A, B)); do("slide", VA, p=0.5); airs(GAIN(0.5), 1, "se baja uno desde el móvil: en el directo baja ese y solo ese")
+        do("tap", VA); airs(0, 1, "un toque lo silencia, también en el directo"); do("tap", VA); do("slide", VA, p=1.0); do("slide", VB, p=0.7); airs(1, GAIN(0.7), "vuelve, y se baja el otro"); do("slide", VB, p=1.0)
+
+        print("— El sonido de una tecla")
+        juego.kill(); juego.wait(); d = Path(do("dir")["dir"]) / "sonidos"; d.mkdir(parents=True, exist_ok=True); shutil.copy(tmp / "pitido.wav", d); S, STOP = {"type": "sound", "file": "sonidos/pitido.wav"}, {"type": "sound", "stop": True}
+        e = do("tap", S)["error"]; airs(1, 1, "se oye también en el directo") or print("  ·", e); do("tap", STOP); airs(1, 0, "y se para")
+        sh("taskkill", "/F", "/IM", "sdm-escritorio.exe") if WIN else sh("pkill", "-f", f"^{tmp}/.*sdm-escritorio"); check(until(lambda: not do("ver")["pc"], 10), "se cierra SDM Escritorio"); e = do("tap", S)["error"]; airs(1, 1, "sin SDM Escritorio lo toca OBS, y sale una sola vez") or print("  ·", e, w.ask("GetInputAudioMonitorType", inputName="🔊 Sonidos del móvil (SDM Panel)")); do("tap", STOP); airs(1, 0, "y también se para")
 except SystemExit: pass
 except Exception: import traceback; check(False, "la prueba ha llegado al final", traceback.format_exc()[-900:])
 finally:
     if bad:
+        if WIN: sh("powershell", "-NoProfile", "-Command", f"Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = New-Object Drawing.Bitmap $s.Width, $s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save('{tmp}\\fallo.jpg', [Drawing.Imaging.ImageFormat]::Jpeg)")
+        else: sh(FF, "-y", "-v", "error", "-f", "x11grab", "-i", env["DISPLAY"], "-frames:v", "1", tmp / "fallo.jpg")
+        if (tmp / "fallo.jpg").exists(): import base64; print(f"CAPTURA obs-{PARTE or 'todo'}.jpg", base64.b64encode((tmp / "fallo.jpg").read_bytes()).decode())
+        for l in tmp.rglob("*.log"): print(f"· {l}\n" + l.read_text(encoding="utf-8", errors="replace")[-1500:]) if "sdm" in l.name.lower() else None
         f = sorted((BASE / "logs").glob("*")); print(f[-1].read_text(encoding="utf-8", errors="replace")[-4000:] if f else "OBS no ha dejado registro")
     for p in reversed(open_):
         try: p.kill()

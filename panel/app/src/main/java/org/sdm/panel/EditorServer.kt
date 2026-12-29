@@ -156,7 +156,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
             method == "GET" && (path == "/" || path == "/index.html") ->
                 reply(sock, 200, page.first, "text/html; charset=utf-8", page.second)
             method == "GET" && path.startsWith("/sonidos/") -> {
-                // OBS descarga de aquí los sonidos para reproducirlos (fuente «SDM Sonidos»).
+                // OBS descarga de aquí los sonidos para reproducirlos (Obs.playSound), y se presenta como «Lavf».
+                if (headers["user-agent"].orEmpty().startsWith("Lavf") && !Obs.wantsSound(req[1].substringAfter("?", ""))) return reply(sock, 404, json("error", "ya no suena"))
                 val name = java.net.URLDecoder.decode(path.removePrefix("/sonidos/"), "UTF-8").substringAfterLast('/')
                 val f = java.io.File(ctx.filesDir, "sonidos/$name")
                 if (!f.isFile) reply(sock, 404, json("error", "no existe"))

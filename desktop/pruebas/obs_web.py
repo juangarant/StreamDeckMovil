@@ -4,7 +4,8 @@ import base64, hashlib, json, math, queue, socket, threading, time
 
 
 class Web:
-    def __init__(s, clave="", host="127.0.0.1"):
+    def __init__(s, clave="", host="127.0.0.1", wait=15):
+        s.wait = wait
         s.s = socket.create_connection((host, 4455), 5); s.s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\nSec-WebSocket-Version: 13\r\n\r\n"); s.f = s.s.makefile("rb")
         while s.f.readline().strip(): pass
         s.levels, s.n, s.q = {}, 0, queue.Queue(); a = s.get()["d"].get("authentication"); d = {"rpcVersion": 1, "eventSubscriptions": 1 << 16}
@@ -22,7 +23,7 @@ class Web:
                 if m["op"] == 5: [s.levels.update({i["inputName"]: (time.time(), max((c[2] for c in i["inputLevelsMul"]), default=0) / 0.2)}) for i in m["d"]["eventData"].get("inputs", [])]
                 elif m["op"] == 7: s.q.put(m["d"])
         except Exception: pass
-    def ask(s, t, **d): s.n += 1; s.put({"op": 6, "d": {"requestType": t, "requestId": str(s.n), "requestData": d}}); r = s.q.get(timeout=15); return r.get("responseData") or {} if r["requestStatus"]["result"] else {"error": r["requestStatus"]}
+    def ask(s, t, **d): s.n += 1; s.put({"op": 6, "d": {"requestType": t, "requestId": str(s.n), "requestData": d}}); r = s.q.get(timeout=s.wait); return r.get("responseData") or {} if r["requestStatus"]["result"] else {"error": r["requestStatus"]}
     def gets(s, name): t, v = s.levels.get(name, (0, 0)); return v if time.time() - t < 1 else 0
 
 
