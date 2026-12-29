@@ -24,7 +24,7 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("../assets/icono/sdm.ico")
             .set("ProductName", "SDM Escritorio")
-            .set("FileDescription", "SDM Escritorio: complemento del panel SDM del móvil")
+            .set("FileDescription", "SDM Escritorio") // el nombre que enseña Windows en los avisos y en las aplicaciones de inicio: si es largo, lo corta
             .set("CompanyName", "SDM")
             // Nítido en pantallas con escala (iconos y avisos), con los carteles de Windows de ahora y sin pedir nunca permisos de administrador.
             .set_manifest(r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">

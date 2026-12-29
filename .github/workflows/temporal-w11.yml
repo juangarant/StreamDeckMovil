@@ -1,37 +1,33 @@
 name: Temporal, prueba corta en Windows 11
 on:
   push:
-    paths: [".github/temporal/**", ".github/workflows/temporal-w11.yml"]
+    paths: [".github/workflows/temporal-w11.yml"]
 permissions:
   contents: read
 jobs:
   compila:
-    strategy:
-      matrix:
-        include:
-          - cual: antes
-            ref: 1c398fc7233f66cdc0f691c405a91475562105e9
-          - cual: ahora
-            ref: ""
     runs-on: windows-latest
     timeout-minutes: 15
     env:
-      SDM_BUILD: "70"
+      SDM_BUILD: "71"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          ref: ${{ matrix.ref }}
       - run: rustup update stable --no-self-update && rustup default stable
       - working-directory: desktop
         shell: bash
-        run: cargo build --release --locked && cp target/release/sdm-escritorio.exe ../${{ matrix.cual }}.exe
+        run: cargo build --release --locked && cp target/release/sdm-escritorio.exe ../ahora.exe
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ${{ matrix.cual }}.exe
-          path: ${{ matrix.cual }}.exe
+          name: ahora.exe
+          path: ahora.exe
   mira:
     needs: compila
+    strategy:
+      fail-fast: false
+      matrix:
+        vez: [1, 2, 3]
     runs-on: windows-11-arm
     timeout-minutes: 15
     steps:
@@ -40,9 +36,6 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: antes.exe
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
           name: ahora.exe
-      - run: powershell -NoProfile -ExecutionPolicy Bypass -File desktop/pruebas/windows11.ps1 -Sonido
-      - run: python .github/temporal/mira_w11.py ahora.exe antes.exe
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File desktop/pruebas/windows11.ps1
+      - run: python desktop/pruebas/vista_windows.py ahora.exe
