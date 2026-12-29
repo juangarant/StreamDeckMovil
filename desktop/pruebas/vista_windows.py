@@ -56,12 +56,12 @@ def elige(que, pulsa=True):
 def nombres(h, mas=""):
     """Lo que Windows dice que pone en una ventana."""
     return ps("Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; [Windows.Automation.AutomationElement]::FromHandle([IntPtr]%d).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | %% { $_.Current.Name%s }" % (h or 0, mas)).splitlines()
-def aviso(n, limit=8):
-    """Lo que pone en el aviso que Windows está enseñando, con su foto."""
+def aviso(n, que):
+    """Lo que pone en el aviso que Windows está enseñando, cuando es el que dice eso, con su foto."""
     def sale():
         h, tapada = u.FindWindowW("Windows.UI.Core.CoreWindow", "New notification"), W.DWORD(1)
-        return h if h and not ctypes.windll.dwmapi.DwmGetWindowAttribute(h, 14, ctypes.byref(tapada), 4) and not tapada.value else None
-    h = until(sale, limit); time.sleep(0.8); foto(n, -800, -500, 800, 500); return nombres(h) if h else []
+        l = nombres(h) if h and not ctypes.windll.dwmapi.DwmGetWindowAttribute(h, 14, ctypes.byref(tapada), 4) and not tapada.value else []; return l if que in l else None
+    l = until(sale, 30); foto(n, -800, -500, 800, 500); return l or []
 def no_molestar():
     """Quita «No molestar» con su botón del centro de notificaciones (Windows + N). En una máquina recién puesta está activado, y se come los avisos."""
     for k, up in ((0x5B, 0), (0x4E, 0), (0x4E, 2), (0x5B, 2)): u.keybd_event(k, 0, up, 0)
@@ -93,9 +93,8 @@ print(ps("Get-ChildItem 'HKCU:\\Control Panel\\NotifyIconSettings' -ErrorAction 
 check(until(icono), "el icono está junto al reloj", icono()); foto("w-esperando", -700, -300, 700, 300)
 c = menu(); foto("w-menu-esperando", -800, -500, 800, 500); check(c is not None and c < 90, "con la barra oscura, el menú sale oscuro", c); tecla(0x1B)
 threading.Thread(target=phone, daemon=True).start(); check(until(lambda: live, 20), "se conecta con el móvil"); time.sleep(1); no_molestar(); menu(); elige("Abrir el editor", False); foto("w-menu-conectado", -800, -500, 800, 500)
-check(elige("Buscar actualizaciones"), "«Buscar actualizaciones», con el ratón"); d = aviso("w-aviso"); check("SDM Escritorio" in d and "SDM Escritorio acaba de abrirse" in d, "el aviso se ve, con el nombre entero", d)
+check(elige("Buscar actualizaciones"), "«Buscar actualizaciones», con el ratón"); d = aviso("w-aviso", "SDM Escritorio acaba de abrirse"); check("SDM Escritorio" in d, "el aviso se ve, con el nombre entero", d[1:])
 tema(True); c = menu(); foto("w-claro-menu", -800, -500, 800, 500); check(c is not None and c > 180, "con la barra clara, claro", c); tecla(0x1B)
 # Desde el menú Inicio, sin el móvil: dice que ya está y dónde.
-subprocess.run(["taskkill", "/F", "/IM", "sdm-escritorio.exe"], capture_output=True); os.environ["SDM_MOVIL"] = "127.0.0.3"; os.startfile(Path(os.environ["APPDATA"]) / r"Microsoft\Windows\Start Menu\Programs\SDM Escritorio.lnk"); d = aviso("w-aviso-claro", 15)
-check("SDM ya está funcionando" in d, "abierta desde el menú Inicio, dice dónde está", d)
+subprocess.run(["taskkill", "/F", "/IM", "sdm-escritorio.exe"], capture_output=True); os.environ["SDM_MOVIL"] = "127.0.0.3"; os.startfile(Path(os.environ["APPDATA"]) / r"Microsoft\Windows\Start Menu\Programs\SDM Escritorio.lnk"); d = aviso("w-aviso-claro", "SDM ya está funcionando"); check(d, "abierta desde el menú Inicio, dice dónde está", d[1:])
 subprocess.run(["taskkill", "/F", "/IM", "sdm-escritorio.exe"], capture_output=True); print("TODO CORRECTO" if not bad else f"FALLOS {bad}", flush=True); os._exit(bool(bad))

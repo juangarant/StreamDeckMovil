@@ -320,25 +320,18 @@ Si no ves el icono, pulsa la flecha «^» que hay junto al reloj y arrástralo f
 /// Un cartel con un botón, con el aspecto de los de Windows de ahora y el icono de SDM. Si no se puede, el de siempre.
 #[cfg(windows)]
 fn message(title: &str, text: &str) {
-    use std::sync::atomic::{AtomicBool, Ordering};
     use windows::core::{s, w, BOOL, HRESULT, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-    use windows::Win32::UI::Controls::{TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TASKDIALOG_BUTTON, TASKDIALOG_NOTIFICATIONS, TDF_ALLOW_DIALOG_CANCELLATION, TDF_CALLBACK_TIMER, TDN_CREATED, TDN_TIMER};
+    use windows::Win32::UI::Controls::{TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TASKDIALOG_BUTTON, TASKDIALOG_NOTIFICATIONS, TDF_ALLOW_DIALOG_CANCELLATION, TDN_CREATED};
     use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT};
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, MessageBoxW, SetForegroundWindow, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND};
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, SetForegroundWindow, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND};
     type Show = unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut BOOL) -> HRESULT;
-    /// La acaban de abrir, pero este proceso es otro (la copia instalada) y Windows la dejaría detrás, o sin el teclado: se insiste hasta que
-    /// esté delante, una vez. El permiso se consigue moviendo el ratón cero píxeles, como en `shell_open`.
-    unsafe extern "system" fn front(window: HWND, what: TASKDIALOG_NOTIFICATIONS, ms: WPARAM, _: LPARAM, _: isize) -> HRESULT {
-        static DONE: AtomicBool = AtomicBool::new(false);
-        if (what == TDN_CREATED || what == TDN_TIMER && ms.0 < 3000) && !DONE.load(Ordering::Relaxed) {
-            if GetForegroundWindow() == window {
-                DONE.store(true, Ordering::Relaxed);
-            } else {
-                SendInput(&[INPUT::default()], std::mem::size_of::<INPUT>() as i32);
-                let _ = SetForegroundWindow(window);
-            }
+    unsafe extern "system" fn ready(window: HWND, what: TASKDIALOG_NOTIFICATIONS, _: WPARAM, _: LPARAM, _: isize) -> HRESULT {
+        if what == TDN_CREATED {
+            // La acaban de abrir, pero este proceso es otro (la copia instalada) y Windows lo dejaría detrás: como en `shell_open`.
+            SendInput(&[INPUT::default()], std::mem::size_of::<INPUT>() as i32);
+            let _ = SetForegroundWindow(window);
         }
         HRESULT(0)
     }
@@ -348,14 +341,14 @@ fn message(title: &str, text: &str) {
         let c = TASKDIALOGCONFIG {
             cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
             hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
-            dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_CALLBACK_TIMER,
+            dwFlags: TDF_ALLOW_DIALOG_CANCELLATION,
             pszWindowTitle: w!("SDM"),
             Anonymous1: TASKDIALOGCONFIG_0 { pszMainIcon: PCWSTR(1 as _) }, // el icono del programa (build.rs)
             pszMainInstruction: PCWSTR(title.as_ptr()),
             pszContent: PCWSTR(text.as_ptr()),
             cButtons: 1,
             pButtons: ok.as_ptr(),
-            pfCallback: Some(front),
+            pfCallback: Some(ready),
             ..Default::default()
         };
         // Solo está en la versión moderna de «comctl32», la que pide el manifiesto (build.rs).

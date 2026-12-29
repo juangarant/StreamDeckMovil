@@ -1,52 +1,23 @@
 name: Temporal, prueba corta en Windows 11
 on:
   push:
-    paths: [".github/temporal/**", ".github/workflows/temporal-w11.yml"]
+    paths: [".github/workflows/temporal-w11.yml"]
 permissions:
   contents: read
 jobs:
-  compila:
-    strategy:
-      matrix:
-        include:
-          - cual: antes
-            ref: 1c398fc7233f66cdc0f691c405a91475562105e9
-          - cual: ahora
-            ref: ""
-    runs-on: windows-latest
-    timeout-minutes: 15
-    env:
-      SDM_BUILD: "72"
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-          ref: ${{ matrix.ref }}
-      - run: rustup update stable --no-self-update && rustup default stable
-      - working-directory: desktop
-        shell: bash
-        run: cargo build --release --locked && cp target/release/sdm-escritorio.exe ../${{ matrix.cual }}.exe
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: ${{ matrix.cual }}.exe
-          path: ${{ matrix.cual }}.exe
   mira:
-    needs: compila
-    strategy:
-      fail-fast: false
-      matrix:
-        prueba: [".github/temporal/mira_w11.py ahora.exe antes.exe", "desktop/pruebas/vista_windows.py ahora.exe", "desktop/pruebas/vista_windows.py ahora.exe 2"]
     runs-on: windows-11-arm
-    timeout-minutes: 15
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: antes.exe
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: ahora.exe
-      - run: powershell -NoProfile -ExecutionPolicy Bypass -File desktop/pruebas/windows11.ps1
-      - run: python ${{ matrix.prueba }}
+      - shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          function quien { Get-CimInstance Win32_Process -Filter "Name='wsl.exe' or Name='SystemPropertiesPerformance.exe' or Name='WindowsTerminal.exe'" | ForEach-Object { $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.ParentProcessId)"; "  $($_.Name) [$($_.CommandLine)] desde $($_.CreationDate), lo abre $($p.Name) [$($p.CommandLine)]" } }
+          "AHORA"; quien
+          "ARRANCAN SOLOS"; foreach ($r in 'HKLM:', 'HKCU:') { foreach ($s in 'SOFTWARE\Microsoft', 'SOFTWARE\WOW6432Node\Microsoft') { foreach ($n in 'Run', 'RunOnce', 'RunOnceEx', 'Policies\Explorer\Run') { $k = "$r\$s\Windows\CurrentVersion\$n"; if (Test-Path $k) { (Get-Item $k).Property | ForEach-Object { "  $k | $_ | $((Get-ItemProperty $k).$_)" } } } } }
+          Get-CimInstance Win32_StartupCommand | ForEach-Object { "  $($_.Location) | $($_.Name) | $($_.Command)" }
+          Get-ScheduledTask | Where-Object { ($_.Actions | Out-String) -match 'wsl|Performance' } | ForEach-Object { "  tarea $($_.TaskPath)$($_.TaskName) | $($_.Actions.Execute) $($_.Actions.Arguments) | $($_.Triggers | Out-String)" }
+          Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' | Format-List TempPageFile, PagingFiles, ExistingPageFiles
+          Stop-Process -Name wsl, SystemPropertiesPerformance -Force -ErrorAction Ignore; Start-Sleep 3; "TRAS CERRARLOS"; quien
+          Stop-Process -Name explorer -Force; Start-Sleep 5; if (-not (Get-Process explorer -ErrorAction Ignore)) { Start-Process explorer }; Start-Sleep 20; "TRAS VOLVER A ABRIR EL EXPLORADOR"; quien
+          Start-Sleep 60; "UN MINUTO DESPUÉS"; quien
