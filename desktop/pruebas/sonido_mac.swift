@@ -28,7 +28,8 @@ case "procesos": // qué procesos ve CoreAudio, y cuáles suenan
         let app = NSRunningApplication(processIdentifier: pid), boss = responsible(pid); print("   ", id, pid, b.map { $0.takeRetainedValue() as String } ?? "-", "suena", o, "escucha", i, app?.localizedName ?? "sin nombre", "en el Dock:", app?.activationPolicy == .regular, "· trabaja para", boss, NSRunningApplication(processIdentifier: boss)?.localizedName ?? "nadie")
     }
 case "tono":
-    let app = NSApplication.shared; app.setActivationPolicy(.accessory)
+    let app = NSApplication.shared; app.setActivationPolicy(args.count > 3 ? .regular : .accessory) // con ventana, si OBS lo tiene que ver
+    let win = args.count > 3 ? NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false) : nil; win?.title = "tono"; win?.makeKeyAndOrderFront(nil)
     let engine = AVAudioEngine(), hz = Double(args[2])!, f = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!; var t = 0.0, quiet = false
     let src = AVAudioSourceNode(format: f) { _, _, frames, list in
         let bufs = UnsafeMutableAudioBufferListPointer(list)

@@ -44,7 +44,7 @@ data class KeyState @JvmOverloads constructor(val on: Boolean, val label: String
 
 /** [id]: el nombre propio que le da el editor. Así se la reconoce aunque cambie de sitio o de nombre. [backdrop]: su fondo, si no es el de todas.
  * [volumes]: se llena sola con los programas que suenan en el ordenador (VolumePages), menos los de [hidden]. */
-class Page(val name: String, val keys: List<Key>, val isFolder: Boolean, val id: String = "", val backdrop: Backdrop? = null, val volumes: Boolean = false, val hidden: Set<String> = emptySet())
+class Page(val name: String, val keys: List<Key>, val isFolder: Boolean, val id: String = "", val backdrop: Backdrop? = null, val volumes: Boolean = false, val hidden: Set<String> = emptySet(), /** Dónde cambian el volumen sus teclas (Directo.kt). */ val where: String = "")
 
 /** Configuración completa. raw es el JSON original, que se guarda tal cual en el móvil. */
 class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String, val brightness: Float, val skin: Skin = Skin(null)) {
@@ -102,7 +102,7 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String,
                     keys.add(face(k, if (action?.optString("type") == "alterna") k.optJSONObject("otra")?.let { face(it, null) } else null))
                 }
                 pages.add(Page(p.optString("name", "Página ${i + 1}"), keys, p.optBoolean("folder", false), p.optString("id"), Backdrop.of(p.optJSONObject("fondo"), o.optJSONObject("fotos")),
-                    auto(p), p.optJSONObject("ocultos")?.keys()?.asSequence()?.toSet() ?: emptySet()))
+                    auto(p), p.optJSONObject("ocultos")?.keys()?.asSequence()?.toSet() ?: emptySet(), p.optString("donde")))
             }
             // Al final, como el editor: las teclas de carpeta dicen el número de su página, y así no cambia.
             if (pages.none { !it.isFolder }) pages.add(Page("Inicio", emptyList(), false))

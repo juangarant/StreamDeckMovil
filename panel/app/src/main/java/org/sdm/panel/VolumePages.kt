@@ -21,7 +21,7 @@ class VolumePages {
             if (!p.volumes) return@mapIndexed p
             val list = apps.filter { it.id !in p.hidden }
             val now = sit(seats[p.id].orEmpty(), list.map { it.id }, i == page).also { seats[p.id] = it }
-            Page(p.name, place(now, d.cols, d.rows) { id -> list.first { it.id == id } }, false, p.id, p.backdrop, true, p.hidden)
+            Page(p.name, place(now, d.cols, d.rows, p.where) { id -> list.first { it.id == id } }, false, p.id, p.backdrop, true, p.hidden, p.where)
         }
         val sign = pages.filter { it.volumes }.joinToString("|") { p -> p.id + p.keys.joinToString { "${it.pos},${it.w},${it.h},${it.action}" } }
         last?.let { if (from === d && sign == seen) return it }
@@ -40,7 +40,7 @@ class VolumePages {
         }
 
         /** Lo más altas que se pueda, que así se ajustan mejor: una fila mientras quepan en ella. */
-        fun place(seats: List<String?>, cols: Int, rows: Int, app: (String) -> PcData.App): List<Key> {
+        fun place(seats: List<String?>, cols: Int, rows: Int, where: String = "", app: (String) -> PcData.App): List<Key> {
             val w = (cols / 6).coerceAtLeast(1); val across = cols / w
             val bands = ((seats.size + across - 1) / across).coerceIn(1, rows)
             val tops = IntArray(bands + 1); for (b in 0 until bands) tops[b + 1] = tops[b] + rows / bands + if (b < rows % bands) 1 else 0
@@ -49,7 +49,7 @@ class VolumePages {
                 if (id == null || b >= bands) return@mapNotNull null
                 val a = app(id)
                 Key(pos = tops[b] * cols + i % across * w, w = w, h = tops[b + 1] - tops[b], label = a.name, icon = "", color = color(id), textColor = -1, gotoPage = null, image = null, folderPage = null,
-                    action = JSONObject().put("type", "volume").put("app", id).put("name", a.name))
+                    action = JSONObject().put("type", "volume").put("app", id).put("name", a.name).also { if (where.isNotEmpty()) it.put("donde", where) })
             }
         }
 

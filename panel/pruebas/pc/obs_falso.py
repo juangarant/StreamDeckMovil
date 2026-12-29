@@ -1,7 +1,48 @@
 # OBS WebSocket v5 simulado (puerto 4455) y un mando para las pruebas (4456):  obs_falso.py <dirección>
 import asyncio,base64,hashlib,json,struct,sys
 ADDR=sys.argv[1]
-S={"mute":False,"rec":False,"scene":"Otra","mute2":True,"vol":0.125,"textos":{"Rotulo":""},"live":False,"total":0,"perdidos":0,"kind":""}; N=0; K=0; slow=False; hung=False; off=False; subs=set(); PW="secreta"; SALT="sal"; CH="reto"; conns=set(); srv=None
+S={"mute":False,"rec":False,"scene":"Otra","mute2":True,"vol":0.125,"textos":{"Rotulo":""},"live":False,"total":0,"perdidos":0,"kind":""}; 
+# Escenas con sus elementos y fuentes de audio, para los programas que salen en el directo (Directo.kt).
+X={"escenas":{"Otra":["Con chat","Pantalla"],"Juego":[],"Con chat":[],"Pausa":[]},"audios":{"Pantalla":{"kind":"screen_capture","set":{},"mute":False,"vol":1.0},"Cascos":{"kind":"sck_audio_capture","set":{"type":0},"mute":True,"vol":1.0}},"slot":None}
+for s,l in X["escenas"].items(): X["escenas"][s]=[{"sourceName":n,"sceneItemEnabled":True,"sceneItemId":i+1} for i,n in enumerate(l)]
+def mundo(q,a):
+    E,A=X["escenas"],X["audios"]; n=a.get("inputName") or a.get("sourceName")
+    it=lambda: next(i for i in E[a["sceneName"]] if i["sceneItemId"]==a["sceneItemId"])
+    def pon(s,src): E[s].append({"sourceName":src,"sceneItemEnabled":True,"sceneItemId":max([i["sceneItemId"] for i in E[s]],default=0)+1}); return {"sceneItemId":E[s][-1]["sceneItemId"]}
+    def quita(src):
+        for s in E: E[s]=[i for i in E[s] if i["sourceName"]!=src]
+    if q=="GetSceneList": return {"scenes":[{"sceneName":s} for s in E]}
+    if q=="GetSceneItemList": return {"sceneItems":[{**i,"sourceType":"OBS_SOURCE_TYPE_SCENE" if i["sourceName"] in E else "OBS_SOURCE_TYPE_INPUT","isGroup":None,"inputKind":A.get(i["sourceName"],{}).get("kind")} for i in E[a["sceneName"]]]}
+    if q=="CreateScene":
+        if a["sceneName"] in E: return None
+        E[a["sceneName"]]=[]; return {}
+    if q=="RemoveScene": del E[a["sceneName"]]; quita(a["sceneName"]); return {}
+    if q=="CreateSceneItem": return pon(a["sceneName"],n)
+    if q=="SetSceneItemEnabled": it()["sceneItemEnabled"]=a["sceneItemEnabled"]; return {}
+    if q in("SetSceneItemLocked",): it()["lock"]=True; return {}
+    if q=="SetSceneItemIndex": e=E[a["sceneName"]]; i=it(); e.remove(i); e.insert(a["sceneItemIndex"],i); return {}
+    if q=="GetPersistentData": return {"slotValue":X["slot"]}
+    if q=="SetPersistentData": X["slot"]=a["slotValue"]; return {}
+    if q=="CreateInput" and a["inputKind"]=="sck_audio_capture":
+        if n in A: return None
+        A[n]={"kind":a["inputKind"],"set":a["inputSettings"],"mute":False,"vol":1.0,"filtros":[]}; return pon(a["sceneName"],n)
+    if n not in A: return None
+    f=A[n]
+    if q=="RemoveInput": del A[n]; quita(n); return {}
+    if q=="SetInputName":
+        if a["newInputName"] in A: return None
+        A[a["newInputName"]]=A.pop(n)
+        for s in E.values():
+            for i in s:
+                if i["sourceName"]==n: i["sourceName"]=a["newInputName"]
+        return {}
+    if q=="GetSourceFilterList": return {"filters":f["filtros"]}
+    if q=="CreateSourceFilter": f["filtros"].append({"filterName":a["filterName"],"filterKind":a["filterKind"],"filterSettings":a["filterSettings"],"filterEnabled":True,"filterIndex":len(f["filtros"])}); return {}
+    if q=="SetSourceFilterEnabled": next(x for x in f["filtros"] if x["filterName"]==a["filterName"])["filterEnabled"]=a["filterEnabled"]; return {}
+    for g,s,k,c in (("GetInputSettings","SetInputSettings","inputSettings","set"),("GetInputMute","SetInputMute","inputMuted","mute"),("GetInputVolume","SetInputVolume","inputVolumeMul","vol"),("GetInputAudioTracks","SetInputAudioTracks","inputAudioTracks","pistas"),("GetInputAudioMonitorType","SetInputAudioMonitorType","monitorType","monitor"),("GetInputAudioSyncOffset","SetInputAudioSyncOffset","inputAudioSyncOffset","retraso")):
+        if q==g: return {k:f.get(c)}
+        if q==s: f[c]=a[k]; return {}
+N=0; K=0; slow=False; hung=False; off=False; subs=set(); PW="secreta"; SALT="sal"; CH="reto"; conns=set(); srv=None
 def b64(x): return base64.b64encode(hashlib.sha256(x.encode()).digest()).decode()
 AUTH=b64(b64(PW+SALT)+CH)
 async def send(w,o):
@@ -38,7 +79,9 @@ async def client(r,w):
                 await send(w,{"op":2,"d":{"negotiatedRpcVersion":1}}); continue
             N+=1; q=x["requestType"]; a=x.get("requestData") or {}; ok=True; out={}
             two=a.get("inputName")=="Mic 2" # otro micrófono, que empieza silenciado
-            if two and q=="GetInputMute": out={"inputMuted":S["mute2"]}
+            w0=mundo(q,a)
+            if w0 is not None: out=w0
+            elif two and q=="GetInputMute": out={"inputMuted":S["mute2"]}
             elif two and q=="SetInputMute": S["mute2"]=a["inputMuted"]
             elif q=="ToggleInputMute": S["mute"]=not S["mute"]; out={"inputMuted":S["mute"]}
             elif q=="SetInputMute": S["mute"]=a["inputMuted"]
@@ -55,9 +98,9 @@ async def client(r,w):
             elif q=="SetInputVolume": S["vol"]=a["inputVolumeMul"]
             elif q=="SetCurrentProgramScene": S["scene"]=a["sceneName"]
             elif q=="GetSpecialInputs": out={"desktop1":"Audio","desktop2":None,"mic1":"Mic","mic2":None,"mic3":None,"mic4":None}
-            elif q=="GetInputList": out={"inputs":[{"inputName":"Mic","inputKind":"coreaudio_input_capture"},{"inputName":"Mic 2","inputKind":"coreaudio_input_capture"},{"inputName":"Audio","inputKind":"coreaudio_output_capture"}]+[{"inputName":n,"inputKind":"text_ft2_source_v2"} for n in S["textos"]]}
+            elif q=="GetInputList": out={"inputs":[{"inputName":"Mic","inputKind":"coreaudio_input_capture"},{"inputName":"Mic 2","inputKind":"coreaudio_input_capture"},{"inputName":"Audio","inputKind":"coreaudio_output_capture"}]+[{"inputName":n,"inputKind":"text_ft2_source_v2"} for n in S["textos"]]+[{"inputName":n,"inputKind":v["kind"]} for n,v in X["audios"].items()]}
             elif q=="GetInputKindList": out={"inputKinds":["image_source","text_ft2_source_v2"]}
-            elif q=="CreateInput": S["textos"][a["inputName"]]=a["inputSettings"]["text"]; S["kind"]=a["inputKind"]+"@"+a["sceneName"]
+            elif q=="CreateInput" and "text" in a["inputSettings"]: S["textos"][a["inputName"]]=a["inputSettings"]["text"]; S["kind"]=a["inputKind"]+"@"+a["sceneName"]
             elif q=="SetInputSettings" and a["inputName"] in S["textos"]: S["textos"][a["inputName"]]=a["inputSettings"]["text"]
             else: ok=False
             if slow and q.startswith("Toggle"): slow=False; await asyncio.sleep(3.6)
@@ -80,6 +123,8 @@ async def ctl(r,w):
         elif l=="grabando": w.write(f"{S['rec']}\n".encode())
         elif l=="silenciado": w.write(f"{S['mute']}\n".encode())
         elif l.startswith("dime "): w.write((json.dumps(S[l[5:]],ensure_ascii=False)+"\n").encode())
+        elif l=="mundo": w.write((json.dumps(X,ensure_ascii=False)+"\n").encode())
+        elif l.startswith("pon "): exec(l[4:]); await event("SceneItemCreated",128,{}); w.write(b"ok\n") # cambia algo a mano, como quien usa OBS
         elif l.startswith("directo "): S["live"]={"no":False}.get(l[8:],l[8:]); w.write(b"ok\n")
         elif l=="lento": slow=True; w.write(b"ok\n") # lo siguiente que cambie algo se hace, pero tarda en contestar
         elif l=="callado": hung=not hung; w.write(b"ok\n") # hace lo que le piden, pero no contesta a nadie

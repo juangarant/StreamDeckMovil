@@ -15,7 +15,7 @@ rm -rf out stubs vista r src junto h; mkdir -p stubs vista r src/org/sdm/panel h
 echo 'package org.sdm.panel; public final class R { public static final class mipmap { public static final int ic_launcher=1; } public static final class string { public static final int app_name=1; } }' > src/org/sdm/panel/R.java
 javac -d r src/org/sdm/panel/R.java && javac -cp "$JAR" -d stubs "$AQUI"/android/*.java || exit 1
 STD=${KOTLIN_STD:-$(dirname "$(dirname "$(readlink -f "$(command -v kotlinc)")")")/lib/kotlin-stdlib.jar}
-${KOTLINC:-kotlinc} -nowarn -no-reflect -jvm-target 17 -cp "stubs:$JAR:r" -d out "$RAIZ"/panel/app/src/main/java/org/sdm/panel/*.kt "$AQUI/Prueba.kt" || exit 1
+${KOTLINC:-kotlinc} -nowarn -no-reflect -jvm-target 17 -cp "stubs:$JAR:r" -d out "$RAIZ"/panel/app/src/main/java/org/sdm/panel/*.kt "$AQUI"/*.kt || exit 1
 javac -cp "out:$STD:$JAR" -d vista "$AQUI"/vista/*.java || exit 1
 movil() { java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Djava.net.preferIPv4Stack=true -Drecursos="$RAIZ/shared:$RAIZ/panel/app/src/main/assets" -cp "out:stubs:$STD:$JAR" org.sdm.panel.PruebaKt "$@"; }
 red() { movil dhcp | grep -E "✓|✗"; return "${PIPESTATUS[0]}"; }
@@ -23,7 +23,7 @@ toques() { node "$RAIZ/panel/pruebas/temas.js" > temas.json; java -Dfile.encodin
 # Cada paso es un arranque distinto de la app (con un «su» de mentira, que solo apunta lo que se le pide).
 wifi() { rm -rf wifi-*; mkdir -p su; printf '%s\n' '#!/bin/bash' 'echo "$2" >> "$PASO/su.log"' 'case "$2" in *list-networks*) printf "Network Id SSID Security\n0 Mi casa wpa2-psk\n1 Bar open\n";; *list-scan*) cat "$RAIZ/panel/pruebas/pc/redes.txt";; esac' > su/su; chmod +x su/su
   paso() { PATH="$T/su:$PATH" PASO="wifi-$2" movil wifi "$1"; }; paso antes antes || return 1; paso despues antes & a=$!; paso vieja vieja & b=$!; paso nueva nueva & c=$!; r=0; for p in $a $b $c; do wait $p || r=1; done; return $r; }
-con_obs() { python3 "$AQUI/obs_falso.py" "$2" & O=$!; sleep 1; movil "$1"; r=$?; kill $O; return $r; }
+con_obs() { python3 "$AQUI/obs_falso.py" "$2" & O=$!; sleep 1; movil "$1" "$2"; r=$?; kill $O; return $r; }
 # El editor de verdad (EditorServer) y un navegador, en una red aparte: así caben varios a la vez, todos en el puerto 7880.
 navegador() { mkdir -p "tmp-$1"; ip link set lo up; TMPDIR="$T/tmp-$1" JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$T/tmp-$1" movil editor 7880 > "editor-$1.log" 2>&1 & E=$!
   for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:7880/ && break; sleep 0.25; done; (cd "$AQUI" && NAVEGADOR=$2 timeout -k 5 240 node "${1%-*}.js" "${1#*-}"); r=$?; [ $r != 124 ] || echo "  ✗ se ha quedado esperando después de lo último de arriba"; [[ "$1" != @(dos|azar) ]] || ! grep -m3 "PANEL DISTINTO" "editor-$1.log" || r=1; pkill -P $E; kill $E 2>/dev/null; return $r; }
@@ -32,7 +32,7 @@ export -f movil navegador; export AQUI RAIZ STD JAR T
 declare -A P; lanza() { "${@:2}" > "paso-$1.log" 2>&1 & P[$1]=$!; }
 recoge() { wait "${P[$1]}" || mal=1; echo "== $2"; cat "paso-$1.log"; }
 if [ -n "$todo" ]; then
-lanza dhcp red; lanza teclas movil teclas; lanza twitch movil twitch; lanza reposo movil reposo; lanza toques toques; lanza obs con_obs obs 127.0.0.3; lanza directo con_obs directo 127.0.0.4; lanza wifi wifi
+lanza dhcp red; lanza teclas movil teclas; lanza twitch movil twitch; lanza reposo movil reposo; lanza toques toques; lanza obs con_obs obs 127.0.0.3; lanza directo con_obs directo 127.0.0.4; lanza programas con_obs programas 127.0.0.5; lanza wifi wifi
 recoge dhcp "Direcciones de red (DHCP)"; recoge teclas "Teclado y acciones"; recoge twitch "Cuenta de Twitch"; recoge reposo "Teclado con el ordenador en reposo"; recoge toques "Toques en el panel"; recoge wifi "Actualizaciones y wifi"
 fi
 # Dos funciones con el mismo nombre no dan error: la segunda anula a la primera sin avisar.
@@ -40,7 +40,7 @@ rep=$(grep -oE '^(async )?function [A-Za-z0-9_]+' "$RAIZ/shared/editor.html" | s
 export SEMILLA=${GITHUB_RUN_NUMBER:-1} # cada vez, un recorrido distinto
 for n in $NAVEGADORES; do
   E="editor edicion-1 edicion-2 dos azar recorrido-movil recorrido-ordenador"; for e in $E; do ip netns add "sdm-$e" 2>/dev/null; lanza $e ip netns exec "sdm-$e" bash -c "navegador $e $n"; done
-  [ "$n" != chromium ] || { recoge obs "OBS"; recoge directo "En directo: mezclador, emergencia, textos y avisos"; }
+  [ "$n" != chromium ] || { recoge obs "OBS"; recoge directo "En directo: mezclador, emergencia, textos y avisos"; recoge programas "Cada programa por su cuenta en el directo"; }
   recoge editor "Editor en $n"; recoge edicion-1 "Editor en $n: editar sin perder nada"; recoge edicion-2 "Editor en $n: editar sin perder nada (y 2)"; recoge dos "Editor en $n: dos a la vez"; recoge azar "Editor en $n: usado al azar"
   recoge recorrido-movil "Editor en $n: recorrido en la pantalla del móvil"; recoge recorrido-ordenador "Editor en $n: recorrido en la del ordenador"; for e in $E; do ip netns del "sdm-$e"; done
 done

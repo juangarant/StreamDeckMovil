@@ -135,8 +135,9 @@ fn owner(pid: i32) -> Option<App> {
         if name.is_empty() {
             return None;
         }
-        let id = app.bundleIdentifier().map(|b| b.to_string()).unwrap_or_else(|| name.clone()).to_lowercase();
-        Some(App { id, name, vol: 1.0, muted: false })
+        let bundle = app.bundleIdentifier().map(|b| b.to_string());
+        let id = bundle.as_ref().unwrap_or(&name).to_lowercase();
+        Some(App { id, name, vol: 1.0, muted: false, origin: bundle.map(|b| (b, p)) })
     };
     // Si no está en el Dock y trabaja para otra app, cuenta como ella. Si esa otra no tiene nombre, el suyo es mejor que nada.
     app(pid, true).or_else(|| app(boss?, false)).or_else(|| app(pid, false))

@@ -530,6 +530,7 @@ class DeckView(ctx: Context) : View(ctx) {
         drawAll(canvas)
         drawHole(canvas)
         drawAlert(canvas)
+        drawOffer(canvas)
         drawArrival(canvas)
         if (animating) postInvalidateOnAnimation() else if (animSlow) postInvalidateDelayed(33) else if (drifting) postInvalidateDelayed(41)
     }
@@ -631,6 +632,28 @@ class DeckView(ctx: Context) : View(ctx) {
         write(canvas, s, width / 2f, 40 * dp, bold, 17 * dp, Color.WHITE)
     }
 
+    /** Algo que se puede arreglar con un toque: un cartel arriba unos segundos, que se puede tocar. Después, solo queda en la barra. */
+    var offer: String? = null
+        set(v) { if (v == field) return; field = v; offerAt = SystemClock.uptimeMillis(); offerBox.setEmpty(); if (v != null) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); invalidate() }
+    var onOffer: (() -> Unit)? = null
+    private var offerAt = 0L
+    private val offerBox = RectF()
+    private fun drawOffer(canvas: Canvas) {
+        val now = SystemClock.uptimeMillis(); val s = offer
+        if (s == null || now - offerAt > OFFER_MS || alert != null && now - alertAt < ALERT_MS || arrivals.now(now) != null) { offerBox.setEmpty(); if (s != null && now - offerAt <= OFFER_MS) postInvalidateDelayed(500); return }
+        postInvalidateDelayed(OFFER_MS - (now - offerAt) + 20)
+        val h = 48 * dp; val go = "Añadir"
+        text.typeface = bold[0]; text.textSize = 17 * dp; val gw = text.measureText(go) + 30 * dp
+        text.typeface = plain[0]; val t = cut(s, width - 2 * (cornerInset + 40 * dp) - gw); val w = 22 * dp + text.measureText(t) + 16 * dp + gw + 6 * dp
+        offerBox.set((width - w) / 2, 10 * dp, (width + w) / 2, 10 * dp + h)
+        fill.color = 0x66000000; canvas.drawRoundRect(offerBox.left, offerBox.top + 3 * dp, offerBox.right, offerBox.bottom + 3 * dp, h / 2, h / 2, fill)
+        fill.color = CARD; canvas.drawRoundRect(offerBox, h / 2, h / 2, fill)
+        write(canvas, t, offerBox.left + 22 * dp, offerBox.centerY() + 6.2f * dp, plain, 17 * dp, Color.WHITE, Paint.Align.LEFT)
+        dst.set(offerBox.right - gw - 6 * dp, offerBox.top + 6 * dp, offerBox.right - 6 * dp, offerBox.bottom - 6 * dp)
+        fill.color = 0xFF0A7BE0.toInt(); canvas.drawRoundRect(dst, dst.height() / 2, dst.height() / 2, fill)
+        write(canvas, go, dst.centerX(), dst.centerY() + 6.2f * dp, bold, 17 * dp, Color.WHITE)
+    }
+
     /** Qué se ve en reposo: "" (la hora), "fondo", "caratula" o "foto" ([restPhoto]). */
     var rest = ""
     var restPhoto: Backdrop? = null
@@ -697,7 +720,7 @@ class DeckView(ctx: Context) : View(ctx) {
         fun item(t: String, color: Int = GRAY, dot: Boolean = false) { l.add(BarItem(t, color, false, dot)) }
         if (b == null) { if (cable) item("OBS sin conectar", 0xFF66708A.toInt(), true) else item(if (power) "Cargando, sin ordenador" else "Sin cable: enchúfalo al ordenador", AMBER, true) }
         else {
-            alert?.let { l.add(BarItem(it, 0xFFB45309.toInt(), true)) }
+            (alert ?: offer)?.let { l.add(BarItem(it, 0xFFB45309.toInt(), true)) }
             // Primero lo que está en marcha, en su píldora de color; después, los datos en gris (en amarillo o rojo, si algo va mal).
             fun see(k: String) = k !in barHide
             if (see("directo")) b.live?.let { l.add(BarItem("En directo  " + it.label(now), 0xFFE5322D.toInt(), true)) }
@@ -1190,6 +1213,7 @@ class DeckView(ctx: Context) : View(ctx) {
         /** Lo que sube la tapa de una tecla por encima de su base (dp). */
         const val LIP = 2.5f
         const val ALERT_MS = 6000L
+        const val OFFER_MS = 20_000L
     }
 
     // ---------------------------------------------------------------- toques
@@ -1253,6 +1277,7 @@ class DeckView(ctx: Context) : View(ctx) {
                 if (sleeping) { swallow = true; onWake?.invoke(); return true }
                 swallow = false
                 gesture = false
+                if (offerBox.contains(e.x, e.y)) { swallow = true; offerAt = 0; offerBox.setEmpty(); invalidate(); onOffer?.invoke(); return true }
                 // Pestaña de página (abajo): cambia de página.
                 if (open == null && e.y > height - bottom - 4 * dp) {
                     tabs.firstOrNull { e.x >= it.box.left - 2 * dp && e.x <= it.box.right + 2 * dp }?.let { tab ->

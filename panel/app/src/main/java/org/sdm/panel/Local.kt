@@ -163,9 +163,9 @@ class Local(private val ctx: Context) {
     fun slide(cfg: JSONObject, a: JSONObject, pos: Float, fail: (String) -> Unit) {
         if (a.optString("type") != "volume") return volume(cfg, a.optJSONObject("data")?.optString("inputName") ?: return, pos)
         val app = a.optString("app"); val name = a.optString("name")
-        latest("app $app $name", pos, volumes) { p ->
+        latest("app $app $name ${a.optString("donde")}", pos, volumes) { p ->
             // Aquí no hace falta el cubo: es el mismo recorrido que enseña el sistema.
-            try { AgentLink.volume(app, name, p) } catch (e: Throwable) { Diag.log("Volumen de «$name»: ${e.message}"); fail(e.message ?: "no se ha podido cambiar el volumen") }
+            try { Directo.slide(cfg, a, p) } catch (e: Throwable) { Diag.log("Volumen de «$name»: ${e.message}"); fail(e.message ?: "no se ha podido cambiar el volumen") }
         }
     }
 
@@ -303,7 +303,7 @@ class Local(private val ctx: Context) {
             }
             "url" -> if (a.optString("url").isBlank()) throw IllegalStateException("esta tecla no tiene dirección: escríbela en el editor")
                 else AgentLink.must(JSONObject().put("t", "url").put("url", a.optString("url")))
-            "volume" -> { if (a.optString("app").isEmpty()) throw IllegalStateException("esta tecla no tiene programa: elígelo en el editor"); AgentLink.volume(a.optString("app"), a.optString("name")) }
+            "volume" -> { if (a.optString("app").isEmpty()) throw IllegalStateException("esta tecla no tiene programa: elígelo en el editor"); Directo.toggle(cfg, a) }
             "command" -> throw IllegalStateException("esta tecla es antigua: cámbiala por «Aplicación» en el editor")
             "system" -> when (a.optString("op")) {
                 "mic" -> AgentLink.must(JSONObject().put("t", "mic"))
@@ -402,7 +402,7 @@ class Local(private val ctx: Context) {
                 when (a.optString("type")) {
                     "counter" -> out[id] = KeyState(false, null, counter(idOf(a, id)).toString())
                     "alterna" -> if (counter(idOf(a, id)) == 1) out[id] = KeyState(true, null, null, alt = true)
-                    "volume" -> PcData.volume(a)?.let { out[id] = if (p.volumes) it.copy(label = null, icon = "${Math.round(it.vol * 100)} %") else it }
+                    "volume" -> (if (a.optString("donde") == "directo") Directo.state(a) else PcData.volume(a))?.let { out[id] = if (p.volumes) it.copy(label = null, icon = "${Math.round(it.vol * 100)} %") else it }
                     "clock" -> out[id] = KeyState(false, null, hhmm)
                     "twitch" -> Twitch.state(a)?.let { out[id] = it }
                     "system" -> PcData.opOf(a)?.let { PcData.state(it) }?.let { out[id] = it }

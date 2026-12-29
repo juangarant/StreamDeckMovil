@@ -25,7 +25,11 @@ pub fn start() {
 pub fn can() -> &'static [&'static str] {
     #[cfg(target_os = "macos")]
     if os::old_app() {
-        return &["volumen", "volumenes", "descargar"];
+        return &["volumen", "volumenes", "directo", "descargar"];
+    }
+    #[cfg(target_os = "macos")]
+    if here() {
+        return &["volumen", "volumenes", "directo"];
     }
     if here() { &["volumen", "volumenes"] } else { &[] }
 }
@@ -39,6 +43,8 @@ pub struct App {
     /// De 0 a 1, como lo enseña el sistema (en Linux puede pasar de 1).
     pub vol: f32,
     pub muted: bool,
+    /// En Mac, cómo se llama de verdad la app (con sus mayúsculas) y qué proceso es: con eso la recoge OBS (Directo.kt).
+    pub origin: Option<(String, i32)>,
 }
 
 /// Uno de los sonidos abiertos de un programa. `T` es con lo que se maneja en cada sistema.
@@ -62,6 +68,7 @@ fn group(all: impl Iterator<Item = App>) -> Vec<App> {
             Some(o) => {
                 o.vol = o.vol.max(a.vol);
                 o.muted &= a.muted;
+                o.origin = o.origin.take().into_iter().chain(a.origin).min_by_key(|(_, pid)| *pid); // siempre el mismo
             }
             None => out.push(a),
         }
@@ -77,7 +84,12 @@ fn pick<'a>(apps: &'a [App], id: &str, name: &str) -> Option<&'a App> {
 }
 
 fn row(a: &App) -> Value {
-    json!({ "id": a.id, "name": a.name, "vol": (a.vol as f64 * 1000.0).round() / 1000.0, "muted": a.muted })
+    let mut r = json!({ "id": a.id, "name": a.name, "vol": (a.vol as f64 * 1000.0).round() / 1000.0, "muted": a.muted });
+    if let Some((bundle, pid)) = &a.origin {
+        r["bundle"] = json!(bundle);
+        r["pid"] = json!(pid);
+    }
+    r
 }
 
 /// Los programas con sonido, para elegirlos en el editor.
@@ -186,7 +198,7 @@ mod os {
             (stem.to_lowercase(), title(&path).unwrap_or(stem))
         };
         let v: ISimpleAudioVolume = s.cast()?;
-        let app = App { id, name, vol: v.GetMasterVolume()?, muted: v.GetMute()?.as_bool() };
+        let app = App { id, name, vol: v.GetMasterVolume()?, muted: v.GetMute()?.as_bool(), origin: None };
         Ok(Some(Stream { app, handle: Handle(v, crate::system::Com::new()) }))
     }
 
@@ -294,7 +306,7 @@ mod os {
                 return None; // no es de ningún programa (un cable virtual entre salidas)
             }
             let vol = (vols.iter().copied().max()? as f32 / pulse::FULL * 100.0).round() / 100.0;
-            Some(Stream { app: App { id, name, vol, muted: s[12].flag() }, handle: (s[0].num(), vols.clone()) })
+            Some(Stream { app: App { id, name, vol, muted: s[12].flag(), origin: None }, handle: (s[0].num(), vols.clone()) })
         };
         all.chunks_exact(pulse::STREAM).filter_map(one).collect()
     }
@@ -318,7 +330,7 @@ mod tests {
     use super::*;
 
     fn app(id: &str, name: &str, vol: f32, muted: bool) -> App {
-        App { id: id.into(), name: name.into(), vol, muted }
+        App { id: id.into(), name: name.into(), vol, muted, origin: None }
     }
 
     #[test]

@@ -975,8 +975,8 @@ async function status() {
     if (s.build) { if (build && s.build !== build) pendingReload = true; build = s.build; }
     if (pendingReload && calm() && !isOpen()) { location.reload(); return; }
     // SDM Escritorio (app opcional del ordenador) u OBS: al conectarse o desconectarse se redibuja lo abierto.
-    const ag = s.agent || {}, other = agentOn !== !!ag.connected || (agentOn && (ag.os !== agentInfo.os || ag.volumen !== agentInfo.volumen || ag.volumenes !== agentInfo.volumenes || ag.descargar !== agentInfo.descargar));
-    if (other) pcApps = pcVols = null; // quizá es otro ordenador: tiene otras aplicaciones
+    const ag = s.agent || {}, other = agentOn !== !!ag.connected || (agentOn && (ag.os !== agentInfo.os || ag.volumen !== agentInfo.volumen || ag.volumenes !== agentInfo.volumenes || ag.descargar !== agentInfo.descargar || ag.directo !== agentInfo.directo));
+    if (other) pcApps = pcVols = dirAll = null; // quizá es otro ordenador: tiene otras aplicaciones
     if (other || obsOn !== !!s.net || obsLive !== !!s.obs) stale = true;
     // Mientras el móvil pide el código, que un estado de antes no lo dé por no pedido.
     const tw = s.twitch || {}, twWait = twitch.waiting && !tw.code && !tw.login && !tw.problem && Date.now() - twitch.waiting < 60000, twNew = !twWait && ["login", "code", "problem", "client", "old"].some(x => (tw[x] || "") !== (twitch[x] || "")) || !twWait && !!twitch.waiting;
@@ -2235,7 +2235,32 @@ const volsNeed = (can = agentInfo.volumen) => !agentOn ? pcNeeded() : !can ? war
   : agentInfo.os !== "mac" ? null : h("div", {}, ...(agentInfo.descargar ? [warn("La app de SDM de tu Mac es de antes de que existiera esto y no puede pedir el permiso del audio. Descárgala otra vez y ponla en Aplicaciones, en lugar de la que tienes. Solo hace falta esta vez."),
     h("div", { class: "btns" }, button("Descargarla en el Mac", () => testAction({ type: "url", url: "https://github.com/juangarant/StreamDeckMovil/releases/download/desktop-dev/SDM-mac.zip" }), { ic: "download", cls: "btn primary" }))]
     : [note("La primera vez, el Mac te pedirá permiso para el audio: acéptalo. SDM solo cambia el volumen; no graba ni guarda nada.")]),
-    note("En Mac cambia lo que oyes tú. OBS recoge el audio del Mac a su volumen de siempre: para el directo está el «Mezclador de volumen»."));
+    agentInfo.directo ? null : note("En Mac cambia lo que oyes tú. Para que cambie también en el directo, actualiza SDM Escritorio."));
+// Dónde cambia el volumen: en Mac, lo que se oye en los cascos y lo que sale en el directo van aparte. «o»: la tecla o la página.
+const WHERE = [["", "En los dos"], ["yo", "Lo que oyes tú"], ["directo", "El directo"]];
+const whereNote = v => v === "yo" ? "En el directo se queda como estaba." : v === "directo" ? "Tú lo sigues oyendo igual." : "Un solo gesto lo cambia en tus cascos y en el directo.";
+const wherePart = (o, set) => !agentOn || !agentInfo.directo ? null : h("div", {}, h("h3", {}, "Dónde cambia el volumen"), chips(WHERE.map(([v, n]) => ({ n, v })), x => x.v === (o.donde || ""), x => set(x.v)), note(whereNote(o.donde || "")),
+  note(["Para el directo, elige antes qué programas salen en él. ", h("button", { style: "font-weight:650;text-decoration:underline", onclick: () => openSettings("obs") }, "Elegirlos")]));
+const setWhere = (o, v) => { if (v) o.donde = v; else delete o.donde; };
+// Los programas que salen en el directo cada uno por su cuenta (Directo.kt). Lo sabe OBS: aquí solo se le pregunta.
+let dirAll = null;
+function directoPart() {
+  if (!agentOn || !agentInfo.directo) return [];
+  const box = h("div", { id: "directo" }); let busy = "";
+  const go = async m => { busy = m.id || m.name || "x"; fill(); const r = await api("POST", "/api/directo", m).catch(() => ({ error: "el móvil no responde" })); busy = ""; if (r.error) toast(r.error); else dirAll = r; if (box.isConnected) fill(); };
+  const fill = () => {
+    if (!obsLive) return box.replaceChildren(note("Con OBS abierto y conectado, aquí eliges qué programas salen en el directo."));
+    if (!dirAll) return box.replaceChildren(note("Mirando tu OBS…"));
+    const mine = dirAll.programs || [], l = pcVols && pcVols.ok ? pcVols.volumes : [], all = [...mine, ...l.filter(o => !mine.some(m => m.id === o.id))].sort((a, b) => a.name.localeCompare(b.name)), whole = dirAll.whole || [];
+    box.replaceChildren(...all.map(o => toggle(o.name, busy === o.id ? "Un momento…" : null, mine.some(m => m.id === o.id), on => go({ action: on ? "add" : "remove", id: o.id, name: o.name }), !!busy)),
+      note(all.length ? "¿No está el tuyo? Ponlo a sonar un momento y saldrá aquí. Elige solo los que uses en el directo." : "Ahora no suena ningún programa. Pon a sonar el que quieras y saldrá aquí."),
+      ...(whole.length ? [h("h3", {}, "Fuentes con todo el sonido del Mac"), ...whole.map(o => toggle(o.name, o.on ? "Encendida: los programas se oirán dos veces" : "Silenciada para que los programas no se oigan dos veces", o.on, on => go({ action: "whole", name: o.name, on }), !!busy))] : []),
+      ...(dirAll.on ? [h("div", { class: "btns" }, button("Dejar OBS como estaba", () => go({ action: "off" }), { cls: "btn danger", off: !!busy })), note("Quita de OBS lo que ha puesto SDM y vuelve a encender lo que silenció.")] : []));
+  };
+  const look = async () => { if (!busy && obsLive) { const r = await api("POST", "/api/directo", {}).catch(() => ({})); if (!busy && r.ok && JSON.stringify(r) !== JSON.stringify(dirAll)) { dirAll = r; if (box.isConnected) fill(); } } if (box.isConnected) setTimeout(() => box.isConnected && look(), 3000); };
+  fill(); setTimeout(look); if (volsOk()) watchVols(box, fill);
+  return [h("h3", {}, "Programas en el directo"), note("Cada programa que elijas tendrá en OBS su propia fuente de audio. Así su tecla de volumen lo cambia también para quien te ve, y los demás no se cuelan en el directo."), box];
+}
 function volumeDetail(k, a) {
   const box = h("div", {});
   const fill = () => {
@@ -2245,7 +2270,7 @@ function volumeDetail(k, a) {
         : a.app && !here ? `«${a.name || a.app}» no está sonando ahora. La tecla funcionará cuando suene.` : l.length ? "¿No está el tuyo? Ponlo a sonar un momento y saldrá aquí." : "Ahora no suena ningún programa. Pon a sonar el que quieras y saldrá aquí."));
   };
   fill(); if (volsOk()) watchVols(box, fill);
-  return h("div", {}, h("h3", {}, "Programa"), agentOn && !agentInfo.volumen ? null : box, note(WIDE_NOTE), volsNeed());
+  return h("div", {}, h("h3", {}, "Programa"), agentOn && !agentInfo.volumen ? null : box, note(WIDE_NOTE), a.app ? wherePart(a, v => upd(() => setWhere(k.action, v))) : null, volsNeed());
 }
 // ---------- Página de volúmenes: el móvil la llena sola con los programas que suenan. Aquí se elige cuáles no salen.
 const isVols = p => !!p && p.volumenes === true;
@@ -2263,7 +2288,7 @@ function volsParts(p) {
       note(all.length ? "Quita los que no quieras ver en la página." : volsOk() && !pcVols ? "Mirando qué programas suenan…" : pcVols && !pcVols.ok && agentOn ? "No se han podido leer los programas: " + pcVols.error + "." : "Ahora no suena ningún programa. Cuando suene alguno, saldrá aquí."));
   };
   fill(); if (volsOk()) watchVols(box, fill);
-  return [h("h3", {}, "Programas que salen"), box, volsNeed(agentInfo.volumenes)].filter(Boolean);
+  return [h("h3", {}, "Programas que salen"), box, wherePart(p, v => { change(() => setWhere(cfg.pages[page], v)); redrawPage(); }), volsNeed(agentInfo.volumenes)].filter(Boolean);
 }
 let appAll = null; // al elegir otra: { a: acción, all: en todos los ordenadores o solo en este }
 // Abrir una aplicación. La tecla guarda el identificador del ordenador donde se creó. En otro, SDM Escritorio busca
@@ -2839,6 +2864,7 @@ const SECTIONS = {
       h("div", { style: "margin-top:16px" }, field("Contraseña de OBS", h("div", { class: "with" }, h("input", { id: "s-pass", class: "field", type: showPass ? "text" : "password", placeholder: "La del servidor WebSocket", autocomplete: "off", value: o.password || "", oninput: e => change(() => { o.password = e.target.value; }, "ow") }),
         h("button", { class: "tool", title: showPass ? "Ocultar" : "Mostrar", "aria-label": showPass ? "Ocultar la contraseña" : "Mostrar la contraseña", onclick: e => { e.preventDefault(); showPass = !showPass; drawSettings(true); } }, icon(showPass ? "eye-off" : "eye"))))),
       h("div", { class: "btns" }, APP ? button("Escanear el QR", () => scanObsQr(o), { ic: "qr-code" }) : null, button("Comprobar la conexión", check)),
+      ...directoPart(),
       h("h3", {}, "Empezar rápido"), note("Lee tus escenas y audios y monta una página lista para emitir: directo, grabar, micro, una tecla por escena y captura."),
       h("div", { class: "btns" }, button("Crear una página con mi OBS", () => obsPage(), { ic: "sparkles", cls: "btn primary", off: !obsOn })),
       h("details", { open: obsMore, ontoggle: e => { obsMore = e.target.open; } }, h("summary", {}, "OBS en otro equipo o en otro puerto"), note("Con el cable, el móvil busca OBS en el ordenador al que está conectado: lo normal es no tocar esto."),

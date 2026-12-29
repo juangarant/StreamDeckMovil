@@ -73,6 +73,8 @@ class MainActivity : Activity() {
         view.thumbs = Obs.thumbs
         Obs.onThumb = { view.postInvalidateOnAnimation() }
         view.levels = Obs.levels
+        view.onOffer = { askOffer() }
+        Directo.onChange = { main.post { updateWatch(); refreshStates() } }
         view.onSlide = { _, k, v -> k.action?.let { local.slide(cfg(), it, v, ::say) } }
         local.startScreen()
         // Varias acciones por tecla: doble toque y mantener pulsado (el temporizador se reinicia manteniéndolo).
@@ -261,6 +263,7 @@ class MainActivity : Activity() {
             refreshStates()
             Obs.visibleScenes = visibleScenes()
             view.alert = Obs.alert
+            offer = Directo.missing(); view.offer = offer?.let { "«${it.name}» no sale en el directo" }
             if (view.showBar && !view.sleeping) view.updateBar()
             // Niveles de audio: si acaban de empezar a llegar, se arranca el redibujado (luego sigue solo).
             if (Obs.levels.isNotEmpty() && !view.sleeping && Obs.levelsAt > levelsSeen) { levelsSeen = Obs.levelsAt; view.invalidate() }
@@ -413,7 +416,7 @@ class MainActivity : Activity() {
                 .put("system", when (os) { "mac" -> "Darwin"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "" })
                 .put("detected", HostDetect.host)
                 .put("obs", Obs.connected).put("net", HidOut.netUp)
-                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("copias", AgentLink.knows("copias")).put("volumen", AgentLink.knows("volumen")).put("volumenes", AgentLink.knows("volumenes")).put("descargar", AgentLink.knows("descargar")).put("build", AgentLink.build))
+                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("copias", AgentLink.knows("copias")).put("volumen", AgentLink.knows("volumen")).put("volumenes", AgentLink.knows("volumenes")).put("directo", AgentLink.knows("directo")).put("descargar", AgentLink.knows("descargar")).put("build", AgentLink.build))
                 .put("twitch", Twitch.status())
                 .put("update", JSONObject().put("latest", SelfUpdate.latest).put("state", SelfUpdate.state))
                 .put("app_version", appVersion()).put("app_name", packageManager.getPackageInfo(packageName, 0).versionName ?: "")
@@ -439,6 +442,7 @@ class MainActivity : Activity() {
             }
         }
         override fun twitch(json: JSONObject) { when (json.optString("action")) { "login" -> Twitch.login(json.optString("client")); "avisos" -> sampleArrivals(); "cancel" -> Twitch.cancel(); else -> Twitch.logout() } }
+        override fun directo(m: JSONObject) = Directo.ask(cfg(), m)
         override fun twitchAsk(q: String) = Twitch.ask(q)
         override fun soundsChanged() { AgentLink.sendSounds() }
         override fun setCounter(id: String, value: Int) { local.setCounter(id, value); main.post { refreshStates() } }
@@ -674,7 +678,20 @@ class MainActivity : Activity() {
             for (j in 0 until list.length()) apps.add(list.optString(j))
         }
         AgentLink.setWatch(apps.filter { it.isNotEmpty() })
-        AgentLink.setFollow(PcData.wanted(cfg()), PcData.programs(cfg()), PcData.all(cfg()))
+        AgentLink.setFollow(PcData.wanted(cfg()), PcData.programs(cfg()), PcData.all(cfg()) || Directo.on)
+    }
+
+    /** Un programa que suena y no sale en el directo: el panel lo avisa y, al tocar el aviso, se añade. */
+    private var offer: PcData.App? = null
+    private fun askOffer() {
+        val a = offer ?: return
+        if (isFinishing || isDestroyed) return
+        fun go(action: String) = thread(isDaemon = true) {
+            val err = try { Directo.ask(cfg(), JSONObject().put("action", action).put("id", a.id).put("name", a.name)); null } catch (e: Exception) { e.message ?: "OBS no responde" }
+            if (err != null) say(err) else if (action == "add") say("«${a.name}» ya sale en el directo")
+        }
+        android.app.AlertDialog.Builder(this).setTitle("¿Añadir «${a.name}» al directo?").setMessage("Está sonando en el ordenador, pero quien te ve no lo oye.")
+            .setPositiveButton("Añadirlo") { _, _ -> go("add") }.setNegativeButton("Dejarlo fuera") { _, _ -> go("no") }.setNeutralButton("Ahora no", null).show()
     }
 
     private fun showSong() { view.cover = PcData.cover; view.paused = PcData.song?.playing == false }

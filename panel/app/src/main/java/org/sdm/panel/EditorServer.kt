@@ -25,6 +25,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         /** Prueba una acción y espera el resultado (error o null). */
         fun test(a: JSONObject): String?
         fun obs(): JSONObject
+        /** Los programas que salen en el directo por su cuenta: {"action":"add"|"remove"|"off"|…}, y contesta cómo queda. */
+        fun directo(m: JSONObject): JSONObject = JSONObject()
         fun setCounter(id: String, value: Int)
         /** Se ha subido un sonido nuevo. */
         fun soundsChanged() {}
@@ -179,6 +181,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
                 val err = try { api.test(JSONObject(String(body, Charsets.UTF_8))) } catch (e: Exception) { e.message }
                 reply(sock, 200, (if (err == null) JSONObject().put("ok", true) else JSONObject().put("error", err)).toString().toByteArray())
             }
+            method == "POST" && path == "/api/directo" ->
+                reply(sock, 200, (try { api.directo(JSONObject(String(body, Charsets.UTF_8).ifBlank { "{}" })) } catch (e: Exception) { JSONObject().put("error", e.message ?: "OBS no responde") }).toString().toByteArray())
             method == "POST" && path == "/api/counter" -> {
                 val o = JSONObject(String(body, Charsets.UTF_8))
                 api.setCounter(o.optString("id"), o.optInt("value", 0))

@@ -51,6 +51,9 @@ object Obs {
      */
     private val main = Client()
     private val bg = Client()
+    /** La de Directo.kt: hace muchas preguntas seguidas y no puede retrasar a las demás. */
+    private val own = Client()
+    fun aside(cfg: JSONObject, type: String, data: JSONObject?): JSONObject = own.request(cfg, type, data, false)
 
     /** Conexiones abiertas ahora mismo. */
     private val conns: MutableSet<Conn> = ConcurrentHashMap.newKeySet()
@@ -61,7 +64,7 @@ object Obs {
      */
     fun drop() {
         for (c in conns) c.close()
-        for (c in listOf(main, bg, th)) c.connected = false
+        for (c in listOf(main, bg, th, own)) c.connected = false
         forget()
         poke()
     }
@@ -70,7 +73,7 @@ object Obs {
     fun kick() {
         soundReady = false
         drop()
-        thread(isDaemon = true) { bg.reset(); poke(); main.reset(); th.reset() }
+        thread(isDaemon = true) { bg.reset(); poke(); main.reset(); th.reset(); own.reset() }
     }
 
     /** Nombre de la fuente de sonidos en OBS: que se vea claro qué es y quién la ha creado. */
@@ -371,6 +374,8 @@ object Obs {
     /** Nivel actual (0..1, escala de dB) de cada fuente de audio, para la barrita de las teclas de micro. */
     val levels = ConcurrentHashMap<String, Float>()
     @Volatile var levelsAt = 0L
+    /** Cuándo le ha llegado sonido por última vez a cada fuente, aunque tenga el volumen a cero. */
+    val heardAt = ConcurrentHashMap<String, Long>()
     @Volatile private var meter: Thread? = null
 
     private fun startMeters() {
@@ -399,8 +404,9 @@ object Obs {
                         for (i in 0 until inputs.length()) {
                             val inp = inputs.optJSONObject(i) ?: continue
                             val ch = inp.optJSONArray("inputLevelsMul") ?: continue
-                            var peak = 0.0
-                            for (k in 0 until ch.length()) peak = maxOf(peak, ch.optJSONArray(k)?.optDouble(1, 0.0) ?: 0.0)
+                            var peak = 0.0; var raw = 0.0
+                            for (k in 0 until ch.length()) ch.optJSONArray(k)?.let { peak = maxOf(peak, it.optDouble(1, 0.0)); raw = maxOf(raw, it.optDouble(2, 0.0)) }
+                            if (raw > 0.00001) heardAt[inp.optString("inputName")] = SystemClock.elapsedRealtime()
                             // -60 dB … 0 dB → 0 … 1
                             val db = if (peak <= 0.000001) -60.0 else 20 * Math.log10(peak)
                             levels[inp.optString("inputName")] = ((db + 60) / 60).coerceIn(0.0, 1.0).toFloat()
@@ -415,7 +421,7 @@ object Obs {
         }
     }
 
-    private fun hasMeterKeys(cfg: JSONObject) = anyKey(cfg) { it.optString("type") == "obs" && it.optString("request") in setOf("ToggleInputMute", "VolumeSlider") }
+    private fun hasMeterKeys(cfg: JSONObject) = Directo.on || anyKey(cfg) { it.optString("type") == "obs" && it.optString("request") in setOf("ToggleInputMute", "VolumeSlider") }
 
     private fun anyKey(cfg: JSONObject, f: (JSONObject) -> Boolean): Boolean {
         val pages = cfg.optJSONArray("pages") ?: return false
@@ -433,7 +439,7 @@ object Obs {
         val scenes = bg.request(cfg, "GetSceneList", null, false).optJSONArray("scenes") ?: JSONArray()
         val inputs = bg.request(cfg, "GetInputList", null, false).optJSONArray("inputs") ?: JSONArray()
         val sn = JSONArray()
-        for (k in scenes.length() - 1 downTo 0) sn.put(scenes.getJSONObject(k).optString("sceneName"))
+        for (k in scenes.length() - 1 downTo 0) scenes.getJSONObject(k).optString("sceneName").let { if (it != Directo.SCENE) sn.put(it) }
         val inn = JSONArray(); val texts = JSONArray()
         for (k in 0 until inputs.length()) { val i = inputs.getJSONObject(k); inn.put(i.optString("inputName")); if (i.optString("inputKind").startsWith("text_")) texts.put(i.optString("inputName")) }
         // Filtros de cada fuente y escena (para la acción «Activar / desactivar un filtro»).
@@ -545,7 +551,7 @@ object Obs {
     private fun startEvents() {
         if (listener != null) return
         listener = thread(name = "sdm-obs-avisos", isDaemon = true) {
-            fun useful(): Boolean { val c = deckCfg; return c != null && HidOut.netUp && connected && hasObsKeys(c) }
+            fun useful(): Boolean { val c = deckCfg; return c != null && HidOut.netUp && connected && (Directo.on || hasObsKeys(c)) }
             while (true) {
                 if (!useful()) { Thread.sleep(1000); continue }
                 var c: Conn? = null
@@ -557,7 +563,7 @@ object Obs {
                     while (true) {
                         val m = c.recvOrNull()
                         if (m == null) { if (!useful()) break; continue }
-                        if (JSONObject(m).optInt("op") == 5) poke()
+                        if (JSONObject(m).optInt("op") == 5) { poke(); if (Directo.on) Directo.poke() }
                     }
                 } catch (_: Exception) {
                 } finally { eventsOn = false; c?.close() }
@@ -625,6 +631,7 @@ object Obs {
         startMeters()
         startThumbs()
         startEvents()
+        Directo.start()
         if (poller != null) return
         poller = thread(name = "sdm-obs", isDaemon = true) {
             var statesAt = 0L
