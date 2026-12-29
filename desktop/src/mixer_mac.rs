@@ -207,9 +207,10 @@ impl Buffers {
 struct Gain {
     want: AtomicU32,
     now: AtomicU32,
-    /// Cuántas veces ha llegado algo que no es silencio, y cuánto silencio va desde entonces.
-    loud: AtomicU32,
+    /// Lo que ha llegado, contado en muestras: las que no son silencio, las que lo son y las que van seguidas sin un hueco.
+    heard: AtomicU32,
     silence: AtomicU32,
+    solid: AtomicU32,
     /// Por dónde tiene que seguir el sonido, y cuántas veces se ha saltado un trozo: el Mac se ha atascado.
     next: AtomicU64,
     skips: AtomicU32,
@@ -231,16 +232,15 @@ struct Route {
     /// Desde cuándo está en pausa el programa, y si ya se ha parado esto.
     quiet: Option<Instant>,
     resting: bool,
-    /// Para saber si sigue llegando sonido (Route::listen): lo que se ha visto hasta ahora, desde cuándo suena sin cortes, y con
-    /// cuántos segundos de silencio se duda, ahora y la próxima vez.
-    loud: u32,
+    /// Para saber si sigue llegando sonido (Route::listen): cuántas veces se había atascado el Mac, y con cuántos segundos de
+    /// silencio se duda, ahora y la próxima vez.
     skips: u32,
-    since: Instant,
     due: f64,
     wait: f64,
     doubt: bool,
-    /// Otro igual, que no suena, por si este se ha quedado mudo.
+    /// Otro igual, que no suena, por si este se ha quedado mudo. Y lo que había oído este cuando empezó a oír el otro.
     spare: Option<Box<Route>>,
+    from: u32,
 }
 
 unsafe extern "C" fn play(_: u32, _: *const c_void, input: *const Buffers, time: *const c_void, output: *mut Buffers, _: *const c_void, data: *mut c_void) -> i32 {
@@ -255,11 +255,13 @@ unsafe extern "C" fn play(_: u32, _: *const c_void, input: *const Buffers, time:
     let Some(src) = Buffers::all(input).last().filter(|b| !b.data.is_null() && b.channels > 0) else { return 0 };
     let (n, frames) = (src.channels as usize, src.bytes as usize / 4 / src.channels as usize);
     let src = std::slice::from_raw_parts(src.data, frames * n);
-    if src.iter().any(|s| s.abs() > 1e-6) {
-        g.loud.fetch_add(1, Relaxed);
-        g.silence.store(0, Relaxed);
+    let heard = src.chunks_exact(n).filter(|f| f.iter().any(|s| s.abs() > 1e-6)).count();
+    g.heard.fetch_add(heard as u32, Relaxed);
+    if heard * 20 < frames * 19 {
+        g.silence.fetch_add((frames - heard) as u32, Relaxed);
+        g.solid.store(0, Relaxed);
     } else {
-        g.silence.fetch_add(frames as u32, Relaxed);
+        g.solid.fetch_add(frames as u32, Relaxed);
     }
     let at = *(time as *const f64); // lo primero de AudioTimeStamp: el momento, contado en muestras
     if at > f64::from_bits(g.next.swap((at + frames as f64).to_bits(), Relaxed)) + 1.0 {
@@ -352,8 +354,8 @@ impl Route {
             let uuid: Retained<AnyObject> = msg_send![&*desc, UUID];
             let uuid: Retained<NSString> = msg_send![&*uuid, UUIDString];
 
-            let gain = Gain { want: AtomicU32::new(vol.to_bits()), now: AtomicU32::new(vol.to_bits()), loud: AtomicU32::new(0), silence: AtomicU32::new(0), next: AtomicU64::new(f64::MAX.to_bits()), skips: AtomicU32::new(0), live, left: at(0), right: at(1) };
-            let mut r = Route { tap: 0, device: 0, run: None, gain: Arc::new(gain), procs: s.procs.clone(), out, rate: rate(out), born: Instant::now(), quiet: None, resting: false, loud: 0, skips: 0, since: Instant::now(), due: START, wait: SOON, doubt: false, spare: None };
+            let gain = Gain { want: AtomicU32::new(vol.to_bits()), now: AtomicU32::new(vol.to_bits()), heard: AtomicU32::new(0), silence: AtomicU32::new(0), solid: AtomicU32::new(0), next: AtomicU64::new(f64::MAX.to_bits()), skips: AtomicU32::new(0), live, left: at(0), right: at(1) };
+            let mut r = Route { tap: 0, device: 0, run: None, gain: Arc::new(gain), procs: s.procs.clone(), out, rate: rate(out), born: Instant::now(), quiet: None, resting: false, skips: 0, due: START, wait: SOON, doubt: false, spare: None, from: 0 };
             let e = (api.create_tap)(&*desc, &mut r.tap);
             if e != 0 || r.tap == 0 {
                 return Err(fail("recogerlo", e));
@@ -416,42 +418,51 @@ const START: f64 = 0.4;
 impl Route {
     /// Mira si sigue llegando sonido, solo con los contadores. Cierto si hay que hacer uno de repuesto.
     ///
-    /// Si el Mac se atasca un instante, macOS deja a veces de dar el sonido de un programa a quien ya lo recogía, para siempre y
-    /// sin avisar: llega silencio, igual que si el programa estuviera callado. A uno nuevo sí se lo da. Así que, si no llega nada,
-    /// se hace otro que no suena: el que oiga algo es el que vale. Si es el de siempre, no se ha notado nada.
+    /// Si el Mac se atasca un instante, macOS deja a veces de dar bien el sonido de un programa a quien ya lo recogía, para siempre
+    /// y sin avisar: llega silencio, igual que si el programa estuviera callado, o a trozos. A uno nuevo sí se lo da. Así que, si
+    /// falta sonido, se hace otro que no suena, y se queda el que más oiga. Si es el de siempre, no se ha notado nada.
     fn listen(&mut self, id: &str, now: Instant) -> bool {
         if self.quiet.is_some() {
             return false;
         }
-        let (loud, skips) = (self.gain.loud.load(Relaxed), self.gain.skips.load(Relaxed));
-        let silence = self.gain.silence.load(Relaxed) as f64 / self.rate.max(8000.0);
-        if loud != self.loud {
-            // Una llamada va a ratos: se espera cada vez más, para no hacer uno en cada silencio.
-            if self.spare.take().is_some() {
-                self.wait = (self.wait * 2.0).min(LATE);
+        let rate = self.rate.max(8000.0);
+        let solid = self.gain.solid.load(Relaxed) as f64 / rate;
+        if let Some(new) = &self.spare {
+            let (mine, its) = (self.gain.heard.load(Relaxed), new.gain.heard.load(Relaxed));
+            if its == 0 {
+                self.from = mine; // se compara desde que el nuevo empieza a oír
             }
-            (self.loud, self.due) = (loud, self.wait);
-        } else if let Some(mut new) = self.spare.take_if(|s| match s.gain.loud.load(Relaxed) {
-            0 => now - s.born > Duration::from_secs(2), // nadie oye nada: con uno basta, y el nuevo es más de fiar
-            n => n > 2,
-        }) {
-            if new.gain.loud.load(Relaxed) > 0 {
-                crate::log::line(&format!("volumen: el Mac había dejado de dar el sonido de {id}; arreglado"));
-            } else {
-                (new.due, new.wait) = (self.due, self.wait);
+            let least = (3 * get::<u32>(self.device, &sys(b"fsiz")).unwrap_or(512)).max((rate * 0.03) as u32);
+            let better = its > mine.wrapping_sub(self.from).saturating_add(least);
+            let old = now - new.born > Duration::from_secs(2);
+            if better || old && its < 4 * least {
+                let Some(mut new) = self.spare.take() else { return false };
+                if better {
+                    crate::log::line(&format!("volumen: el Mac había dejado de dar bien el sonido de {id}; arreglado"));
+                } else {
+                    (new.due, new.wait) = (self.due, self.wait); // nadie oye nada: con uno basta, y el nuevo es más de fiar
+                }
+                new.gain.want.store(self.gain.want.load(Relaxed), Relaxed);
+                *self = *new; // el de antes se suelta con el nuevo ya puesto: así no se oye ni un instante a su volumen de siempre
+                return false;
             }
-            new.gain.want.store(self.gain.want.load(Relaxed), Relaxed);
-            *self = *new; // el mudo se suelta con el nuevo ya puesto: así no se oye ni un instante a su volumen de siempre
-            return false;
+            if solid > 0.5 || old {
+                // Era el programa, que estaba callado. Una llamada va a ratos: se espera más cada vez, o se haría uno en cada silencio.
+                (self.spare, self.wait) = (None, (self.wait * 2.0).min(LATE));
+            }
         }
-        if silence > SOON {
-            self.since = now;
-        } else if now - self.since > Duration::from_secs(15) {
-            self.wait = SOON;
+        if solid > 0.3 {
+            self.gain.silence.store(0, Relaxed);
+            if solid > 15.0 {
+                self.wait = SOON;
+            }
+            self.due = self.wait;
         }
+        let skips = self.gain.skips.load(Relaxed);
         if skips != self.skips {
             (self.skips, self.wait, self.due) = (skips, SOON, SOON);
         }
+        let silence = self.gain.silence.load(Relaxed) as f64 / rate;
         if silence < self.due || self.spare.as_ref().is_some_and(|s| now - s.born < Duration::from_secs(1)) {
             return false;
         }
@@ -686,7 +697,7 @@ fn keep() {
         let mut doubt = false;
         for (id, r) in &mut routes {
             r.gain.want.store(levels.get(id).copied().unwrap_or(Level::FULL).gain().to_bits(), Relaxed);
-            if r.gain.loud.load(Relaxed) > 0 {
+            if r.gain.heard.load(Relaxed) > 0 {
                 HEARD.store(true, Relaxed);
             }
             doubt |= r.listen(id, now);
@@ -751,7 +762,7 @@ fn keep() {
             }
             match s.device.or(main).ok_or_else(|| "el Mac no tiene por dónde sonar".to_string()).and_then(|d| Route::new(s, d, if spare { 0.0 } else { l.gain() })) {
                 Ok(new) => match routes.get_mut(&s.app.id) {
-                    Some(r) => r.spare = Some(Box::new(new)),
+                    Some(r) => (r.from, r.spare) = (r.gain.heard.load(Relaxed), Some(Box::new(new))),
                     None => drop(routes.insert(s.app.id.clone(), new)),
                 },
                 Err(e) => {
