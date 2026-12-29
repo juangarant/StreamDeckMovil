@@ -3,7 +3,7 @@ import sys, random, re; from pathlib import Path
 SEG, WHAT = float(sys.argv[2]), sys.argv[3]; __file__ = str(Path("desktop/pruebas/volumen_mac.py").resolve()); src = Path(__file__).read_text().split("extra = []")[0]
 if WHAT == "g": src = src.replace('"SDM_MOVIL=127.0.0.2",', '"SDM_MOVIL=127.0.0.2", "--env", "SDM_CADA=0.5",'); assert "SDM_CADA" in src
 exec(compile(src, "volumen_mac.py", "exec"), globals()); OIDO = tmp / "Oido.txt"; hist = []; at = 0
-def say(*a): print(*a, flush=True)
+def say(*a, **k): print(*a, flush=True, **k)
 def news(since):
     global at
     with open(OIDO) as f: f.seek(at); t = f.read(); at += t.rfind("\n") + 1; t = t[:t.rfind("\n") + 1]
@@ -29,6 +29,22 @@ if WHAT in ("m", "c"):
         odd = [x for x in l if x[0] > t + 1.2 and not 0.2 < x[1] < 0.3]; rare += len(odd) > 4
         if a > 0.7 or peaks[-1] > 0.35 or len(odd) > 4: say(f"  {time.time() - t0:.0f} s, atasco de {ms} ms: callado {a:.2f} s (el otro {b:.2f}), arreglado {k}, raros {len(odd)}, lo más alto {peaks[-1]}:", " ".join(f"{x[1]:.2f}" for x in l[::2]))
     say("RESUMEN callado cuando macOS lo había cortado:", spread([a for a, k in cuts if k])); say("RESUMEN callado cuando no:", spread([a for a, k in cuts if not k])); say("RESUMEN el otro programa:", spread(other)); say("RESUMEN sin quedarse bien:", rare, "· lo más alto:", max(peaks), "· atascos", len(cuts), "· cortes arreglados", log("; arreglado"), "· repuestos", log("ensayo: repuesto"))
+if WHAT == "p":  # el camino, estropeado a propósito de cuatro maneras
+    took = {}
+    while time.time() < end:
+        for k, name in {1: "a trozos sueltos", 2: "le falta el 70 %", 3: "le falta el 15 %", 4: "mudo"}.items():
+            time.sleep(random.choice([1.0, 2.0, 3.0])); n = log("; arreglado"); t = time.time(); Path("/tmp/roto.x").write_text(str(k)); Path("/tmp/roto.x").rename("/tmp/roto"); ok = until(lambda: log("; arreglado") > n, 8); d = time.time() - t; time.sleep(0.5); l = news(t + d + 0.1)
+            took.setdefault(name, []).append(d if ok else 99)
+            if not ok or d > 1 or max(x[1] for x in l) > 0.35 or min(x[1] for x in l) < 0.2: say(f"  {time.time() - t0:.0f} s {name}: {d:.2f} s", " ".join(f"{x[1]:.2f}" for x in l[:30])); Path("/tmp/roto").write_text("0")
+    for k, v in took.items(): say("RESUMEN", k + ": arreglado en", spread(v))
+if WHAT == "r":  # los dos tonos se callan y vuelven a la vez: uno pasa por SDM y el otro no
+    late, clip, on = [], 0, True
+    while time.time() < end:
+        t = time.time(); sh("pkill", "-USR2", "-f", "tono "); on = not on; time.sleep(random.choice([0.4, 0.5, 0.8, 1.5, 2.5, 4]))
+        if on:
+            l = news(t - 0.05); a = next((x[0] for x in l if x[1] > 0.15), None); b = next((x[0] for x in l if x[2] > 0.6), None); late += [a - b] if a and b else []; holes = sum(x[1] < 0.1 for x in l if a and a + 0.03 < x[0] < l[-1][0] - 0.05) * 0.02
+            if not a or not b or a - b > 0.12 or holes > 0.04 or max(x[1] for x in l) > 0.35: clip += 1; say(f"  {time.time() - t0:.0f} s: tarda {a and b and a - b}, huecos {holes:.2f}", " ".join(f"{x[1]:.2f}/{x[2]:.2f}" for x in l[:60]))
+    say("RESUMEN tarda en empezar, respecto al otro:", spread(late), "· raros", clip, "· repuestos", log("ensayo: repuesto"), "· arreglados", log("; arreglado")); say("gasto:", used(5))
 if WHAT == "n":  # el Mac muy cargado, sin tocar nada más
     hogs = [subprocess.Popen(["bash", "-c", "while :; do for i in 1 2 3 4 5 6; do :; done; done"]) for _ in range(9)] + [subprocess.Popen(["bash", "-c", "while :; do dd if=/dev/zero of=/dev/null bs=64m count=20 2>/dev/null; done"]) for _ in range(3)]
     while time.time() < end: time.sleep(5); news(t0)
