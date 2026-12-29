@@ -10,7 +10,10 @@ function mios { $s = (Get-Process -Id $PID).SessionId; (Get-Process | Where-Obje
 foreach ($k in 'HKLM\SOFTWARE\Policies\Microsoft\Windows\OOBE', 'HKCU\SOFTWARE\Policies\Microsoft\Windows\OOBE') { reg add $k /v DisablePrivacyExperience /t REG_DWORD /d 1 /f | Out-Null }
 reg add HKCU\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement /v ScoobeSystemSettingEnabled /t REG_DWORD /d 0 /f | Out-Null
 reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Privacy /v PrivacyConsentStatus /t REG_DWORD /d 1 /f | Out-Null
-foreach ($n in 'WWAHost', 'UserOOBEBroker', 'CloudExperienceHost', 'CloudExperienceHostBroker', 'WebExperienceHostApp', 'msoobe', 'FirstLogonAnim', 'oobenetworkconnectionflow') { Stop-Process -Name $n -Force -ErrorAction Ignore }
+# Dos ventanas que estas máquinas abren solas, y se llevan el teclado en mitad de una prueba: la de actualizar WSL (cada vez que arranca el
+# Explorador: que en su lugar no se abra nada) y la del archivo de paginación.
+reg add 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe' /v Debugger /t REG_SZ /d "$env:windir\System32\systray.exe" /f | Out-Null
+foreach ($n in 'WWAHost', 'UserOOBEBroker', 'CloudExperienceHost', 'CloudExperienceHostBroker', 'WebExperienceHostApp', 'msoobe', 'FirstLogonAnim', 'oobenetworkconnectionflow', 'wsl', 'SystemPropertiesPerformance') { Stop-Process -Name $n -Force -ErrorAction Ignore }
 Start-Sleep 2; if (-not (barra)) { Stop-Process -Name explorer -Force -ErrorAction Ignore; Start-Sleep 3; if (-not (Get-Process explorer -ErrorAction Ignore)) { Start-Process explorer } }
 for ($i = 0; $i -lt 40 -and -not (barra); $i++) { Start-Sleep 0.5 }; Start-Sleep 3
 "después: barra de tareas $(barra); $(mios)"

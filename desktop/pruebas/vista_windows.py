@@ -68,12 +68,6 @@ def no_molestar():
     time.sleep(2.5); l = nombres(u.GetForegroundWindow(), "; $p = $null; if ($_.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p) -and $_.Current.Name -match 'disturb|olest') { '= ' + $p.Current.ToggleState; if ($p.Current.ToggleState -eq 'On') { $p.Toggle(); Start-Sleep 1; '= ' + $p.Current.ToggleState } }")
     print("  «No molestar»:", [x for x in l if x.startswith("= ")] or l, flush=True)
     foto("w-no-molestar", -620, -760, 620, 760); tecla(0x1B); time.sleep(1)
-def ajenas():
-    """A estas máquinas les saltan ventanas suyas cuando menos se espera (WSL, el archivo de paginación), y se llevan el teclado: se van cerrando."""
-    while True:
-        for h in u.FindWindowW("#32770", "System Properties"), u.FindWindowW("CASCADIA_HOSTING_WINDOW_CLASS", None):
-            if h and u.IsWindowVisible(h) and ("wsl" in titulo(h) or clase(h) == "#32770"): print("  (se cierra una ventana de la máquina:", titulo(h) + ")", flush=True); u.PostMessageW(h, 16, 0, 0)
-        time.sleep(0.4)
 def a_mano(exe):
     """La abre el Explorador, con la carpeta delante: como al abrir lo que se acaba de descargar."""
     subprocess.Popen(f'explorer /select,"{exe}"'); until(lambda: clase(u.GetForegroundWindow()) == "CabinetWClass", 20); time.sleep(2); print("  delante, al abrirla:", clase(u.GetForegroundWindow()), titulo(u.GetForegroundWindow()), flush=True); tecla(0x0D)
@@ -82,7 +76,7 @@ def tema(claro):
     clic(u.GetSystemMetrics(0) // 2, u.GetSystemMetrics(1) - 110) # al volver el Explorador, delante se queda «Buscar», que no deja ponerse delante a nadie
 
 print(ps("(Get-CimInstance Win32_OperatingSystem).Caption"), u.GetSystemMetrics(0), "×", u.GetSystemMetrics(1)); env = {**os.environ, "SDM_MOVIL": "127.0.0.2"}
-threading.Thread(target=ajenas, daemon=True).start(); tema(False); u.SystemParametersInfoW(0x2017, 0, ctypes.c_void_p(20), 0) # los avisos, 20 segundos en la pantalla
+tema(False); u.SystemParametersInfoW(0x2017, 0, ctypes.c_void_p(20), 0) # los avisos, 20 segundos en la pantalla
 cartel = lambda: u.FindWindowW("#32770", "SDM"); a_mano(APP); h = until(cartel, 30)
 check(h and until(lambda: u.GetForegroundWindow() == h, 4), "la bienvenida sale delante de las demás ventanas, y con el teclado", titulo(u.GetForegroundWindow())); time.sleep(1.5)
 check(h and u.FindWindowExW(h, None, "DirectUIHWND", None), "con el aspecto de los carteles de ahora"); foto("w-bienvenida"); tecla(0x0D)
