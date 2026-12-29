@@ -1,0 +1,523 @@
+//! El volumen de cada programa en Mac (macOS 14.2 o posterior).
+//!
+//! macOS no tiene un mando para cada programa, pero deja que una app recoja lo que suena en otro: SDM lo recoge, lo pone
+//! al volumen elegido y lo manda a la misma salida. Solo con los programas que se han bajado o silenciado: los demás
+//! suenan por su camino de siempre, y uno que vuelve al máximo también. Si SDM se cierra, macOS los devuelve a su sitio.
+//!
+//! Hace falta el permiso de grabar el audio del sistema. Sin él, macOS no da un error: da silencio. Por eso nunca se calla
+//! el original hasta haber recibido de verdad algo de sonido.
+
+use super::{App, Stream};
+use crate::system::core_audio::{code, get, list, text, Address, GLOBAL, SYSTEM};
+use objc2::rc::{autoreleasepool, Retained};
+use objc2::runtime::{AnyClass, AnyObject, Bool};
+use objc2::{class, msg_send};
+use objc2_foundation::NSString;
+use std::collections::HashMap;
+use std::ffi::{c_void, CStr};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, Once, OnceLock};
+use std::time::{Duration, Instant};
+
+const OLD: &str = "para cambiar el volumen de cada programa hace falta macOS 14.2 o posterior";
+const ASK: &str = "el Mac te está pidiendo permiso para el audio: acéptalo y vuelve a probar";
+const DENIED: &str = "falta un permiso en el Mac: Ajustes del Sistema → Privacidad y seguridad → Grabación del audio del sistema, y activa SDM";
+
+const fn sys(s: &[u8; 4]) -> Address {
+    Address { selector: code(s), scope: GLOBAL, element: 0 }
+}
+const OUTPUT: u32 = code(b"outp");
+const INPUT: u32 = code(b"inpt");
+
+// ---------------------------------------------------------------- Lo que solo tienen los macOS nuevos
+
+type IoProc = unsafe extern "C" fn(u32, *const c_void, *const Buffers, *const c_void, *mut Buffers, *const c_void, *mut c_void) -> i32;
+
+/// Funciones que en un macOS anterior no existen: se buscan al usarlas, o SDM no se abriría en él.
+struct Api {
+    create_tap: unsafe extern "C" fn(*const AnyObject, *mut u32) -> i32,
+    destroy_tap: unsafe extern "C" fn(u32) -> i32,
+    class: &'static AnyClass,
+}
+
+fn symbol(name: &CStr) -> Option<*mut c_void> {
+    let p = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
+    (!p.is_null()).then_some(p)
+}
+
+fn api() -> Option<&'static Api> {
+    static API: OnceLock<Option<Api>> = OnceLock::new();
+    API.get_or_init(|| unsafe {
+        Some(Api {
+            create_tap: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const AnyObject, *mut u32) -> i32>(symbol(c"AudioHardwareCreateProcessTap")?),
+            destroy_tap: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(u32) -> i32>(symbol(c"AudioHardwareDestroyProcessTap")?),
+            class: AnyClass::get(c"CATapDescription")?,
+        })
+    })
+    .as_ref()
+}
+
+pub fn here() -> bool {
+    api().is_some()
+}
+
+#[link(name = "CoreAudio", kind = "framework")]
+extern "C" {
+    fn AudioHardwareCreateAggregateDevice(desc: *const AnyObject, out: *mut u32) -> i32;
+    fn AudioHardwareDestroyAggregateDevice(id: u32) -> i32;
+    fn AudioDeviceCreateIOProcID(dev: u32, f: IoProc, data: *mut c_void, out: *mut Option<IoProc>) -> i32;
+    fn AudioDeviceDestroyIOProcID(dev: u32, f: Option<IoProc>) -> i32;
+    fn AudioDeviceStart(dev: u32, f: Option<IoProc>) -> i32;
+    fn AudioDeviceStop(dev: u32, f: Option<IoProc>) -> i32;
+    fn AudioObjectSetPropertyData(id: u32, a: *const Address, qsize: u32, q: *const c_void, size: u32, data: *const c_void) -> i32;
+}
+
+// ---------------------------------------------------------------- El permiso
+
+#[derive(PartialEq)]
+enum Permit {
+    Yes,
+    No,
+    Unasked,
+}
+
+/// macOS no tiene una forma pública de preguntarlo: se hace como los demás programas que recogen audio.
+fn tcc(name: &CStr) -> Option<*mut c_void> {
+    static LIB: OnceLock<usize> = OnceLock::new();
+    let lib = *LIB.get_or_init(|| unsafe { libc::dlopen(c"/System/Library/PrivateFrameworks/TCC.framework/TCC".as_ptr(), libc::RTLD_NOW) } as usize);
+    if lib == 0 {
+        return None;
+    }
+    let p = unsafe { libc::dlsym(lib as *mut c_void, name.as_ptr()) };
+    (!p.is_null()).then_some(p)
+}
+
+fn permit() -> Permit {
+    let Some(f) = tcc(c"TCCAccessPreflight") else { return Permit::Yes }; // si hiciera falta, macOS lo pide al empezar
+    let f: unsafe extern "C" fn(*const NSString, *const c_void) -> i32 = unsafe { std::mem::transmute(f) };
+    match unsafe { f(&*NSString::from_str("kTCCServiceAudioCapture"), std::ptr::null()) } {
+        0 => Permit::Yes,
+        1 => Permit::No,
+        _ => Permit::Unasked,
+    }
+}
+
+fn request() {
+    let Some(f) = tcc(c"TCCAccessRequest") else { return };
+    let f: unsafe extern "C" fn(*const NSString, *const c_void, *const c_void) = unsafe { std::mem::transmute(f) };
+    let done = block2::RcBlock::new(|yes: u8| crate::log::line(&format!("permiso del audio del Mac: {}", if yes != 0 { "sí" } else { "no" })));
+    unsafe { f(&*NSString::from_str("kTCCServiceAudioCapture"), std::ptr::null(), &*done as *const _ as *const c_void) };
+}
+
+// ---------------------------------------------------------------- Quién suena
+
+/// De qué app es un proceso: Chrome o Safari suenan desde otro suyo, que no tiene nombre ni icono.
+fn owner(pid: i32) -> Option<App> {
+    static RESPONSIBLE: OnceLock<Option<usize>> = OnceLock::new();
+    let find = RESPONSIBLE.get_or_init(|| symbol(c"responsibility_get_pid_responsible_for_pid").map(|p| p as usize));
+    let boss = find.map(|p| unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(i32) -> i32>(p)(pid) }).filter(|p| *p > 0);
+    [Some(pid), boss].into_iter().flatten().find_map(|p| {
+        let app = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(p)?;
+        // Lo que ayuda a otra app no se enseña con su nombre, sino con el de ella.
+        if p == pid && boss.is_some_and(|b| b != pid) && app.activationPolicy() == objc2_app_kit::NSApplicationActivationPolicy::Prohibited {
+            return None;
+        }
+        let name = app.localizedName()?.to_string();
+        if name.is_empty() {
+            return None;
+        }
+        let id = app.bundleIdentifier().map(|b| b.to_string()).unwrap_or_else(|| name.clone()).to_lowercase();
+        Some(App { id, name, vol: 1.0, muted: false })
+    })
+}
+
+struct Sound {
+    app: App,
+    /// Los procesos con los que suena, como los llama CoreAudio.
+    procs: Vec<u32>,
+    device: Option<u32>,
+}
+
+fn sounding() -> Vec<Sound> {
+    autoreleasepool(|_| {
+        let me = std::process::id() as i32;
+        let mut out: Vec<Sound> = Vec::new();
+        for p in list(SYSTEM, &sys(b"prs#")) {
+            if get::<u32>(p, &sys(b"piro")).unwrap_or(0) == 0 {
+                continue;
+            }
+            let Some(app) = get::<i32>(p, &sys(b"ppid")).filter(|p| *p > 0 && *p != me).and_then(owner) else { continue };
+            let device = list(p, &Address { selector: code(b"pdv#"), scope: OUTPUT, element: 0 }).first().copied();
+            match out.iter_mut().find(|s| s.app.id == app.id) {
+                Some(s) => s.procs.push(p),
+                None => out.push(Sound { app, procs: vec![p], device }),
+            }
+        }
+        out.iter_mut().for_each(|s| s.procs.sort());
+        out
+    })
+}
+
+// ---------------------------------------------------------------- Un programa por el camino de SDM
+
+#[repr(C)]
+struct Buffer {
+    channels: u32,
+    bytes: u32,
+    data: *mut f32,
+}
+
+#[repr(C)]
+struct Buffers {
+    count: u32,
+    list: [Buffer; 1],
+}
+
+impl Buffers {
+    unsafe fn all<'a>(p: *const Buffers) -> &'a [Buffer] {
+        if p.is_null() { &[] } else { std::slice::from_raw_parts((*p).list.as_ptr(), (*p).count as usize) }
+    }
+}
+
+/// Lo que comparten quien manda y el hilo del sonido, que no puede esperar a nadie.
+struct Gain {
+    want: AtomicU32,
+    now: AtomicU32,
+    /// Ha llegado algo que no es silencio.
+    heard: AtomicBool,
+    /// El original está callado: ahora suena esto.
+    live: bool,
+    left: usize,
+    right: usize,
+}
+
+struct Route {
+    tap: u32,
+    device: u32,
+    run: Option<IoProc>,
+    gain: Arc<Gain>,
+    procs: Vec<u32>,
+    out: u32,
+    rate: f64,
+}
+
+unsafe extern "C" fn play(_: u32, _: *const c_void, input: *const Buffers, _: *const c_void, output: *mut Buffers, _: *const c_void, data: *mut c_void) -> i32 {
+    let g = &*(data as *const Gain);
+    let outs = Buffers::all(output);
+    for o in outs {
+        if !o.data.is_null() {
+            std::ptr::write_bytes(o.data as *mut u8, 0, o.bytes as usize);
+        }
+    }
+    // Los de la propia salida (el micrófono de unos cascos) van antes: lo del programa es siempre lo último.
+    let Some(src) = Buffers::all(input).last().filter(|b| !b.data.is_null() && b.channels > 0) else { return 0 };
+    let (n, frames) = (src.channels as usize, src.bytes as usize / 4 / src.channels as usize);
+    let src = std::slice::from_raw_parts(src.data, frames * n);
+    if !g.heard.load(Relaxed) && src.iter().any(|s| s.abs() > 1e-6) {
+        g.heard.store(true, Relaxed);
+    }
+    if !g.live {
+        return 0;
+    }
+    // De un volumen a otro, poco a poco: de golpe se oiría un chasquido.
+    let (from, to) = (f32::from_bits(g.now.load(Relaxed)), f32::from_bits(g.want.load(Relaxed)));
+    let step = (to - from) / frames.max(1) as f32;
+    g.now.store(to.to_bits(), Relaxed);
+    let total: usize = outs.iter().map(|o| o.channels as usize).sum();
+    let mut base = 0;
+    for o in outs {
+        let c = o.channels as usize;
+        if !o.data.is_null() && c > 0 {
+            let room = (o.bytes as usize / 4 / c).min(frames);
+            let dst = std::slice::from_raw_parts_mut(o.data, room * c);
+            for i in 0..room {
+                let v = from + step * i as f32;
+                let (l, r) = (src[i * n], src[i * n + n.min(2) - 1]);
+                if total == 1 {
+                    dst[i] = (l + r) * 0.5 * v;
+                    continue;
+                }
+                if (base..base + c).contains(&g.left) {
+                    dst[i * c + g.left - base] = l * v;
+                }
+                if (base..base + c).contains(&g.right) {
+                    dst[i * c + g.right - base] = r * v;
+                }
+            }
+        }
+        base += c;
+    }
+    0
+}
+
+fn number(n: u32) -> Retained<AnyObject> {
+    unsafe { msg_send![class!(NSNumber), numberWithUnsignedInt: n] }
+}
+fn array(items: &[&AnyObject]) -> Retained<AnyObject> {
+    unsafe { msg_send![class!(NSArray), arrayWithObjects: items.as_ptr() as *const *const AnyObject, count: items.len()] }
+}
+fn dict(items: &[(&str, &AnyObject)]) -> Retained<AnyObject> {
+    let d: Retained<AnyObject> = unsafe { msg_send![class!(NSMutableDictionary), dictionary] };
+    for (k, v) in items {
+        let _: () = unsafe { msg_send![&*d, setObject: *v, forKey: &*NSString::from_str(k)] };
+    }
+    d
+}
+
+/// Permiso comprobado de verdad: ya ha llegado sonido de un programa.
+static HEARD: AtomicBool = AtomicBool::new(false);
+
+impl Route {
+    fn new(s: &Sound, out: u32, vol: f32) -> Result<Route, String> {
+        autoreleasepool(|_| unsafe {
+            let api = api().ok_or(OLD)?;
+            let fail = |what: &str, e: i32| format!("el Mac no deja recoger el sonido de «{}» ({what}: {e})", s.app.name);
+            let live = HEARD.load(Relaxed);
+            let out_uid = text(out, &sys(b"uid ")).ok_or("el Mac no tiene por dónde sonar")?;
+            let pair = list(out, &Address { selector: code(b"dch2"), scope: OUTPUT, element: 0 });
+            let at = |i: usize| pair.get(i).copied().filter(|c| *c > 0).unwrap_or(i as u32 + 1) as usize - 1;
+
+            let ids: Vec<_> = s.procs.iter().map(|p| number(*p)).collect();
+            let ids = array(&ids.iter().map(|n| &**n).collect::<Vec<_>>());
+            let desc: objc2::rc::Allocated<AnyObject> = msg_send![api.class, alloc];
+            let desc: Retained<AnyObject> = msg_send![desc, initStereoMixdownOfProcesses: &*ids];
+            let _: () = msg_send![&*desc, setName: &*NSString::from_str("SDM")];
+            let _: () = msg_send![&*desc, setPrivate: Bool::YES];
+            // 2: callado mientras alguien lo recoge. Si SDM se cierra o se cuelga, vuelve a oírse solo.
+            let _: () = msg_send![&*desc, setMuteBehavior: if live { 2isize } else { 0isize }];
+            let uuid: Retained<AnyObject> = msg_send![&*desc, UUID];
+            let uuid: Retained<NSString> = msg_send![&*uuid, UUIDString];
+
+            let gain = Gain { want: AtomicU32::new(vol.to_bits()), now: AtomicU32::new(vol.to_bits()), heard: AtomicBool::new(false), live, left: at(0), right: at(1) };
+            let mut r = Route { tap: 0, device: 0, run: None, gain: Arc::new(gain), procs: s.procs.clone(), out, rate: rate(out) };
+            let e = (api.create_tap)(&*desc, &mut r.tap);
+            if e != 0 || r.tap == 0 {
+                return Err(fail("recogerlo", e));
+            }
+            let (yes, no, uid) = (number(1), number(0), NSString::from_str(&out_uid));
+            let sub = dict(&[("uid", &uid)]);
+            let tap = dict(&[("uid", &uuid), ("drift", &yes)]);
+            static N: AtomicU32 = AtomicU32::new(0);
+            let mine = NSString::from_str(&format!("org.sdm.escritorio.{}.{}", std::process::id(), N.fetch_add(1, Relaxed)));
+            let d = dict(&[
+                ("uid", &mine),
+                ("name", &NSString::from_str("SDM")),
+                ("master", &uid),
+                ("private", &yes),
+                ("stacked", &no),
+                ("tapautostart", &yes),
+                ("subdevices", &array(&[&sub])),
+                ("taps", &array(&[&tap])),
+            ]);
+            let e = AudioHardwareCreateAggregateDevice(&*d, &mut r.device);
+            if e != 0 || r.device == 0 {
+                return Err(fail("juntarlo con la salida", e));
+            }
+            let e = AudioDeviceCreateIOProcID(r.device, play, Arc::as_ptr(&r.gain) as *mut c_void, &mut r.run);
+            if e != 0 || r.run.is_none() {
+                return Err(fail("prepararlo", e));
+            }
+            r.only_the_tap();
+            let e = AudioDeviceStart(r.device, r.run);
+            if e != 0 {
+                return Err(fail("ponerlo en marcha", e));
+            }
+            Ok(r)
+        })
+    }
+
+    /// Unos cascos con micrófono son un solo aparato: que no se encienda, que aquí no hace falta.
+    fn only_the_tap(&self) {
+        let n = list(self.device, &Address { selector: code(b"stm#"), scope: INPUT, element: 0 }).len();
+        if n < 2 {
+            return;
+        }
+        // La función (8 bytes), cuántos son y, de cada uno, si se usa.
+        let f = self.run.map_or(0usize, |f| f as usize) as u64;
+        let mut m = vec![f as u32, (f >> 32) as u32, n as u32];
+        m.extend((0..n).map(|i| (i == n - 1) as u32));
+        let a = Address { selector: code(b"suse"), scope: INPUT, element: 0 };
+        let e = unsafe { AudioObjectSetPropertyData(self.device, &a, 0, std::ptr::null(), m.len() as u32 * 4, m.as_ptr() as *const c_void) };
+        if e != 0 {
+            crate::log::line(&format!("volumen: no se ha podido dejar aparte el micrófono de la salida ({e})"));
+        }
+    }
+}
+
+impl Drop for Route {
+    fn drop(&mut self) {
+        unsafe {
+            if self.run.is_some() {
+                AudioDeviceStop(self.device, self.run);
+                AudioDeviceDestroyIOProcID(self.device, self.run); // desde aquí ya no se usa «gain»
+            }
+            if self.device != 0 {
+                AudioHardwareDestroyAggregateDevice(self.device);
+            }
+            if let Some(api) = api().filter(|_| self.tap != 0) {
+                (api.destroy_tap)(self.tap);
+            }
+        }
+    }
+}
+
+fn rate(dev: u32) -> f64 {
+    get::<f64>(dev, &sys(b"nsrt")).unwrap_or(0.0)
+}
+
+// ---------------------------------------------------------------- Quien lleva los volúmenes
+
+#[derive(Clone, Copy, PartialEq)]
+struct Level {
+    vol: f32,
+    muted: bool,
+}
+
+impl Level {
+    const FULL: Level = Level { vol: 1.0, muted: false };
+    fn gain(self) -> f32 {
+        // Como el oído: a la mitad del recorrido, se oye la mitad.
+        if self.muted { 0.0 } else { self.vol * self.vol }
+    }
+}
+
+struct State {
+    /// Los que no están al máximo.
+    levels: HashMap<String, Level>,
+    /// Sube con cada cambio.
+    turn: u64,
+}
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+static CHANGED: Condvar = Condvar::new();
+
+fn level(id: &str) -> Level {
+    STATE.lock().ok().and_then(|s| s.as_ref()?.levels.get(id).copied()).unwrap_or(Level::FULL)
+}
+
+pub fn streams() -> Result<Vec<Stream<String>>, String> {
+    if !here() {
+        return Err(OLD.into());
+    }
+    Ok(sounding()
+        .into_iter()
+        .map(|s| {
+            let l = level(&s.app.id);
+            Stream { handle: s.app.id.clone(), app: App { vol: l.vol, muted: l.muted, ..s.app } }
+        })
+        .collect())
+}
+
+pub fn set_volume(id: &String, v: f32) -> Result<(), String> {
+    change(id, |l| l.vol = v.min(1.0))
+}
+
+pub fn set_mute(id: &String, on: bool) -> Result<(), String> {
+    change(id, |l| l.muted = on)
+}
+
+fn change(id: &str, f: impl FnOnce(&mut Level)) -> Result<(), String> {
+    match permit() {
+        Permit::Yes => {}
+        Permit::No => return Err(DENIED.into()),
+        Permit::Unasked => {
+            static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+            if let Ok(mut a) = ASKED.lock() {
+                if a.is_none_or(|a| a.elapsed() > Duration::from_secs(30)) {
+                    *a = Some(Instant::now());
+                    request();
+                }
+            }
+            return Err(ASK.into());
+        }
+    }
+    static START: Once = Once::new();
+    START.call_once(|| {
+        let _ = std::thread::Builder::new().name("sdm-volumen".into()).spawn(keep);
+    });
+    let mut g = STATE.lock().map_err(|_| "el volumen está ocupado")?;
+    let s = g.get_or_insert_with(|| State { levels: HashMap::new(), turn: 0 });
+    let l = s.levels.entry(id.to_string()).or_insert(Level::FULL);
+    f(l);
+    if *l == Level::FULL {
+        s.levels.remove(id);
+    }
+    s.turn += 1;
+    CHANGED.notify_all();
+    Ok(())
+}
+
+/// Tiene en marcha un camino para cada programa bajado, y lo rehace si cambia la salida o si empieza a sonar desde otro proceso.
+fn keep() {
+    let mut routes: HashMap<String, Route> = HashMap::new();
+    let mut idle: HashMap<String, Instant> = HashMap::new();
+    let mut failed: HashMap<String, Instant> = HashMap::new();
+    let mut turn = 0;
+    loop {
+        let levels = {
+            let Ok(mut g) = STATE.lock() else { return };
+            loop {
+                match g.as_ref() {
+                    // Nadie bajado y nada en marcha: a dormir hasta que haga falta.
+                    Some(s) if s.turn != turn || !s.levels.is_empty() || !routes.is_empty() => {
+                        if s.turn != turn {
+                            break;
+                        }
+                        let wait = if HEARD.load(Relaxed) { 300 } else { 50 };
+                        let Ok((next, _)) = CHANGED.wait_timeout(g, Duration::from_millis(wait)) else { return };
+                        g = next;
+                        break;
+                    }
+                    _ => {
+                        let Ok(next) = CHANGED.wait(g) else { return };
+                        g = next;
+                    }
+                }
+            }
+            let Some(s) = g.as_ref() else { continue };
+            turn = s.turn;
+            s.levels.clone()
+        };
+        for (id, r) in &routes {
+            r.gain.want.store(levels.get(id).copied().unwrap_or(Level::FULL).gain().to_bits(), Relaxed);
+            if r.gain.heard.load(Relaxed) {
+                HEARD.store(true, Relaxed);
+            }
+        }
+        let now = Instant::now();
+        let all = sounding();
+        let main = get::<u32>(SYSTEM, &sys(b"dOut")).filter(|d| *d != 0);
+        // El que vuelve al máximo sigue un momento por aquí: al arrastrar el dedo se pasa por ahí.
+        for id in routes.keys() {
+            if levels.contains_key(id) {
+                idle.remove(id);
+            } else {
+                idle.entry(id.clone()).or_insert(now);
+            }
+        }
+        routes.retain(|id, r| {
+            let done = idle.get(id).is_some_and(|t| now - *t > Duration::from_secs(2));
+            let s = all.iter().find(|s| s.app.id == *id);
+            // Con otra salida, otros procesos u otra velocidad, hay que hacerlo de nuevo. En pausa se deja como está.
+            let same = s.is_none_or(|s| s.procs == r.procs && s.device.or(main) == Some(r.out)) && rate(r.out) == r.rate && get::<u32>(r.device, &sys(b"livn")).unwrap_or(0) != 0;
+            let proven = r.gain.live || !HEARD.load(Relaxed);
+            !done && same && proven && !(s.is_none() && r.procs.iter().all(|p| get::<i32>(*p, &sys(b"ppid")).is_none()))
+        });
+        idle.retain(|id, _| routes.contains_key(id));
+        failed.retain(|_, t| now - *t < Duration::from_secs(5));
+        for s in &all {
+            let Some(l) = levels.get(&s.app.id) else { continue };
+            if routes.contains_key(&s.app.id) || failed.contains_key(&s.app.id) {
+                continue;
+            }
+            match s.device.or(main).ok_or_else(|| "el Mac no tiene por dónde sonar".to_string()).and_then(|d| Route::new(s, d, l.gain())) {
+                Ok(r) => {
+                    routes.insert(s.app.id.clone(), r);
+                }
+                Err(e) => {
+                    crate::log::line(&format!("volumen: {e}"));
+                    failed.insert(s.app.id.clone(), now);
+                }
+            }
+        }
+    }
+}

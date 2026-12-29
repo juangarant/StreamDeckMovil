@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""El volumen de cada programa en Mac, oyéndolo: dos apps tocan un tono distinto y se mide cuánto se oye cada uno.   volumen_mac.py <SDM.app>
+
+Hace falta el BlackHole (una salida que se puede volver a oír) y poder dar los permisos a mano: solo en las máquinas de prueba.
+"""
+import json, os, queue, shutil, socket, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+
+SDM = Path(sys.argv[1]).resolve(); here = Path(__file__).parent; tmp = Path(tempfile.mkdtemp()); bad = 0
+LOG = Path.home() / "Library/Application Support/SDM/sdm.log"
+def check(ok, what, extra=""):
+    global bad; bad += not ok; print(("  ✓ " if ok else "  ✗ ") + what + (f"  [{extra}]" if extra != "" else ""), flush=True); return ok
+def until(f, limit=8):
+    end = time.time() + limit
+    while time.time() < end:
+        if (r := f()): return r
+        time.sleep(0.05)
+def sh(*a): return subprocess.run(list(a), capture_output=True, text=True)
+sh("swiftc", "-O", str(here / "sonido.swift"), "-o", str(tmp / "sonido")).stderr and None
+print(sh(str(tmp / "sonido"), "salida", "BlackHole").stdout)
+def app(name, *args):
+    b = tmp / (name + ".app"); (b / "Contents/MacOS").mkdir(parents=True, exist_ok=True); shutil.copy(tmp / "sonido", b / "Contents/MacOS/sonido")
+    (b / "Contents/Info.plist").write_text(f'<plist version="1.0"><dict><key>CFBundleName</key><string>{name}</string><key>CFBundleIdentifier</key><string>org.sdm.prueba.{name.lower()}</string><key>CFBundleExecutable</key><string>sonido</string><key>CFBundlePackageType</key><string>APPL</string><key>NSMicrophoneUsageDescription</key><string>x</string></dict></plist>')
+    sh("codesign", "--force", "-s", "-", str(b)); return lambda: print("  · abre", name, sh("open", "-n", str(b), "--args", *args).stderr, flush=True)
+def permit(service, client):
+    now = int(time.time()); q = f"INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier,flags,last_modified) VALUES ('{service}','{client}',0,2,4,1,'UNUSED',0,{now});"
+    for db in (str(Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"), "/Library/Application Support/com.apple.TCC/TCC.db"): print("  · permiso", service, client, sh("sudo", "sqlite3", db, q).stderr or "puesto")
+    sh("sudo", "killall", "tccd"); time.sleep(1)
+
+permit("kTCCServiceMicrophone", "org.sdm.prueba.oido")
+level = tmp / "nivel.txt"; app("Oido", "oido", str(level))(); musica = app("Musica", "tono", "440"); juego = app("Juego", "tono", "1000"); musica(); juego()
+def heard():
+    try: t, a, b = map(float, level.read_text().split()); return (a, b) if time.time() - t < 1 else None
+    except Exception: return None
+near = lambda a, b, d=0.05: abs(a - b) < d
+def sounds(a, b, limit=5): return until(lambda: (h := heard()) and near(h[0], a) and near(h[1], b) and h, limit)
+check(sounds(1, 1, 15), "se oyen los dos, enteros", heard())
+
+srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(("127.0.0.2", 7881)); srv.listen(2); srv.settimeout(25)
+class Movil:
+    def __init__(s):
+        print("  · abre SDM", sh("open", "--env", "SDM_MOVIL=127.0.0.2", str(SDM)).stderr); s.c, _ = srv.accept(); f = s.c.makefile("rb"); s.hello = json.loads(f.readline()); s.n = 0; s.q = queue.Queue(); s.said = []
+        def read():
+            try:
+                for l in f: m = json.loads(l); (s.q.put if m["t"] == "reply" else s.said.append)(m)
+            except Exception: pass
+        threading.Thread(target=read, daemon=True).start(); s.send(t="watch", on=False)
+    def send(s, **m): s.c.sendall((json.dumps(m) + "\n").encode())
+    def ask(s, **m): s.n += 1; s.send(id=str(s.n), **m); return s.q.get(timeout=10)
+    def close(s): sh("pkill", "-x", "sdm-escritorio"); sh("pkill", "-x", "SDM"); s.c.close(); time.sleep(1.5)
+A, B = "org.sdm.prueba.musica", "org.sdm.prueba.juego"
+try:
+    m = Movil(); check("volumen" in m.hello["can"], "dice que sabe hacerlo", m.hello)
+    now = lambda: {a["id"]: a for a in m.ask(t="volumes").get("volumes", [])}
+    l = until(lambda: (x := now()) and A in x and B in x and x) or m.ask(t="volumes"); check(A in l and B in l, "ve los dos programas", l)
+    r = m.ask(t="volume", app=A, name="Musica", vol=0.5); check("permiso" in r.get("error", ""), "sin permiso, lo dice", r); time.sleep(2)
+    sh("screencapture", "-x", "aviso.png"); check(sounds(1, 1), "y no deja mudo a nadie", heard()); m.close()
+    permit("kTCCServiceAudioCapture", "org.sdm.escritorio"); m = Movil()
+    until(lambda: A in now()); t = time.time(); r = m.ask(t="volume", app=A, name="Musica", vol=0.5); check(r.get("ok"), "con permiso, baja uno", r)
+    check(sounds(0.25, 1), "se oye bajo, y el otro igual que antes", heard()); print("  · en", round(time.time() - t, 2), "s")
+    t = time.time(); m.ask(t="volume", app=A, name="", vol=0.2); check(sounds(0.04, 1, 3), "más bajo", heard()); print("  · en", round(time.time() - t, 2), "s")
+    r = m.ask(t="volume", app=A, name=""); check(r.get("muted") is True and sounds(0, 1), "silenciado", (r, heard()))
+    r = m.ask(t="volume", app=A, name="", vol=1); r = m.ask(t="volume", app=A, name=""); check(r.get("muted") is False and sounds(1, 1), "y de vuelta, entero", (r, heard())); time.sleep(3); check(sounds(1, 1), "también cuando SDM se aparta", heard())
+    m.ask(t="volume", app=B, name="", vol=0); m.ask(t="volume", app=A, name="", vol=0.5); check(sounds(0.25, 0), "los dos a la vez", heard())
+    sh("pkill", "-x", "Musica"); sh("pkill", "-f", "tono 440"); check(sounds(0, 0), "se cierra uno", heard()); musica(); check(sounds(0.25, 0, 10), "y al volver a abrirlo, sigue bajo", heard())
+    print("  · procesador:", sh("bash", "-c", "ps -Ao pcpu,comm | grep -i sdm").stdout.strip())
+    m.close(); check(sounds(1, 1), "si SDM se cierra, vuelven a su sitio", heard())
+except Exception as e: check(False, "la prueba ha llegado al final", repr(e))
+finally:
+    for n in ("sonido", "sdm-escritorio", "SDM"): sh("pkill", "-x", n)
+print("".join(open(LOG).readlines()[-40:]) if LOG.exists() else "sin diario")
+print("TODO CORRECTO" if not bad else f"FALLOS {bad}"); sys.exit(bool(bad))

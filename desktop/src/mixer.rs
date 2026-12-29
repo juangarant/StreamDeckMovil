@@ -2,13 +2,18 @@
 //!
 //! - Windows: es el mismo que enseña su «Mezclador de volumen», y lo recuerda él para la próxima vez.
 //! - Linux: el de cada programa en PipeWire o PulseAudio.
-//! - Mac: macOS no lo tiene. Solo se puede con un controlador de sonido que se pone en medio de todo lo que suena.
+//! - Mac: macOS no lo tiene. SDM recoge lo que suena en el programa y lo pone al volumen elegido (mixer_mac.rs).
 
 use crate::same::{same, who};
 use serde_json::{json, Value};
 
 /// ¿Este sistema deja cambiarlo?
-pub const HERE: bool = cfg!(not(target_os = "macos"));
+pub fn here() -> bool {
+    #[cfg(target_os = "macos")]
+    return os::here();
+    #[cfg(not(target_os = "macos"))]
+    true
+}
 
 /// Un programa que tiene sonido abierto (aunque ahora esté callado). Puede tener varios a la vez, como las pestañas del
 /// navegador: aquí van juntos.
@@ -68,8 +73,9 @@ pub fn list() -> Value {
     }
 }
 
-/// Para las teclas. `keys` son los programas que tienen una: cada uno va con el nombre que lleva en el móvil.
-pub fn message(keys: &[(String, String)]) -> Value {
+/// Para las teclas. `keys` son los programas que tienen una: cada uno va con el nombre que lleva en el móvil. Con `all`,
+/// van también todos los que hay, con el suyo: para la página que se llena sola.
+pub fn message(keys: &[(String, String)], all: bool) -> Value {
     let apps = group(os::streams().unwrap_or_default().into_iter().map(|s| s.app));
     let found = keys.iter().filter_map(|(id, name)| {
         let mut r = row(pick(&apps, id, name)?);
@@ -77,7 +83,11 @@ pub fn message(keys: &[(String, String)]) -> Value {
         r["name"] = json!(name);
         Some(r)
     });
-    json!({ "t": "volumes", "apps": found.collect::<Vec<_>>() })
+    let mut m = json!({ "t": "volumes", "apps": found.collect::<Vec<_>>() });
+    if all {
+        m["all"] = apps.iter().map(row).collect();
+    }
+    m
 }
 
 pub fn change(id: &str, name: &str, to: Change) -> Result<Value, String> {
@@ -227,23 +237,8 @@ fn session_path(id: &str) -> Option<String> {
 // ---------------------------------------------------------------- Mac
 
 #[cfg(target_os = "macos")]
-mod os {
-    use super::Stream;
-
-    const NO: &str = "macOS no deja cambiar el volumen de cada programa por separado";
-
-    pub fn streams() -> Result<Vec<Stream<()>>, String> {
-        Err(NO.into())
-    }
-
-    pub fn set_volume(_: &(), _: f32) -> Result<(), String> {
-        Err(NO.into())
-    }
-
-    pub fn set_mute(_: &(), _: bool) -> Result<(), String> {
-        Err(NO.into())
-    }
-}
+#[path = "mixer_mac.rs"]
+mod os;
 
 // ---------------------------------------------------------------- Linux (PipeWire o PulseAudio)
 

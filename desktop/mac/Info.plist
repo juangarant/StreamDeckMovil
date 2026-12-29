@@ -20,4 +20,5 @@
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>Para hablar con el móvil, que está conectado por el cable USB.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Para cambiar el volumen de un solo programa desde el móvil. SDM no graba ni guarda nada.</string>
 </dict></plist>

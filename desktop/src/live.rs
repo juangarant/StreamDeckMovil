@@ -16,6 +16,8 @@ pub struct Want {
     pub output: bool,
     /// Los programas que tienen una tecla de volumen: identificador y nombre.
     pub volumes: Vec<(String, String)>,
+    /// Hay una página que los enseña todos.
+    pub all: bool,
 }
 
 struct State {
@@ -25,7 +27,7 @@ struct State {
     poke: bool,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { want: Want { stats: false, media: false, output: false, volumes: Vec::new() }, asked: 0, poke: false });
+static STATE: Mutex<State> = Mutex::new(State { want: Want { stats: false, media: false, output: false, volumes: Vec::new(), all: false }, asked: 0, poke: false });
 static CHANGED: Condvar = Condvar::new();
 
 /// El móvil dice qué enseñan sus teclas. Todo a «no» = nada que mirar.
@@ -116,8 +118,8 @@ fn watch() {
                 sent.output = Some(now);
             }
         }
-        if !want.volumes.is_empty() {
-            let now = mixer::message(&want.volumes);
+        if !want.volumes.is_empty() || want.all {
+            let now = mixer::message(&want.volumes, want.all);
             if sent.volumes.as_ref() != Some(&now) {
                 crate::link::send(&now);
                 sent.volumes = Some(now);

@@ -173,7 +173,7 @@ fn session(s: TcpStream) {
     if let Ok(mut g) = OUT.lock() {
         *g = Some(s);
     }
-    send(&json!({ "t": "hello", "app": "sdm-escritorio", "version": crate::VERSION, "build": crate::update::build(), "os": crate::system::OS, "can": if crate::mixer::HERE { json!(["copias", "volumen"]) } else { json!(["copias"]) } }));
+    send(&json!({ "t": "hello", "app": "sdm-escritorio", "version": crate::VERSION, "build": crate::update::build(), "os": crate::system::OS, "can": if crate::mixer::here() { json!(["copias", "volumen", "volumenes"]) } else { json!(["copias"]) } }));
     let mut r = BufReader::new(reader);
     let mut line = Vec::new();
     loop {
@@ -288,7 +288,7 @@ fn handle(v: Value) {
         // Teclas con datos del ordenador: se mandan mientras haya alguna.
         "follow" => {
             let on = |k: &str| v[k].as_bool().unwrap_or(false);
-            crate::live::follow(crate::live::Want { stats: on("stats"), media: on("media"), output: on("output"), volumes: programs(&v["volumes"]) });
+            crate::live::follow(crate::live::Want { stats: on("stats"), media: on("media"), output: on("output"), volumes: programs(&v["volumes"]), all: on("all_volumes") });
         }
         // La configuración del móvil ha cambiado (o acaba de conectarse): se guarda una copia.
         "backup" => {

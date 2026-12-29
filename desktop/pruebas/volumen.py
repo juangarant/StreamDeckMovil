@@ -44,8 +44,8 @@ try:
     send(t="watch", on=False); threading.Thread(target=read, daemon=True).start()
     def ask(**m):
         global n; n += 1; send(id=str(n), **m); return replies.get(timeout=10)
-    if SYS == "mac":
-        check("volumen" not in hello["can"] and "macOS" in ask(t="volumes").get("error", "") and "macOS" in ask(t="volume", app="spotify", name="Spotify", vol=0.5).get("error", ""), "en Mac dice que no se puede"); raise SystemExit
+    if SYS == "mac": # aquí no hay sonido: oírlo de verdad es cosa de volumen_mac.py
+        check("volumen" in hello["can"], "dice que sabe hacerlo"); r = ask(t="volumes"); check(r.get("ok") and isinstance(r["volumes"], list), "dice qué programas suenan", r); raise SystemExit
     check("volumen" in hello["can"], "dice que sabe hacerlo")
     if SYS == "windows" and not ask(t="outputs")["outputs"]: check(ask(t="volumes").get("volumes") == [], "este Windows no tiene salida de sonido: la lista está vacía"); raise SystemExit
     now = lambda: {a["id"]: a for a in ask(t="volumes").get("volumes", [])}
