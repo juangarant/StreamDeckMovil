@@ -132,8 +132,12 @@ main { flex: 1; min-height: 0; position: relative; }
 .sobria:not(.lit) .minis { background: color-mix(in srgb, currentColor 14%, transparent); }
 .key .todo { position: absolute; top: calc(var(--u) * 7px); right: calc(var(--u) * 7px); width: calc(var(--u) * 10px); height: calc(var(--u) * 10px); border-radius: 50%; background: #f2b33d; box-shadow: 0 0 0 calc(var(--u) * 2px) rgba(0,0,0,.45); }
 .grid .key { transition: transform .16s cubic-bezier(.2,.8,.2,1); }
-.grid .key:active:not(.lifted) { transform: translateY(calc(var(--u) * 1.5px)); filter: brightness(.9); transition: none; }
-.grid .key.lifted { z-index: 10; cursor: grabbing; transition: none; filter: drop-shadow(0 14px 22px rgba(0,0,0,.6)); }
+.grid .key:active:not(.lifted) { transform: translateY(calc(var(--u) * 1.5px)); transition: none; }
+.grid .key.lifted { z-index: 10; cursor: grabbing; transition: none; }
+/* Lo que cambia al pulsarla y al levantarla va en una capa encima, no con `filter`: la primera vez que se usa uno, WebKit (Safari) para la página
+   mientras lo prepara. Sin tarjeta gráfica, de 1 a 10 segundos. */
+.grid .key:is(:active, .lifted)::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: rgba(0,0,0,.1); }
+.grid .key.lifted::after { background: none; box-shadow: 0 14px 22px rgba(0,0,0,.6); }
 .grid .key.editing { outline: calc(var(--u) * 3px) solid #fff; outline-offset: calc(var(--u) * 2px); }
 .slot { border-radius: calc(var(--u) * var(--r) * 1px); background: var(--hole); display: grid; place-items: center; color: var(--plus); }
 .slot .i { width: calc(var(--u) * 22px); height: calc(var(--u) * 22px); }

@@ -1,6 +1,6 @@
 // El editor, como lo usa una persona: crear una tecla, elegir qué hace, cambiarle el aspecto, ordenar las páginas… en la
 // pantalla del móvil (tumbado, con el dedo) y en la del ordenador (con el ratón).
-const { N, abre } = require('./navegador');
+const { N, cortada, abre } = require('./navegador');
 const U = 'http://127.0.0.1:7880/'; let bad = 0;
 const ck = (ok, w, x = '') => { console.log((ok ? '  ✓ ' : '  ✗ ') + w + (x !== '' ? '  [' + x + ']' : '')); if (!ok) bad++; };
 const media = { type: 'media', key: 'next' }, tecla = (pos, mas = {}) => ({ pos, label: 'T' + pos, icon: '⭐', color: '#2A2F3A', action: media, ...mas });
@@ -26,7 +26,7 @@ const cortado = () => {
     // En el móvil las teclas tiemblan, y el navegador no toca nada que se mueva: aquí, quietas. Que tiemblan se mira aparte.
     const c = await b.newContext(opc); if (movil) await c.addInitScript(() => { window.SDM = { close() {}, page() {} }; addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { id: 'quieto', textContent: '#grid .key { animation: none !important }' }))); });
     await c.addInitScript(() => { window.ultimos = []; for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'lostpointercapture', 'click', 'dragstart', 'pagehide']) addEventListener(t, e => ultimos.push(`${Math.round(performance.now())} ${t} ${e.target.id || e.target.className || e.target.nodeName}`), true); }); // por si algo falla: qué ha llegado a la página
-    const p = await c.newPage(); p.setDefaultTimeout(8000); let errs = []; p.on('pageerror', e => errs.push((e.stack || e.message).split('\n').slice(0, 3).join(' '))); p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+    const p = await c.newPage(); p.setDefaultTimeout(8000); let errs = []; p.on('pageerror', e => errs.push((e.stack || e.message).split('\n').slice(0, 3).join(' '))); p.on('console', m => { if (m.type() === 'error' && !cortada(m.text())) errs.push(m.text()); });
     const toca = s => (typeof s === 'string' ? p.locator(s) : s)[opc.hasTouch ? 'tap' : 'click'](), leer = async () => { await p.waitForTimeout(60); await p.waitForFunction(() => !painting); await p.evaluate(() => flush()); return (await p.request.get(U + 'api/config')).json(); };
     const poner = async (pages, mas = {}) => { await p.goto('about:blank'); await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1' }, data: { version: 1, saved: Date.now(), cols: 4, rows: 2, iconos_lucide: 2, pages, ...mas } }); await p.goto(U + modo); await p.waitForSelector('.slot, .key'); await p.waitForTimeout(400); };
     const solo = process.env.SOLO && new RegExp(process.env.SOLO); // para repetir solo algunas
