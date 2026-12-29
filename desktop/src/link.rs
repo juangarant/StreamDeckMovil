@@ -318,7 +318,7 @@ fn handle(v: Value) {
                     "apps" => crate::apps::list(v["keys"].as_array().map(Vec::as_slice).unwrap_or(&[])),
                     "recent" => json!({ "apps": crate::active::recent() }),
                     "open" => result(crate::apps::launch(v["app"].as_str().unwrap_or(""), v["name"].as_str().unwrap_or(""))),
-                    "url" => result(crate::system::open_url(v["url"].as_str().unwrap_or(""))),
+                    "url" => result(crate::system::open_url(v["url"].as_str().map_or("", |u| if u == crate::editor::HERE { crate::editor::url() } else { u }))),
                     "folder" => result(crate::system::open_folder(v["path"].as_str().unwrap_or(""))),
                     "mic" => match crate::system::mic_toggle() {
                         Ok(m) => json!({ "ok": true, "muted": m }),

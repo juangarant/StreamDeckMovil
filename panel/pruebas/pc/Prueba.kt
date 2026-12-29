@@ -122,6 +122,12 @@ fun editor(port: Int) {
             if (json.optString("action") == "cancel") { tw.remove("code"); tw.remove("link"); return }
             if (json.optString("action") == "login") { tw = JSONObject().put("client", json.optString("client")).put("login", tw.optString("login")).put("old", tw.optBoolean("old")).put("code", "ABCDEFGH").put("url", "twitch.tv/activate").put("link", "https://www.twitch.tv/activate?public=true&device-code=ABCDEFGH"); kotlin.concurrent.thread { Thread.sleep(5000); if (mine == turn && tw.has("code")) tw = JSONObject().put("client", tw.optString("client")).put("login", "CanalDePrueba") } } else tw = JSONObject().put("client", tw.optString("client")) }
         override fun soundsChanged() { println("SONIDOS ${++n}") }
+        // Spotify y Safari tienen icono; los demás, solo color.
+        override fun icon(app: String, name: String, sound: Boolean): Pair<ByteArray?, String> {
+            if (name != "Spotify" && name != "Safari") return null to "#A3704C"
+            val i = java.awt.image.BufferedImage(64, 64, java.awt.image.BufferedImage.TYPE_INT_ARGB); i.createGraphics().apply { color = java.awt.Color(0x30, 0xA4, 0x6C); fillOval(4, 4, 56, 56) }
+            return java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(i, "png", it) }.toByteArray() to "#30A46C"
+        }
         // Como contesta SDM Escritorio en un Mac: sus aplicaciones y cuál es cada una de las teclas (null: no está).
         override fun pc(what: String): JSONObject {
             if (what == "backups") return JSONObject().put("ok", true).put("copias", org.json.JSONArray((0..5).map { JSONObject().put("name", if (it == 0) "2026-01-02 10-20-30" else "2025-12-0$it 08-00-00").put("size", 12345) }))

@@ -160,6 +160,7 @@ jobs:
   # Aparte de donde se compila: ese controlador es de otros y no debe estar en el ordenador del que sale lo que se publica.
   volumen:
     needs: build
+    if: ${{ !cancelled() }} # aunque falle una comprobación de «build»: lo que digan estos también hace falta para publicar
     strategy:
       fail-fast: false
       matrix:
@@ -189,6 +190,7 @@ jobs:
   # En Mac no lo hace el sistema, sino SDM: aquí se oye lo que sale, con dos apps tocando un tono, Chrome y Safari.
   volumen_mac:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: macos-latest
     timeout-minutes: 12
     steps:
@@ -234,6 +236,7 @@ jobs:
           path: clases
   directo_mac:
     needs: [build, movil]
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -259,6 +262,7 @@ jobs:
   # Lo mismo en Windows y en Ubuntu: las teclas de OBS, y el sonido de cada programa en lo que se emite y se graba.
   directo_windows:
     needs: [build, movil]
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -295,6 +299,7 @@ jobs:
           python desktop/pruebas/obs_pc.py sdm-escritorio-windows.exe clases ${{ matrix.parte }}
   directo_ubuntu:
     needs: [build, movil]
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -318,6 +323,7 @@ jobs:
   # «windows-latest» es un Windows de servidor. Esto es un Windows 11 como el de cualquiera, con su escritorio: el icono, el menú y los avisos, y todo lo demás.
   windows11:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: windows-11-arm
     timeout-minutes: 20
     steps:
@@ -338,6 +344,7 @@ jobs:
   # Fotos de cómo se ve en el Mac y en Ubuntu, para mirarlas. No deciden si se publica.
   vista_mac:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
@@ -352,6 +359,7 @@ jobs:
           bash desktop/pruebas/vista_mac.sh /Applications/SDM.app
   vista_ubuntu:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:

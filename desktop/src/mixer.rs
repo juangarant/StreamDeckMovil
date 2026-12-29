@@ -117,7 +117,13 @@ pub fn message(keys: &[(String, String)], all: bool) -> Value {
     m
 }
 
-/// El icono de un programa que suena.
+/// Dónde está un programa que se ha visto, para poder dar su icono.
+#[cfg(windows)]
+pub fn remember(id: &str, path: &str) {
+    os::remember(id, path);
+}
+
+/// El icono de un programa que suena, o que se acaba de usar.
 pub fn icon(id: &str, name: &str) -> Option<Vec<u8>> {
     let installed = || crate::apps::icon(id, name);
     #[cfg(windows)]
@@ -130,7 +136,7 @@ pub fn icon(id: &str, name: &str) -> Option<Vec<u8>> {
     }
     #[cfg(target_os = "macos")]
     {
-        let apps = group(os::streams().ok()?.into_iter().map(|s| s.app));
+        let apps = group(os::streams().unwrap_or_default().into_iter().map(|s| s.app));
         pick(&apps, id, name).and_then(|a| crate::icon::running(a.origin.as_ref()?.1)).or_else(installed)
     }
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -216,9 +222,7 @@ mod os {
             let Some(path) = crate::active::exe_path(pid).or_else(|| of_session(s)) else { return Ok(None) };
             let stem = crate::active::stem(&path);
             let id = stem.to_lowercase();
-            if let Ok(mut p) = PATHS.lock() {
-                p.insert(id.clone(), path.clone());
-            }
+            remember(&id, &path);
             (id, title(&path).unwrap_or(stem))
         };
         let v: ISimpleAudioVolume = s.cast()?;
@@ -226,8 +230,15 @@ mod os {
         Ok(Some(Stream { app, handle: Handle(v, crate::system::Com::new()) }))
     }
 
-    /// El archivo de cada programa que ha sonado, para su icono.
+    /// El archivo de cada programa que ha sonado o ha estado delante, para su icono.
     static PATHS: std::sync::Mutex<std::collections::BTreeMap<String, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    pub fn remember(id: &str, path: &str) {
+        if let Ok(mut p) = PATHS.lock() {
+            if p.get(id).is_none_or(|x| x != path) {
+                p.insert(id.into(), path.into());
+            }
+        }
+    }
     pub fn path(id: &str) -> Option<String> {
         PATHS.lock().ok()?.get(id).cloned()
     }

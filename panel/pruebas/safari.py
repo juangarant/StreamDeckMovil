@@ -57,7 +57,7 @@ for vez in range(3):  # a veces Safari no se abre a la primera en estos Mac: se 
 sid = "/session/" + s["sessionId"]; print("  Safari", s["capabilities"].get("browserVersion"))
 js = lambda code, *a: wd("POST", sid + "/execute/sync", {"script": code, "args": list(a)})
 try:
-    t0 = time.time(); wd("POST", sid + "/url", {"url": "http://localhost:7880/?movil=1"}); time.sleep(1.5)
+    t0 = time.time(); wd("POST", sid + "/url", {"url": "http://localhost:7880/"}); time.sleep(1.5)
     js("window.fallos=[]; addEventListener('error',e=>fallos.push(e.message)); addEventListener('securitypolicyviolation',e=>fallos.push(e.violatedDirective+' '+e.blockedURI));")
     check(js("return document.querySelectorAll('.slot').length") >= 15, "se ve la cuadrícula", js("return document.querySelectorAll('.slot').length"))
     check(js("return isSecureContext") is True, "Safari lo trata como seguro")

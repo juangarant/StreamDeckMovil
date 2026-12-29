@@ -93,7 +93,7 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String,
                             image = image,
                             folderPage = if (action != null && action.optString("type") == "folder") action.optInt("page", 0) - 1 else null,
                             action = action,
-                            tintable = f.optString("svg").isNotEmpty(),
+                            tintable = f.optString("svg").let { it.isNotEmpty() && it != "programa" }, // el icono de un programa va con sus colores
                             full = image != null && f.optBoolean("lleno"),
                             motion = if (image != null && src.startsWith("data:image/gif")) motion(src) else null,
                             other = other,

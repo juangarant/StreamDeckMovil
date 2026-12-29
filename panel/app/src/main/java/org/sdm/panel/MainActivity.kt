@@ -459,7 +459,7 @@ class MainActivity : Activity() {
             if (what == "apps") m.put("keys", local.appKeys(cfg())) // para saber cuál es cada una en este ordenador
             return AgentLink.request(m, 12_000) ?: JSONObject().put("error", "SDM Escritorio no responde")
         }
-        override fun icon(app: String, name: String, sound: Boolean): ByteArray? = Iconos.get(app, name, sound)?.png
+        override fun icon(app: String, name: String, sound: Boolean) = Iconos.get(app, name, sound).let { it?.png to "#%06X".format(VolumePages.color(app, it?.tone ?: 0) and 0xFFFFFF) }
         override fun backup(name: String): JSONObject = try { AgentLink.backupRead(name) } catch (e: Exception) { JSONObject().put("error", e.message ?: "no se ha podido leer la copia") }
         override fun wifi(): JSONObject = try { SelfUpdate.scan(this@MainActivity) } catch (e: Exception) { JSONObject().put("error", e.message ?: "error") }
     }

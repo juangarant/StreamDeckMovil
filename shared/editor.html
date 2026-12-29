@@ -227,6 +227,14 @@ main { flex: 1; min-height: 0; position: relative; }
 .row.pick.sel { background: var(--tint); font-weight: 600; }
 .row.pick > .ok { color: var(--accent); } .row > .i { width: 17px; height: 17px; color: var(--muted); }
 .row.pick:not(.sel) > .ok { visibility: hidden; }
+/* El icono de un programa del ordenador; mientras llega, o si no tiene, su inicial. */
+.pic { position: relative; flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; background: var(--card2); color: var(--muted); font-size: 14px; font-weight: 700; }
+.pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; }
+.pic.hay { background: none; color: transparent; } .pic.hay img { opacity: 1; }
+.chip .pic { width: 24px; height: 24px; margin-left: -5px; border-radius: 6px; font-size: 12px; background: var(--line); } .chip .pic.hay { background: none; }
+.icons button .pic { width: 26px; height: 26px; }
+.applist { margin-top: 8px; }
+.key.sola { cursor: default; }
 .val { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .note { font-size: 13.5px; color: var(--muted); max-width: 66ch; margin: 8px 0 0; }
 .note + .note { margin-top: 6px; }
@@ -646,7 +654,8 @@ function ensureObsHotkey(a) {
 }
 
 // El editor es el mismo en los dos sitios: dentro del móvil (APP) o en el navegador del ordenador, por el cable.
-const APP = /SDMPanel/.test(navigator.userAgent) || location.search.includes("movil");
+// En «localhost» siempre es el ordenador: SDM Escritorio, hasta la versión 63, también lo abre con «movil».
+const APP = /SDMPanel/.test(navigator.userAgent) || (location.search.includes("movil") && location.hostname !== "localhost");
 if (APP) { const r = document.documentElement, q = new URLSearchParams(location.search), back = q.get("fondo"); r.classList.add("app"); r.style.setProperty("--esq", (+q.get("esquina") || 0) + "px");
   if (/^[0-9a-f]{6}$/.test(back)) r.style.setProperty("--deck", "#" + back); } // el color del panel: mientras se lee la configuración no hay ningún destello
 const wide = matchMedia("(min-width: 1080px) and (min-height: 560px)"); // hay sitio para el panel y la hoja a la vez
@@ -747,7 +756,7 @@ function normalize(c) {
     if ("fondo" in p && !(p.fondo = tidyBack(p.fondo, c.fotos))) delete p.fondo;
     p.keys = Array.isArray(p.keys) ? p.keys.filter(isObj) : [];
     for (const k of p.keys) {
-      tidy(k, { text: ["id", "label", "icon", "color", "text_color", "image", "svg"], num: ["pos", "w", "h", "orig_r", "orig_c", "orig_w", "orig_h"] });
+      tidy(k, { text: ["id", "label", "icon", "color", "text_color", "image", "svg", "tono"], num: ["pos", "w", "h", "orig_r", "orig_c", "orig_w", "orig_h"] });
       if ("action" in k && !tidyAction(k.action)) delete k.action;
       if ("lleno" in k && k.lleno !== true) delete k.lleno;
       tidyOther(k);
@@ -975,8 +984,8 @@ async function status() {
     if (s.build) { if (build && s.build !== build) pendingReload = true; build = s.build; }
     if (pendingReload && calm() && !isOpen()) { location.reload(); return; }
     // SDM Escritorio (app opcional del ordenador) u OBS: al conectarse o desconectarse se redibuja lo abierto.
-    const ag = s.agent || {}, other = agentOn !== !!ag.connected || (agentOn && (ag.os !== agentInfo.os || ag.volumen !== agentInfo.volumen || ag.volumenes !== agentInfo.volumenes || ag.descargar !== agentInfo.descargar || ag.directo !== agentInfo.directo));
-    if (other) pcApps = pcVols = dirAll = null; // quizá es otro ordenador: tiene otras aplicaciones
+    const ag = s.agent || {}, other = agentOn !== !!ag.connected || (agentOn && (ag.os !== agentInfo.os || ag.volumen !== agentInfo.volumen || ag.volumenes !== agentInfo.volumenes || ag.descargar !== agentInfo.descargar || ag.directo !== agentInfo.directo || ag.iconos !== agentInfo.iconos));
+    if (other) { pcApps = pcVols = dirAll = null; worn.clear(); } // quizá es otro ordenador: tiene otras aplicaciones
     if (other || obsOn !== !!s.net || obsLive !== !!s.obs) stale = true;
     // Mientras el móvil pide el código, que un estado de antes no lo dé por no pedido.
     const tw = s.twitch || {}, twWait = twitch.waiting && !tw.code && !tw.login && !tw.problem && Date.now() - twitch.waiting < 60000, twNew = !twWait && ["login", "code", "problem", "client", "old"].some(x => (tw[x] || "") !== (twitch[x] || "")) || !twWait && !!twitch.waiting;
@@ -1410,6 +1419,7 @@ function face(k, w, hh, u, s = sk, base = ground) {
   const tight = (x, size) => measure(x, s.font) * size > room * .98; // solo lo que no cabe se mide después en la página (cuesta más)
   const free = hh - size * 1.15 * label.length, ar = Math.max(Math.min(free, w) * .5, 12 * u), top = `top:${free / 2}px;`, side = `width:${ar * 1.5}px;height:${ar * 1.5}px;`, tone = `color:${photo ? ink : t.icon};`;
   if (photo) e.append(h("img", { class: "photo", src: k.image, alt: "", draggable: "false" }), label.length || own !== null ? h("i", { class: "shade" }) : "");
+  if (isMixer(k.action)) e.append(h("div", { class: "vol" + (w > hh * 1.3 ? " across" : "") }));
   if (own !== null) e.append(h("div", { class: "ic num", "data-min": tight(own, ar) ? 10 * u : null, style: `${top}${tone}font-size:${ar}px` }, own));
   else if (photo) ; // ya está
   else if (k.image && ICONS[k.svg]) e.append(h("div", { class: "ic", style: top + side + tone, html: `<svg viewBox="0 0 24 24">${ICONS[k.svg][1]}</svg>` }));
@@ -1417,7 +1427,6 @@ function face(k, w, hh, u, s = sk, base = ground) {
   else if (k.icon) e.append(h("div", { class: "ic", style: `${top}${tone}font-size:${ar}px` }, k.icon));
   else if (fp) e.append(h("div", { class: "minis", style: `${top}width:${Math.min(w * .62, free * .78)}px` }, fp.keys.slice().sort((a, b) => a.pos - b.pos).slice(0, 9)
     .map(x => { const i = h("i", {}); i.style.setProperty("--c", s.tint(x.color, x.text_color, base).fill); return i; })));
-  if (isMixer(k.action)) e.append(h("div", { class: "vol" + (w > hh * 1.3 ? " across" : "") }));
   // La pegatina del tema, en la esquina: asoma un poco. La tecla de al lado lleva otra.
   if (s.adorno && !isMixer(k.action)) { const z = Math.min(Math.max(Math.min(w, hh) * .34, 14 * u), 40 * u); e.append(h("div", { class: "peg", style: `width:${z}px;height:${z}px;right:${-.2 * z}px;top:${-.2 * z}px`, html: pegHtml(s.adorno[(k.pos || 0) % s.adorno.length]) })); }
   if (label.length) e.append(h("div", { class: "lb" + (e.firstChild ? "" : " mid"), "data-min": label.some(x => tight(x, size)) ? 8 * u : null, style: `font-size:${size}px` }, label.join("\n")));
@@ -1498,12 +1507,12 @@ function render() {
   grid.style.gridTemplateColumns = `repeat(${cols()}, 1fr)`;
   grid.style.gridTemplateRows = `repeat(${rows()}, 1fr)`;
   $("#deck").classList.toggle("infolder", inside);
-  const occ = occupied(), all = [];
-  for (let pos = 0; pos < cols() * rows(); pos++) if (!occ.has(pos) && !isVols(cfg.pages[page]))
+  const occ = occupied(), all = [], vols = isVols(cfg.pages[page]);
+  for (let pos = 0; pos < cols() * rows(); pos++) if (!occ.has(pos) && !vols)
     all.push([pos, h("button", { class: "slot", style: `grid-column:${pos % cols() + 1};grid-row:${Math.floor(pos / cols()) + 1}`, "aria-label": "Crear una tecla aquí", onclick: () => newKey(pos) }, icon("plus"))]);
   for (const k of keys()) if (k.pos < cols() * rows()) all.push([k.pos, keyEl(k)]);
   grid.replaceChildren(...all.sort((a, b) => a[0] - b[0]).map(x => x[1])); // en orden: así se recorren con el tabulador
-  fitText(grid);
+  if (vols) drawVols(true); else fitText(grid);
   if (had !== undefined) { const e = $(`[data-pos="${had}"]`, grid); if (e) e.focus({ preventScroll: true }); }
   // páginas
   const seg = $("#pages");
@@ -1531,9 +1540,9 @@ function render() {
 function goPage(i) { const looking = sheetMode === "look"; if (!looking) shut(true); page = i; render(); if (looking) drawLook(true); }
 // Encima del panel, solo cuando hace falta: qué hacer con una página vacía o si el móvil no contesta.
 function drawTip() {
-  const t = $("#tip"), off = !loaded, empty = loaded && !keys().length && !isOpen();
+  const t = $("#tip"), off = !loaded, vols = isVols(cfg.pages[page]), empty = loaded && !keys().length && !isOpen() && !(vols && $("#grid .key"));
   t.hidden = !off && !empty; if (t.hidden) return;
-  if (empty && isVols(cfg.pages[page])) return t.replaceChildren(h("div", {}, icon("sliders-horizontal"), h("span", {}, h("b", {}, "Se llena sola"), h("small", {}, "En el móvil, aquí sale el volumen de cada programa que suene.")), wide.matches ? null : button("Elegir programas", openPage, { cls: "btn primary" })));
+  if (empty && vols) return t.replaceChildren(h("div", {}, icon("sliders-horizontal"), h("span", {}, h("b", {}, "Se llena sola"), h("small", {}, "En el móvil, aquí sale el volumen de cada programa que suene.")), wide.matches ? null : button("Elegir programas", openPage, { cls: "btn primary" })));
   t.replaceChildren(h("div", { style: empty ? "cursor:pointer" : null, onclick: empty ? e => { if (!e.target.closest("button")) newKey(0); } : null }, icon(off ? "cable" : "plus"), h("span", {}, h("b", {}, off ? (APP ? "Un momento…" : "No encuentro el móvil") : isFolderPage(page) ? "Carpeta vacía" : "Página vacía"),
     h("small", {}, off ? (APP ? "El panel está arrancando." : "Enchúfalo al ordenador y el editor sigue solo.") : "Toca un hueco para crear una tecla.")),
     empty && obsLive && !isFolderPage(page) ? button("Llenarla con mi OBS", () => obsPage(true), { cls: "btn primary" }) : null, empty && !wide.matches && !isFolderPage(page) ? button("Volumen de cada programa", volsPage) : null));
@@ -1955,7 +1964,7 @@ function chooser({ now = "", allow = () => true, pick, none }) {
   };
   fill();
   return [h("div", { class: "find" },
-    h("input", { id: "f-find", class: "field", type: "search", placeholder: "Buscar: escena, micro, web…", "aria-label": "Buscar qué hace", value: findText, autocomplete: "off",
+    h("input", { id: "f-find", class: "field", type: "search", placeholder: wide.matches ? "Buscar: escena, micro, web…" : "Buscar…", "aria-label": "Buscar qué hace", value: findText, autocomplete: "off",
       oninput: e => { findText = e.target.value; fill(); }, onkeydown: e => { if (e.key === "Enter" && findText.trim()) { const b = $(".act", list); if (b) b.click(); } } }),
     h("div", { class: "jump" }, GROUPS.filter(g => ACTS.some(x => x.g === g && !x.old && allow(x))).map(g => h("button", { onclick: () => {
       if (findText) { findText = ""; $("#f-find").value = ""; fill(); }
@@ -1970,20 +1979,21 @@ function give(k, it) {
   const fp = main && folderOf(k), inside = fp ? fp.keys.length : 0;
   upd(() => {
     if (fp) removePage(cfg.pages.indexOf(fp));
-    if (!it) { delete k.action; delete k.otra; if (main && k.color === (was || {}).c) k.color = BLANK, delete k.text_color; return; }
+    const ours = k.tono || (was ? was.c : BLANK); // el color que le puso el editor
+    if (!it) { delete k.action; delete k.otra; if (main && (k.color === (was || {}).c || k.color === k.tono)) k.color = BLANK, delete k.text_color, delete k.tono; return; }
     k.action = newAction(it.id); if (main) delete k.otra;
     if (!main) return;
     keepLogic(k.action, old);
     // Una tecla que ya hacía algo sigue haciéndolo en el primer toque, con su nombre y su aspecto: solo hay que decir el segundo.
     const kept = it.id === "alterna" && was && inStep(was) && !missing(old); if (kept) { const { doble, mantener, ...st } = old; k.action.actions = [st]; }
     else if (AUTO.has(k.label || "") || k.label === ownName(old)) k.label = it.s;
-    if (!kept && (k.color || BLANK) === (was ? was.c : BLANK)) { k.color = it.c; k.text_color = textColorFor(it.c); }
+    if (!kept) { if ((k.color || BLANK) === ours) { k.color = it.c; k.text_color = textColorFor(it.c); } delete k.tono; }
     // Un mezclador se maneja mejor alto: si debajo hay sitio, ocupa dos huecos.
     if (isMixer(k.action) && (k.w || 1) === 1 && (k.h || 1) === 1 && Math.floor(k.pos / cols()) + 2 <= rows() && !hitKeys(k.pos, 1, 2, k).length) k.h = 2;
     if (it.id === "folder") { cfg.pages.push({ name: k.label || "Carpeta", folder: true, keys: [] }); k.action.page = cfg.pages.length; }
-    if (!kept) if (k.image ? was && k.svg === was.ic : !k.icon || EMOJI2ICON[k.icon]) { delete k.svg; delete k.image; k.icon = ""; if (!it.own) setIcon(k, it.ic, tag); }
+    if (!kept) if (k.image ? was && k.svg === was.ic || k.svg === PROG : !k.icon || EMOJI2ICON[k.icon]) { delete k.svg; delete k.image; k.icon = ""; if (!it.own) setIcon(k, it.ic, tag); }
     else retint(k, tag);
-    if (it.id === "alterna") { k.otra = lookOnly(k); Object.assign(k.otra, { color: "#F76B15", text_color: textColorFor("#F76B15") }); if (k.svg || (!k.image && !k.icon)) { delete k.otra.image; k.otra.icon = ""; setIcon(k.otra, k.svg || it.ic, tag); } }
+    if (it.id === "alterna") { k.otra = lookOnly(k); Object.assign(k.otra, { color: "#F76B15", text_color: textColorFor("#F76B15") }); if (ICONS[k.svg] || (!k.image && !k.icon)) { delete k.otra.image; k.otra.icon = ""; setIcon(k.otra, k.svg || it.ic, tag); } }
   }, tag);
   if (inside) toast(`La carpeta tenía ${inside} tecla${inside === 1 ? "" : "s"} dentro`, ["Deshacer", undo]);
 }
@@ -2046,10 +2056,11 @@ function iconPicker(k) {
     }));
   } });
   const nada = h("button", { class: !k.icon && !k.image ? "sel" : "", title: "Sin icono", "aria-label": "Sin icono", onclick: () => upd(() => { k.icon = ""; delete k.svg; delete k.image; }) }, icon("ban"));
+  const o = progOf(k.action), prog = o && agentOn && agentInfo.iconos ? h("button", { class: k.svg === PROG ? "sel" : "", title: "El de " + (o.name || "el programa"), "aria-label": "El icono de " + (o.name || "el programa"), onclick: () => wearProg(k, "prog" + ++gives, true) }, appPic(o, k.action.type === "volume")) : null;
   const fill = () => {
     if (iconTab === "lib") {
       const q = plain(iconQuery.trim()), names = Object.keys(ICONS).filter(n => !q || plain(n + " " + ICONS[n][0]).includes(q));
-      grid.replaceChildren(...(q ? [] : [nada]), ...names.map(n => h("button", { class: k.svg === n && k.image ? "sel" : "", title: ICONS[n][0], "aria-label": ICONS[n][0], onclick: () => setIcon(k, n) }, icon(n))));
+      grid.replaceChildren(...(q ? [] : [nada, prog].filter(Boolean)), ...names.map(n => h("button", { class: k.svg === n && k.image ? "sel" : "", title: ICONS[n][0], "aria-label": ICONS[n][0], onclick: () => setIcon(k, n) }, icon(n))));
       if (!names.length) grid.append(h("p", { class: "note", style: "grid-column:1/-1" }, "Ningún icono con esa palabra. Prueba con otra: micro, chat, música…"));
     } else if (iconTab === "mine") grid.replaceChildren(h("button", { title: "Añadir una imagen", "aria-label": "Añadir una imagen", onclick: () => file.click() }, icon("plus")),
       ...mine.map((src, i) => h("div", { class: "mi" }, h("button", { class: k.image === src ? "sel" : "", "aria-label": "Usar este icono", onclick: () => use(src) }, h("img", { src, alt: "" })),
@@ -2063,8 +2074,8 @@ function iconPicker(k) {
       : iconTab === "emoji" ? h("input", { id: "f-icon", class: "field", type: "text", placeholder: "O escribe otro emoji", "aria-label": "Otro emoji", value: EMOJIS.includes(k.icon) ? "" : (k.icon || ""), maxlength: 8,
         oninput: e => typed(() => { k.icon = e.target.value.trim(); if (k.icon) { delete k.svg; delete k.image; } }, "icon") }) : null),
     grid, file, iconTab === "mine" && k.image && !k.svg ? toggle("Que llene toda la tecla", "Para fotos. Sin esto, va pequeña, como un icono.", !!k.lleno, on => upd(() => { if (on) k.lleno = true; else delete k.lleno; })) : null,
-    iconTab === "mine" ? h("p", { class: "note" }, "Tus imágenes (PNG, JPG, GIF…), para usarlas en cualquier tecla: las fotos la llenan entera y los dibujos con el fondo transparente van como icono. Los GIF se mueven.",
-      APP ? " Para elegir una que tengas en el ordenador, abre allí este editor: http://192.168.77.1" : null) : null);
+    iconTab === "mine" ? h("p", { class: "note" }, "Tus imágenes (PNG, JPG, GIF…), para usarlas en cualquier tecla: las fotos la llenan entera y los dibujos con el fondo transparente van como icono. Los GIF se mueven.") : null,
+    iconTab === "mine" && APP ? onPc("Para elegir una que tengas en el ordenador,") : null);
 }
 
 // ------------------------------------------------------------------ Personalizar
@@ -2129,7 +2140,7 @@ function backView() {
   if (now && now.obra) { const [, , title, who] = artOf(now.obra); out.push(h("p", { class: "note", id: "credito" }, `«${title}». ${who}. Museo Metropolitano de Nueva York, dominio público.`)); }
   if (canMove(now)) out.push(h("div", { style: "margin-top:12px" }, toggle("Con movimiento", now.foto || now.obra ? "La imagen se acerca y se aleja muy despacio. Se ve en el panel; aquí está quieta." : "Se mueve muy despacio. Se ve en el panel; aquí está quieto.", moving, on => put(now, undefined, on))));
   if (here && root.fondo) out.push(h("div", { class: "btns" }, button("Que sea como las demás", () => { onlyHere = null; put(null); })));
-  out.push(note(APP ? "Para poner una foto que tengas en el ordenador, abre allí este editor: http://192.168.77.1" : "Las fotos se recortan a la forma de la pantalla y se guardan en el móvil."));
+  out.push(...(APP ? onPc("Para poner una foto que tengas en el ordenador,") : [note("Las fotos se recortan a la forma de la pantalla y se guardan en el móvil.")]));
   return out;
 }
 // Una foto como fondo. Su nombre termina con su color a ojo; con el velo encima, es «b».
@@ -2189,15 +2200,45 @@ function keepLogic(a, old) {
 const field = (label, input, note) => h("label", { class: "ask" }, h("span", {}, label), input, note ? h("small", { style: "margin-top:6px" }, note) : null);
 const toggle = (label, note, on, set, off) => h("label", { class: "row", style: off ? null : "cursor:pointer" }, h("span", { class: "grow" }, label, note ? h("small", {}, note) : null),
   h("input", { type: "checkbox", class: "toggle", checked: on, disabled: off, onchange: e => set(e.target.checked) }));
+const progRow = (o, ...rest) => { const e = toggle(o.name, ...rest); e.prepend(appPic(o, true)); return e; };
 const stepper = (n, less, more, text = String(n)) => h("div", { class: "stepper" }, h("button", { "aria-label": "Menos", disabled: !less, onclick: less }, icon("minus")), h("b", {}, text), h("button", { "aria-label": "Más", disabled: !more, onclick: more }, icon("plus")));
-const chips = (items, isSel, onPick) => h("div", { class: "chips" }, items.map(x => h("button", { class: "chip" + (isSel(x) ? " sel" : "") + (x.gone ? " gone" : ""), onclick: () => onPick(x) }, x.ic ? icon(x.ic) : null, x.n)));
+const chips = (items, isSel, onPick) => h("div", { class: "chips" }, items.map(x => h("button", { class: "chip" + (isSel(x) ? " sel" : "") + (x.gone ? " gone" : ""), onclick: () => onPick(x) }, x.pic || (x.ic ? icon(x.ic) : null), x.n)));
 const note = (text, style) => h("p", { class: "note", style }, text);
+// En el móvil, para lo que está en el ordenador: este mismo editor, allí. Con SDM Escritorio se abre desde aquí.
+const PC_URL = "http://localhost:7880/";
+const onPc = what => agentOn ? [note(what + " abre allí este editor."), h("div", { class: "btns" }, button("Abrirlo en el ordenador", () => testAction({ type: "url", url: PC_URL }), { ic: "monitor" }))] : [note(what + " abre allí este editor: http://192.168.77.1")];
 const warn = (...text) => h("div", { class: "warn" }, icon("triangle-alert"), h("span", {}, ...text));
 
 async function loadPc(what) {
   const r = await api("GET", "/api/pc/" + what).catch(() => ({ error: "el móvil no responde" }));
   return r.error ? { ok: false, error: r.error } : { ok: true, apps: r.apps || [], same: r.same, outputs: r.outputs || [], volumes: r.volumes || [] };
 }
+// El icono de un programa del ordenador («suena»: de los que tienen sonido o se han usado hace poco; si no, de los instalados). Lo da SDM Escritorio.
+const picUrl = (o, suena) => `/api/pc/icono?app=${encodeURIComponent(o.id)}&name=${encodeURIComponent(o.name || "")}${suena ? "&suena=1" : ""}`;
+function appPic(o, suena) {
+  const e = h("span", { class: "pic", "aria-hidden": "true" }, [...(o.name || o.id || "?")][0].toUpperCase());
+  if (agentOn && agentInfo.iconos) e.append(h("img", { alt: "", loading: "lazy", decoding: "async", onload: () => e.classList.add("hay"), onerror: x => x.target.remove(), src: picUrl(o, suena) }));
+  return e;
+}
+// La tecla de un programa lleva su icono de verdad, y un color que le va, mientras no le hayas puesto tú otros.
+const PROG = "programa";
+const progOf = a => a && (a.type === "app" || a.type === "volume") && a.app ? { id: a.app, name: a.name || "" } : null;
+function wearProg(k, tag, sure) {
+  const a = k.action, o = progOf(a), it = actOf(a); if (!o || editingStep || !agentOn || !agentInfo.iconos) return;
+  if (!sure && !(k.image ? k.svg === PROG || k.svg === it.ic : !k.icon || EMOJI2ICON[k.icon])) return;
+  untilPainted(fetch(picUrl(o, a.type === "volume")).then(async r => {
+    const img = r.status === 200 && await readImage(await r.blob()), png = img && toPng(img, 192, 192), c = a.type === "volume" && r.headers.get("X-Color") || (png ? BLANK : it.c);
+    if ((progOf(k.action) || {}).id !== o.id) return; // mientras llegaba, se ha elegido otro
+    if (!png && sure) return toast("El ordenador no tiene el icono de ese programa");
+    if (!png && k.svg === PROG) setIcon(k, it.ic, tag);
+    upd(() => {
+      if (png) { k.image = png; k.svg = PROG; k.icon = ""; delete k.lleno; }
+      if ((k.color || BLANK) === (k.tono || it.c)) { k.color = k.tono = c; k.text_color = textColorFor(c); }
+    }, tag);
+  }).catch(() => {}));
+}
+// Las teclas de antes, o con un icono tuyo, lo pueden llevar con un toque.
+const ownIcon = k => editingStep || !agentOn || !agentInfo.iconos || k.svg === PROG ? null : h("button", { class: "mini", onclick: () => wearProg(k, "prog" + ++gives, true) }, "Poner su icono");
 const OS_NAME = { windows: "Windows", mac: "Mac", linux: "Linux" };
 const pcNeeded = () => warn("Para esto hace falta SDM Escritorio, la app del ordenador. ", h("button", { style: "font-weight:650;text-decoration:underline", onclick: () => openSettings("pc") }, "Ver cómo se instala"));
 // De qué sistema es el identificador de una aplicación (en cada uno tiene su forma).
@@ -2226,9 +2267,9 @@ const WIDE_NOTE = "Cuanto más alta (o más ancha) sea la tecla, más fino se aj
 let pcVols = null; // los programas que suenan ahora en el ordenador
 const volsOk = () => agentOn && agentInfo.volumen;
 // Mira cada poco qué programas suenan, mientras «box» esté a la vista.
-async function watchVols(box, fill) {
-  const old = JSON.stringify(pcVols), r = await loadPc("volumes"); pcVols = r.ok ? { ...r, volumes: r.volumes.map(({ id, name }) => ({ id, name })) } : r;
-  if (!box.isConnected) return; if (JSON.stringify(pcVols) !== old) fill(); setTimeout(() => box.isConnected && watchVols(box, fill), 2000);
+async function watchVols(box, fill, old = JSON.stringify(pcVols)) { // «old»: lo que enseña ahora
+  const r = await loadPc("volumes"); pcVols = r.ok ? { ...r, volumes: r.volumes.map(({ id, name }) => ({ id, name })) } : r;
+  if (!box.isConnected) return; const now = JSON.stringify(pcVols); if (now !== old) fill(); setTimeout(() => box.isConnected && watchVols(box, fill, now), 2000);
 }
 // Lo que hace falta en el ordenador, o null si está todo.
 const volsNeed = (can = agentInfo.volumen) => !agentOn ? pcNeeded() : !can ? warn(agentInfo.os === "mac" ? "En Mac hace falta macOS 14.2 o posterior, y tener SDM Escritorio al día." : "Tu SDM Escritorio es de antes de que supiera hacer esto: actualízalo desde su icono en el ordenador.")
@@ -2252,7 +2293,7 @@ function directoPart() {
     if (!obsLive) return box.replaceChildren(note("Con OBS abierto y conectado, aquí eliges qué programas salen en el directo."));
     if (!dirAll) return box.replaceChildren(note("Mirando tu OBS…"));
     const mine = dirAll.programs || [], l = pcVols && pcVols.ok ? pcVols.volumes : [], all = [...mine, ...l.filter(o => !mine.some(m => m.id === o.id))].sort((a, b) => a.name.localeCompare(b.name)), whole = dirAll.whole || [];
-    box.replaceChildren(...all.map(o => toggle(o.name, busy === o.id ? "Un momento…" : null, mine.some(m => m.id === o.id), on => go({ action: on ? "add" : "remove", id: o.id, name: o.name }), !!busy)),
+    box.replaceChildren(...all.map(o => progRow(o, busy === o.id ? "Un momento…" : null, mine.some(m => m.id === o.id), on => go({ action: on ? "add" : "remove", id: o.id, name: o.name }), !!busy)),
       note(all.length ? "¿No está el tuyo? Ponlo a sonar un momento y saldrá aquí. Elige solo los que uses en el directo." : "Ahora no suena ningún programa. Pon a sonar el que quieras y saldrá aquí."),
       ...(whole.length ? [h("h3", {}, "Fuentes con todo el sonido del Mac"), ...whole.map(o => toggle(o.name, o.on ? "Encendida: los programas se oirán dos veces" : "Silenciada para que los programas no se oigan dos veces", o.on, on => go({ action: "whole", name: o.name, on }), !!busy))] : []),
       ...(dirAll.on ? [h("div", { class: "btns" }, button("Dejar OBS como estaba", () => go({ action: "off" }), { cls: "btn danger", off: !!busy })), note("Quita de OBS lo que ha puesto SDM y vuelve a encender lo que silenció.")] : []));
@@ -2265,16 +2306,40 @@ function volumeDetail(k, a) {
   const box = h("div", {});
   const fill = () => {
     const l = pcVols && pcVols.ok ? pcVols.volumes : [], here = l.some(o => o.id === a.app), all = [...(a.app && !here ? [{ id: a.app, name: a.name || a.app }] : []), ...l];
-    box.replaceChildren(...(all.length ? [chips(all.map(o => ({ n: o.name, o })), x => x.o.id === a.app, x => { if (x.o.id !== a.app) upd(() => { const was = a.name; Object.assign(k.action, { app: x.o.id, name: x.o.name }); if (!editingStep) nameIt(k, x.o.name, was && shortName(was)); }); })] : []),
+    box.replaceChildren(...(all.length ? [chips(all.map(o => ({ n: o.name, o, pic: appPic(o, true) })), x => x.o.id === a.app, x => { if (x.o.id === a.app) return; const tag = "prog" + ++gives;
+        upd(() => { const was = a.name; Object.assign(k.action, { app: x.o.id, name: x.o.name }); if (!editingStep) nameIt(k, x.o.name, was && shortName(was)); }, tag); wearProg(k, tag); })] : []),
       note(!agentOn ? "Con SDM Escritorio conectado, aquí eliges de qué programa." : !pcVols ? "Mirando qué programas suenan…" : !pcVols.ok ? "No se han podido leer los programas: " + pcVols.error + "."
         : a.app && !here ? `«${a.name || a.app}» no está sonando ahora. La tecla funcionará cuando suene.` : l.length ? "¿No está el tuyo? Ponlo a sonar un momento y saldrá aquí." : "Ahora no suena ningún programa. Pon a sonar el que quieras y saldrá aquí."));
   };
   fill(); if (volsOk()) watchVols(box, fill);
-  return h("div", {}, h("h3", {}, "Programa"), agentOn && !agentInfo.volumen ? null : box, note(WIDE_NOTE), a.app ? wherePart(a, v => upd(() => setWhere(k.action, v))) : null, volsNeed());
+  return h("div", {}, h("h3", {}, "Programa"), agentOn && !agentInfo.volumen ? null : box, a.app && ownIcon(k) ? h("div", { class: "btns" }, ownIcon(k)) : null, note(WIDE_NOTE), a.app ? wherePart(a, v => upd(() => setWhere(k.action, v))) : null, volsNeed());
 }
 // ---------- Página de volúmenes: el móvil la llena sola con los programas que suenan. Aquí se elige cuáles no salen.
 const isVols = p => !!p && p.volumenes === true;
 const NO_KEYS = "Esa página se llena sola: no lleva otras teclas";
+// Cómo la llena el móvil (igual que VolumePages.place): una tecla por programa, con su icono y su color.
+const worn = new Map(); let wornTimer = 0;
+function wornBy(o) {
+  const id = o.id + "\n" + o.name; let x = worn.get(id);
+  if (!x) { worn.set(id, x = { c: BLANK }); fetch(picUrl(o, true)).then(async r => { x.c = r.headers.get("X-Color") || x.c; if (r.status === 200) x.src = picUrl(o, true); clearTimeout(wornTimer); wornTimer = setTimeout(() => { drawVols(); if (sheetMode === "page" && isVols(cfg.pages[page])) drawThumb(); }, 40); }).catch(() => worn.delete(id)); }
+  return x;
+}
+function volKeys(p) {
+  const off = p.ocultos || {}, l = (agentOn && agentInfo.volumenes && pcVols && pcVols.ok ? pcVols.volumes : []).filter(o => !Object.hasOwn(off, o.id)), w = Math.max(1, Math.floor(cols() / 6)), across = Math.floor(cols() / w);
+  const bands = Math.min(Math.max(1, Math.ceil(l.length / across)), rows()), tops = [0]; for (let b = 0; b < bands; b++) tops.push(tops[b] + Math.floor(rows() / bands) + (b < rows() % bands ? 1 : 0));
+  return l.slice(0, bands * across).map((o, i) => { const b = Math.floor(i / across), x = wornBy(o);
+    return { pos: tops[b] * cols() + i % across * w, w, h: tops[b + 1] - tops[b], label: o.name, color: x.c, text_color: "#FFFFFF", image: x.src, svg: PROG, icon: x.src ? "" : [...o.name][0].toUpperCase(), action: { type: "volume", app: o.id, name: o.name } }; });
+}
+// «mirar»: en el móvil no están las opciones al lado, que son las que miran cada poco qué programas suenan.
+function drawVols(mirar) {
+  const p = cfg.pages[page], grid = $("#grid"); if (!isVols(p) || covers()) return;
+  const eye = mirar === true ? h("i", { hidden: true }) : $("i[hidden]", grid);
+  grid.replaceChildren(...volKeys(p).map(k => {
+    const el = face(k, ...keySize(k), geo.u); el.classList.add("sola"); el.style.gridColumn = `${k.pos % cols() + 1} / span ${k.w}`; el.style.gridRow = `${Math.floor(k.pos / cols()) + 1} / span ${k.h}`;
+    if (!wide.matches) { el.tabIndex = 0; el.setAttribute("role", "button"); el.setAttribute("aria-label", "Elegir programas"); el.addEventListener("click", openPage); } return el;
+  }), ...(eye ? [eye] : [])); fitText(grid); drawTip();
+  if (mirar === true && !wide.matches && volsOk()) watchVols(eye, drawVols);
+}
 function volsPage() {
   change(() => { const p = cfg.pages[page]; p.volumenes = true; if (/^Página \d+$/.test(p.name || "")) p.name = "Volumen"; });
   closeSheet(true); toast("Aquí saldrán los programas que suenen", ["Deshacer", undo]);
@@ -2283,11 +2348,11 @@ function volsParts(p) {
   const box = h("div", {}), hide = () => cfg.pages[page].ocultos || {};
   const fill = () => {
     const off = hide(), l = pcVols && pcVols.ok ? pcVols.volumes : [], all = [...l, ...Object.keys(off).filter(id => !l.some(o => o.id === id)).map(id => ({ id, name: off[id] }))].sort((a, b) => a.name.localeCompare(b.name));
-    box.replaceChildren(...all.map(o => toggle(o.name, null, !Object.hasOwn(off, o.id), on => {
+    box.replaceChildren(...all.map(o => progRow(o, null, !Object.hasOwn(off, o.id), on => {
       change(() => { const p = cfg.pages[page], n = { ...p.ocultos }; if (on) delete n[o.id]; else n[o.id] = o.name; if (Object.keys(n).length) p.ocultos = n; else delete p.ocultos; }); fill(); })),
       note(all.length ? "Quita los que no quieras ver en la página." : volsOk() && !pcVols ? "Mirando qué programas suenan…" : pcVols && !pcVols.ok && agentOn ? "No se han podido leer los programas: " + pcVols.error + "." : "Ahora no suena ningún programa. Cuando suene alguno, saldrá aquí."));
   };
-  fill(); if (volsOk()) watchVols(box, fill);
+  fill(); if (volsOk()) watchVols(box, () => { fill(); drawVols(); if (sheetMode === "page") drawThumb(); });
   return [h("h3", {}, "Programas que salen"), box, wherePart(p, v => { change(() => setWhere(cfg.pages[page], v)); redrawPage(); }), volsNeed(agentInfo.volumenes)].filter(Boolean);
 }
 let appAll = null; // al elegir otra: { a: acción, all: en todos los ordenadores o solo en este }
@@ -2305,8 +2370,8 @@ function appDetail(k, a) {
     // Qué abre en cada sitio
     top.replaceChildren();
     const here = own || (known && (foreign || !auto)) ? h("small", { id: "app-here", style: own || auto ? null : "color:var(--amber)" }, own ? `En ${mine} abre «${own.name}»` : auto ? `En ${mine} abre «${auto.name}»` : `No está instalada en ${mine}`) : null;
-    if (a.name) top.append(h("div", { class: "row", style: "min-height:40px;padding:0 0 10px" }, h("span", { class: "grow" }, h("b", {}, a.name), here),
-      own ? h("button", { class: "mini danger", onclick: () => forget(os) }, "Quitar") : null));
+    if (a.name) top.append(h("div", { class: "row", style: "min-height:40px;padding:0 0 10px" }, appPic({ id: a.app, name: a.name }), h("span", { class: "grow" }, h("b", {}, a.name), here),
+      own ? h("button", { class: "mini danger", onclick: () => forget(os) }, "Quitar") : ownIcon(k)));
     for (const [o, x] of Object.entries(a.en || {})) if (o !== os) top.append(h("div", { class: "row" },
       h("span", { class: "grow" }, `En tu ${OS_NAME[o] || o} abre «${x.name}»`), h("button", { class: "mini danger", onclick: () => forget(o) }, "Quitar")));
     // Al elegir otra, ¿dónde? Si aquí no está, lo normal es cambiarla solo aquí: en el otro ordenador ya funciona.
@@ -2324,13 +2389,15 @@ function appDetail(k, a) {
       if (!all && !own && auto && auto.id === x.id) return; // ya es esa
       appAll = null;
       if (!all && auto && auto.id === x.id) return forget(os);
+      const tag = "prog" + ++gives;
       upd(() => {
         const t = k.action;
         if (!all) { t.en = Object.assign({}, t.en, { [os]: { app: x.id, name: x.name } }); return; }
         nameIt(k, x.name, t.name);
         t.app = x.id; t.name = x.name; delete t.en;
-      });
-    } }, h("span", { class: "grow" }, x.name), h("span", { class: "i ok" }, icon("check"))));
+      }, tag);
+      if (all) wearProg(k, tag);
+    } }, appPic(x), h("span", { class: "grow" }, x.name), h("span", { class: "i ok" }, icon("check"))));
     info.textContent = items.length ? "Si usas el móvil con otro ordenador, la tecla abre allí la misma aplicación, si la tiene." : "Ninguna con ese nombre.";
   };
   q.addEventListener("input", fill);
@@ -2525,7 +2592,7 @@ function soundDetail(k, a) {
       button(a.file ? "Elegir otro" : "Elegir un sonido", () => file.click(), { ic: "music", cls: "btn" + (a.file ? "" : " primary") }), file),
     note(agentOn ? "MP3, WAV u OGG. Suena por la salida de audio del ordenador (tus auriculares). Si SDM Escritorio no está abierto, suena a través de OBS."
       : "MP3, WAV u OGG. Suena en el ordenador a través de OBS: se oye en tus auriculares y en el directo. La primera vez, el móvil crea en OBS la fuente «🔊 Sonidos del móvil (SDM Panel)». No la borres."),
-    APP ? note("Para usar un sonido que tengas en el ordenador, abre allí este editor: http://192.168.77.1") : null);
+    APP ? onPc("Para usar un sonido que tengas en el ordenador,") : null);
 }
 
 // Qué más hay que decir de la acción de una tecla (o de un paso: «k» es entonces su copia).
@@ -2658,14 +2725,17 @@ function openPage() {
   openSheetUI("page"); drawPage();
 }
 function drawPage(keep) {
-  const rail = $("#rail"), p = cfg.pages[page], stage = h("div", { class: "stage", id: "stage" }), occ = occupied();
+  drawThumb(); const p = cfg.pages[page];
+  drawBar(p.folder ? "Carpeta" : "Página", false); paint(keep, pageParts());
+}
+function drawThumb() {
+  const rail = $("#rail"), p = cfg.pages[page], stage = h("div", { class: "stage", id: "stage" }), occ = occupied(), ks = isVols(p) ? volKeys(p) : p.keys;
   rail.dataset.of = "page";
   const thumb = h("div", { class: "thumb", style: `aspect-ratio:${P.w}/${P.h - 52};grid:repeat(${rows()}, 1fr) / repeat(${cols()}, 1fr)` });
-  for (let i = 0; i < cols() * rows(); i++) if (!occ.has(i)) thumb.append(h("i", { style: `grid-column:${i % cols() + 1};grid-row:${Math.floor(i / cols()) + 1}` }));
-  for (const k of p.keys) { const e = h("i", { class: "k", style: `grid-column:${k.pos % cols() + 1} / span ${k.w || 1};grid-row:${Math.floor(k.pos / cols()) + 1} / span ${k.h || 1}` }); e.style.setProperty("--c", k.color || BLANK); thumb.append(e); }
-  stage.append(thumb); stage.style.setProperty("--c", (p.keys[0] || {}).color || BLANK);
+  for (let i = 0; i < cols() * rows(); i++) if (!occ.has(i) && ks === p.keys) thumb.append(h("i", { style: `grid-column:${i % cols() + 1};grid-row:${Math.floor(i / cols()) + 1}` }));
+  for (const k of ks) { const e = h("i", { class: "k", style: `grid-column:${k.pos % cols() + 1} / span ${k.w || 1};grid-row:${Math.floor(k.pos / cols()) + 1} / span ${k.h || 1}` }); e.style.setProperty("--c", k.color || BLANK); thumb.append(e); }
+  stage.append(thumb); stage.style.setProperty("--c", (ks[0] || {}).color || BLANK);
   rail.replaceChildren(stage, h("p", { class: "note", style: "margin:0 4px 6px" }, isVols(p) ? "Se llena sola" : `${p.keys.length} tecla${p.keys.length === 1 ? "" : "s"}`));
-  drawBar(p.folder ? "Carpeta" : "Página", false); paint(keep, pageParts());
 }
 // Lo mismo, siempre a la vista en el ordenador cuando no se está cambiando una tecla.
 function drawSide() {
@@ -2709,13 +2779,13 @@ function movePage(i, to) {
 const appName = id => (cfg.nombres_apps || {})[id] || id.replace(/\.(exe|desktop|app)$/i, "").split(/[\\/.]/).pop().replace(/[-_]+/g, " ").replace(/^obs(64)?\b/i, "OBS").replace(/^./, c => c.toUpperCase());
 function profileParts(p) {
   const list = p.perfil || [], pp = profilePick && profilePick.page === p ? profilePick : null, out = [h("h3", {}, "Se abre sola al usar")];
-  for (const id of list) out.push(h("div", { class: "row" }, h("span", { class: "grow", title: id }, appName(id)),
+  for (const id of list) out.push(h("div", { class: "row" }, appPic({ id, name: appName(id) }, true), h("span", { class: "grow", title: id }, appName(id)),
     h("button", { class: "mini danger", onclick: () => { change(() => { p.perfil = list.filter(x => x !== id); if (!p.perfil.length) delete p.perfil; }); redrawPage(); } }, "Quitar")));
   if (!agentOn) return [...out, list.length ? null : note("Cuando tengas delante el programa que digas, el móvil enseña esta página; al dejarlo, vuelve a la de antes."), pcNeeded()].filter(Boolean);
   if (pp && pp.apps) {
     const free = pp.apps.filter(x => !list.includes(x.id));
     out.push(note(free.length ? "Los que has usado hace poco. Elige uno:" : "Usa unos segundos en el ordenador el programa que quieras (un juego, Photoshop…) y vuelve a tocar «Añadir un programa»."),
-      ...free.map(x => h("button", { class: "row pick", onclick: () => { change(() => { p.perfil = [...list, x.id]; cfg.nombres_apps = { ...cfg.nombres_apps, [x.id]: x.name }; }); profilePick = null; redrawPage(); } }, h("span", { class: "grow" }, x.name), icon("plus"))));
+      ...free.map(x => h("button", { class: "row pick", onclick: () => { change(() => { p.perfil = [...list, x.id]; cfg.nombres_apps = { ...cfg.nombres_apps, [x.id]: x.name }; }); profilePick = null; redrawPage(); } }, appPic(x, true), h("span", { class: "grow" }, x.name), icon("plus"))));
   } else out.push(note(pp && pp.msg || (list.length ? "Con cualquiera de ellos delante, el móvil enseña esta página; al dejarlo, vuelve a la de antes." : "Ningún programa todavía. Cuando tengas delante el que digas, el móvil enseña esta página; al dejarlo, vuelve a la de antes.")));
   out.push(h("div", { class: "btns" }, button("Añadir un programa", async () => {
     profilePick = { page: p, msg: "Leyendo los programas que has usado…" }; redrawPage();
@@ -2907,11 +2977,12 @@ const SECTIONS = {
         h("select", { class: "field", "aria-label": "Tipo de ordenador", onchange: e => { const v = e.target.value; change(() => { if (v === "auto") delete cfg.ordenador; else cfg.ordenador = v; }); system = { mac: "Darwin", windows: "Windows", linux: "Linux" }[v === "auto" ? detected : v] || ""; drawSettings(true); } },
           pcs.map(([v, n]) => h("option", { value: v, selected: auto === v }, n)))),
       h("h3", {}, "SDM Escritorio"),
-      agentOn ? h("div", { class: "good" }, icon("check"), `Conectado: ${OS_NAME[agentInfo.os] || "ordenador"}, versión ${agentInfo.version || "?"}${agentInfo.build ? `, compilación ${agentInfo.build}` : ""}`) : null,
+      agentOn ? h("div", { class: "good" }, icon("check"), `Conectado: ${OS_NAME[agentInfo.os] || "ordenador"}${agentInfo.build ? `, versión ${agentInfo.build}` : ""}`) : null,
       note("Es la app opcional del ordenador. Añade lo que el móvil no puede hacer solo: abrir aplicaciones y webs, sonidos por los auriculares sin pasar por OBS, páginas que se abren solas según el programa y silenciar el micrófono."),
       APP ? agentOn ? null : note("Se descarga en el ordenador, abriendo allí este editor: http://192.168.77.1 → Ajustes → Ordenador.")
         : h("div", { class: "btns" }, h("a", { class: "btn" + (agentOn ? "" : " primary"), href: "https://github.com/juangarant/StreamDeckMovil/releases/tag/desktop-dev", target: "_blank", rel: "noopener" }, icon("download"), "Descargar SDM Escritorio")),
-      ...(APP ? [h("h3", {}, "Editar desde el ordenador"), h("p", {}, "Con el móvil enchufado, abre en el navegador del ordenador ", h("b", {}, "http://192.168.77.1")), note("Es este mismo editor, en grande. Desde allí puedes usar imágenes y sonidos que tengas en el ordenador. No hay que instalar nada.")] : []),
+      ...(APP ? [h("h3", {}, "Editar desde el ordenador"), ...(agentOn ? [note("Es este mismo editor, en grande: con las imágenes y los sonidos que tengas allí. También se abre desde el icono de SDM."), h("div", { class: "btns" }, button("Abrirlo en el ordenador", () => testAction({ type: "url", url: PC_URL }), { ic: "monitor" }))]
+        : [h("p", {}, "Con el móvil enchufado, abre en el navegador del ordenador ", h("b", {}, "http://192.168.77.1")), note("Es este mismo editor, en grande. Desde allí puedes usar imágenes y sonidos que tengas en el ordenador. No hay que instalar nada.")])] : []),
       // macOS no conoce este teclado: la primera vez abre un asistente que pide pulsar dos teclas. Las pulsa el móvil.
       ...(system === "Darwin" ? [h("h3", {}, "Asistente de teclado del Mac"), note("La primera vez, el Mac puede abrir una ventana para identificar el teclado. Pulsa Continuar en ella y, cuando te pida cada tecla, toca aquí su botón. Al final elige ISO (europeo): así salen bien < > º ª y \\."),
         h("div", { class: "btns" }, button("La de la derecha de la mayúscula izquierda", press("<")), button("La de la izquierda de la mayúscula derecha", press("-")))] : [])];
@@ -2930,7 +3001,7 @@ const SECTIONS = {
   } },
   copia: { n: "Copia de seguridad", ic: "save", draw() {
     const saved = copiesPart();
-    if (APP) return [...saved, h("h3", {}, "En un archivo"), note("Para guardar una copia donde quieras, abre en el ordenador http://192.168.77.1 y vuelve a este apartado.")];
+    if (APP) return [...saved, h("h3", {}, "En un archivo"), ...onPc("Para guardar una copia donde quieras,")];
     const restore = h("input", { type: "file", accept: "application/json,.json", style: "display:none", onchange: async e => {
       const f = e.target.files[0]; if (!f) return;
       try {

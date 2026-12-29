@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 const PORT: u16 = 7880;
+/// La pide también el móvil, con su botón «Abrirlo en el ordenador».
+pub const HERE: &str = "http://localhost:7880/";
 static READY: AtomicBool = AtomicBool::new(false);
 /// Conexiones abiertas a la vez: un navegador usa 6 como mucho; el tope evita que otro programa agote la app.
 static OPEN: AtomicUsize = AtomicUsize::new(0);
@@ -16,8 +18,7 @@ const MAX_OPEN: usize = 48;
 
 /// Dirección para abrir el editor; si el puerto está ocupado por otro programa, la del móvil.
 pub fn url() -> &'static str {
-    // «movil»: los móviles con una versión anterior no reconocen localhost como su editor.
-    if READY.load(Ordering::Relaxed) { "http://localhost:7880/?movil=1" } else { "http://192.168.77.1" }
+    if READY.load(Ordering::Relaxed) { HERE } else { "http://192.168.77.1" }
 }
 
 pub fn start() {

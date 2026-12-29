@@ -102,12 +102,14 @@ fn app_of(hwnd: windows::Win32::Foundation::HWND) -> Option<(String, String)> {
         if pid == std::process::id() {
             return None; // un aviso de la propia app
         }
-        let mut stem = exe_name(pid)?;
+        let mut path = exe_path(pid)?;
         // Las apps de la Store van dentro de un marco común de Windows: la app de verdad es la ventana de dentro.
-        if stem.eq_ignore_ascii_case("ApplicationFrameHost") {
-            stem = exe_name(inner_pid(hwnd, pid)?)?;
+        if stem(&path).eq_ignore_ascii_case("ApplicationFrameHost") {
+            path = exe_path(inner_pid(hwnd, pid)?)?;
         }
-        Some((stem.to_lowercase(), stem))
+        let name = stem(&path);
+        crate::mixer::remember(&name.to_lowercase(), &path); // para su icono
+        Some((name.to_lowercase(), name))
     }
 }
 
@@ -138,11 +140,6 @@ pub fn exe_path(pid: u32) -> Option<String> {
 pub fn stem(path: &str) -> String {
     let file = path.rsplit('\\').next().unwrap_or(path);
     if file.to_ascii_lowercase().ends_with(".exe") { &file[..file.len() - 4] } else { file }.to_string()
-}
-
-#[cfg(windows)]
-fn exe_name(pid: u32) -> Option<String> {
-    exe_path(pid).map(|p| stem(&p))
 }
 
 /// Proceso de la ventana que hay dentro del marco de una app de la Store.

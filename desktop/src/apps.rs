@@ -58,6 +58,9 @@ fn pick<'a>(all: &'a [App], id: &str, name: &str) -> Option<&'a App> {
 
 /// El icono de una de las instaladas.
 pub fn icon(id: &str, name: &str) -> Option<Vec<u8>> {
+    if KNOWN.lock().is_ok_and(|k| k.is_empty()) {
+        refresh();
+    }
     let id = {
         let all = KNOWN.lock().ok()?;
         pick(&all, id, name)?.id.clone()

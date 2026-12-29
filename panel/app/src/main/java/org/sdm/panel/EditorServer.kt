@@ -38,8 +38,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         fun twitch(json: JSONObject) {}
         /** Categorías de Twitch que se llaman así o, con «», el título y la categoría que tiene ahora el canal. */
         fun twitchAsk(q: String): JSONObject = JSONObject()
-        /** El icono (PNG) de una aplicación del ordenador o de un programa que está sonando. */
-        fun icon(app: String, name: String, sound: Boolean): ByteArray? = null
+        /** El icono (PNG; null: no tiene) de una aplicación del ordenador o de un programa que está sonando, y el color de su tecla («#1DB954»). */
+        fun icon(app: String, name: String, sound: Boolean): Pair<ByteArray?, String> = null to "#2A2F3A"
         /** Una copia de seguridad guardada en el ordenador: la configuración, o {"error":…}. */
         fun backup(name: String): JSONObject = JSONObject()
         /** Redes wifi cercanas y guardadas (tarda unos segundos). */
@@ -195,8 +195,9 @@ class EditorServer(private val ctx: Context, private val api: Api) {
             method == "GET" && path == "/api/pc/outputs" -> reply(sock, 200, api.pc("outputs").toString().toByteArray())
             method == "GET" && path == "/api/pc/volumes" -> reply(sock, 200, api.pc("volumes").toString().toByteArray())
             method == "GET" && path == "/api/pc/icono" -> {
-                val b = api.icon(query(req[1], "app"), query(req[1], "name"), query(req[1], "suena") == "1")
-                if (b == null) reply(sock, 404, json("error", "sin icono")) else reply(sock, 200, b, "image/png")
+                val (png, color) = api.icon(query(req[1], "app"), query(req[1], "name"), query(req[1], "suena") == "1")
+                if (png == null) reply(sock, 204, ByteArray(0), keep = "no-store\r\nX-Color: $color") // no tiene: el editor pone su inicial
+                else reply(sock, 200, png, "image/png", keep = "private, max-age=600\r\nX-Color: $color")
             }
             method == "GET" && path == "/api/pc/recent" -> reply(sock, 200, api.pc("recent").toString().toByteArray())
             method == "GET" && path == "/api/pc/copias" -> reply(sock, 200, api.pc("backups").toString().toByteArray())
@@ -258,9 +259,9 @@ class EditorServer(private val ctx: Context, private val api: Api) {
     private fun json(k: String, v: Any) = JSONObject().put(k, v).toString().toByteArray()
 
     private fun reply(sock: Socket, code: Int, body: ByteArray, type: String = "application/json; charset=utf-8",
-                      policy: String = "default-src 'none'; frame-ancestors 'none'") {
-        val text = when (code) { 200 -> "OK"; 400 -> "Bad Request"; 403 -> "Forbidden"; 409 -> "Conflict"; 413 -> "Payload Too Large"; else -> "Not Found" }
-        val head = "HTTP/1.1 $code $text\r\nContent-Type: $type\r\nCache-Control: no-store\r\n" +
+                      policy: String = "default-src 'none'; frame-ancestors 'none'", keep: String = "no-store") {
+        val text = when (code) { 200 -> "OK"; 204 -> "No Content"; 400 -> "Bad Request"; 403 -> "Forbidden"; 409 -> "Conflict"; 413 -> "Payload Too Large"; else -> "Not Found" }
+        val head = "HTTP/1.1 $code $text\r\nContent-Type: $type\r\nCache-Control: $keep\r\n" +
             "Content-Security-Policy: $policy\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n" +
             "Referrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\n" +
             "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
