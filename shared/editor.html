@@ -612,7 +612,7 @@ function newAction(id) {
   if (type === "timer") return { type, mode: what, seconds: 300, id: newId() };
   if (type === "page") { const other = cfg.pages.findIndex((p, i) => !p.folder && i !== page); return { type, to: what ? "back" : (other < 0 ? firstMain() : other) + 1 }; }
   return { hotkey: { type, keys: "" }, text: { type, text: "" }, url: { type, url: "" }, command: { type, command: "" }, app: { type, app: "", name: "" },
-    multi: { type, actions: [], delay_ms: 50 }, alterna: { type, id: newId(), actions: [], otras: [], delay_ms: 50 }, volume: { type, app: "", name: "" }, counter: { type, step: 1, id: newId() }, chat: { type, channel: (cfg.twitch || {}).channel || "" } }[type] || { type };
+    multi: { type, actions: [], delay_ms: 50 }, alterna: { type, id: newId(), actions: [], otras: [], delay_ms: 50 }, volume: { type, app: "", name: "" }, counter: { type, step: 1, id: newId() }, chat: { type, channel: (cfg.twitch || {}).channel || (/^\w+$/.test(twitch.login || "") ? twitch.login : "") } }[type] || { type };
 }
 // Qué le falta a una acción para servir de algo («» si está completa).
 function missing(a) {
@@ -2216,7 +2216,7 @@ async function loadPc(what) {
 // El icono de un programa del ordenador («suena»: de los que tienen sonido o se han usado hace poco; si no, de los instalados). Lo da SDM Escritorio.
 const picUrl = (o, suena) => `/api/pc/icono?app=${encodeURIComponent(o.id)}&name=${encodeURIComponent(o.name || "")}${suena ? "&suena=1" : ""}`;
 function appPic(o, suena) {
-  const e = h("span", { class: "pic", "aria-hidden": "true" }, [...(o.name || o.id || "?")][0].toUpperCase());
+  const e = h("span", { class: "pic", "aria-hidden": "true" }, [...String(o.name || o.id || "?")][0].toUpperCase());
   if (agentOn && agentInfo.iconos) e.append(h("img", { alt: "", loading: "lazy", decoding: "async", onload: () => e.classList.add("hay"), onerror: x => x.target.remove(), src: picUrl(o, suena) }));
   return e;
 }
@@ -2776,7 +2776,7 @@ function movePage(i, to) {
   return main[to];
 }
 // Perfil automático: la página se muestra sola al usar ciertas apps del ordenador (como los perfiles de Elgato).
-const appName = id => (cfg.nombres_apps || {})[id] || id.replace(/\.(exe|desktop|app)$/i, "").split(/[\\/.]/).pop().replace(/[-_]+/g, " ").replace(/^obs(64)?\b/i, "OBS").replace(/^./, c => c.toUpperCase());
+const appName = id => (Object.hasOwn(cfg.nombres_apps || {}, id) && cfg.nombres_apps[id]) || id.replace(/\.(exe|desktop|app)$/i, "").split(/[\\/.]/).pop().replace(/[-_]+/g, " ").replace(/^obs(64)?\b/i, "OBS").replace(/^./, c => c.toUpperCase());
 function profileParts(p) {
   const list = p.perfil || [], pp = profilePick && profilePick.page === p ? profilePick : null, out = [h("h3", {}, "Se abre sola al usar")];
   for (const id of list) out.push(h("div", { class: "row" }, appPic({ id, name: appName(id) }, true), h("span", { class: "grow", title: id }, appName(id)),
@@ -2995,13 +2995,14 @@ const SECTIONS = {
       newer && !busy ? button("Actualizar", () => { api("POST", "/api/update", { action: "install" }); toast("Actualizando. La app se reinicia sola."); }, { cls: "btn primary" })
         : button("Buscar", () => { api("POST", "/api/update", { action: "check" }); toast("Buscando una versión nueva…"); }, { off: busy })));
     if (updInfo.state && !busy) out.push(warn(updInfo.state));
-    out.push(note("El móvil mira solo si hay versión nueva al enchufarlo y cada 6 horas. Enciende el wifi para eso y lo vuelve a apagar."), h("h3", {}, "Wifi para actualizarse"), ...wifiParts());
+    out.push(note("El móvil mira solo si hay versión nueva al enchufarlo y cada 6 horas. Enciende el wifi para eso y lo vuelve a apagar."),
+      ...(agentOn && agentInfo.build ? [h("div", { class: "row" }, h("span", { class: "grow" }, "SDM Escritorio en el ordenador", h("small", {}, "Se actualiza sola, con el móvil desenchufado.")), h("span", { class: "val" }, String(agentInfo.build)))] : []), h("h3", {}, "Wifi para actualizarse"), ...wifiParts());
     if (!wifiList && !wifiBusy) scanWifi();
     return out;
   } },
   copia: { n: "Copia de seguridad", ic: "save", draw() {
     const saved = copiesPart();
-    if (APP) return [...saved, h("h3", {}, "En un archivo"), ...onPc("Para guardar una copia donde quieras,")];
+    if (APP) return [...saved, h("h3", {}, "En un archivo"), ...onPc("Para guardarla en un archivo del ordenador,")];
     const restore = h("input", { type: "file", accept: "application/json,.json", style: "display:none", onchange: async e => {
       const f = e.target.files[0]; if (!f) return;
       try {

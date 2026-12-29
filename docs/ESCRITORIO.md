@@ -9,6 +9,7 @@ El móvil funciona solo, sin instalar nada. **SDM Escritorio** añade lo que el 
 - **Micrófono del ordenador**: silenciar/activar con una tecla.
 - **Volumen de cada programa**: bajar el juego sin tocar la música, arrastrando el dedo por su tecla. También hay una página que se
   llena sola con los que suenan. (En Mac, desde macOS 14.2: mira «Mac: el volumen de cada programa».)
+- **El icono de cada programa**, el mismo que tiene en el ordenador, en sus teclas y en las listas del editor.
 - **OBS aunque el firewall no deje**: si el móvil no llega a OBS, la app le lleva la conexión por dentro del ordenador.
 
 Consume muy poco: unos pocos MB, tanto en disco como en memoria, y 0 % de CPU en reposo (sin ventana ni motor web; Windows y macOS avisan
@@ -28,6 +29,11 @@ Descarga desde [la página de versiones](https://github.com/juangarant/StreamDec
 
 Al abrirla se instala sola, se abre al encender el ordenador y se conecta al móvil cuando lo enchufas.
 No hay que configurar nada.
+
+Queda como un icono junto al reloj: en color cuando el móvil está conectado y en gris cuando no. Al tocarlo salen *Abrir el
+editor*, *Buscar actualizaciones*, *Ver el registro* y *Salir de SDM*. En Windows, si no se ve, está en la flecha «^»: arrástralo
+de ahí a la barra para tenerlo siempre a la vista. Al abrir SDM otra vez a mano (menú Inicio, Aplicaciones…) con el móvil puesto,
+se abre el editor.
 
 Se actualiza sola cuando el móvil está desenchufado (o cuando quieras, desde el menú del icono → «Actualizar ahora»).
 Si una versión nueva no funcionase, vuelve sola a la anterior. En Mac, la app de Aplicaciones no cambia nunca: guarda la
@@ -78,7 +84,7 @@ a la misma salida. Los que no tocas suenan por su camino de siempre, y si cierra
   *Permitir*. No se graba ni se guarda nada; macOS llama así a recoger el sonido de otro programa.
 - Si pulsaste «No permitir»: *Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y del audio del
   sistema*, y activa *SDM*.
-- Si instalaste SDM antes de que existiera esto (compilación 46 o anterior), hay que **descargarlo otra vez** y ponerlo en
+- Si instalaste SDM antes de que existiera esto (versión 46 o anterior), hay que **descargarlo otra vez** y ponerlo en
   Aplicaciones en lugar del que tienes. La app antigua no puede pedir ese permiso, y no se cambia sola. Solo hace falta una vez.
 - Por sí solo cambia lo que **oyes tú**. Para que cambie también en el directo, mira el apartado siguiente.
 - Si el Mac se atasca un instante (un juego pesado, por ejemplo), macOS a veces deja de darle a SDM el sonido de un programa
@@ -106,12 +112,13 @@ En Windows y Linux no hace falta: OBS ya recoge el audio del escritorio con el v
 
 ## Pruebas
 
-Cada versión se prueba sola, antes de publicarse, en un Mac con Apple Silicon, un Windows y un Linux de verdad
-(`desktop/pruebas/`): instalar, conectar, abrir apps, sonido, micrófono, editor en Safari, ataques, consumo,
-actualizarse sola (también con una versión estropeada o una descarga manipulada) y desinstalar. Si algo falla en uno de los tres, no se publica.
+Cada versión se prueba sola, antes de publicarse, en un Mac con Apple Silicon, un Windows 11 y un Ubuntu 26.04 de verdad
+(`desktop/pruebas/`): instalar, conectar, abrir apps, sus iconos, sonido, micrófono, editor en Safari, ataques, consumo,
+actualizarse sola (también con una versión estropeada o una descarga manipulada) y desinstalar. También con OBS de verdad en los tres: las
+teclas de OBS, y que el volumen de cada programa llegue a lo que se emite y se graba. Si algo falla en uno de los tres, no se publica.
 
 ## Editor en localhost
 
 Con SDM Escritorio, «Abrir el editor» usa `http://localhost:7880`: la app pasa los datos al móvil por el
-cable y el navegador no muestra «No es seguro». Solo escucha en el propio ordenador. Sin la app, el editor
-sigue estando en `http://192.168.77.1`. El móvil solo atiende conexiones que vengan de la red del cable.
+cable y el navegador no muestra «No es seguro». Solo escucha en el propio ordenador. Desde el editor del móvil también se puede
+abrir allí («Abrirlo en el ordenador»). Sin la app, el editor sigue estando en `http://192.168.77.1`. El móvil solo atiende conexiones que vengan de la red del cable.

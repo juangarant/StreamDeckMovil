@@ -363,7 +363,8 @@ class MainActivity : Activity() {
         val a = action ?: k.action ?: return
         // Chat de Twitch: se abre en pantalla completa.
         if (a.optString("type") == "chat") {
-            if (phase == "down") main.post { Chat.show(this, a.optString("channel").ifEmpty { cfg().optJSONObject("twitch")?.optString("channel").orEmpty() }) }
+            if (phase == "down") main.post { Chat.show(this, a.optString("channel").ifEmpty { cfg().optJSONObject("twitch")?.optString("channel").orEmpty() }
+                .ifEmpty { Twitch.status().optString("login").takeIf { it.matches(Regex("\\w+")) }.orEmpty() }) }
             return
         }
         if (a.optString("type") == "summary") { if (phase == "down") main.post { Balance.show(this, summary) }; return }

@@ -76,9 +76,9 @@ pub fn shell(what: &str) -> Option<Vec<u8>> {
     use windows::Win32::Graphics::Gdi::{DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS};
     use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY};
     let _com = crate::system::Com::new();
-    unsafe {
-        let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(what), None).ok()?;
-        let bmp = item.GetImage(SIZE { cx: SIDE as i32, cy: SIDE as i32 }, SIIGBF_ICONONLY).ok()?;
+    let item: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(&HSTRING::from(what), None).ok()? };
+    let take = |side: usize| unsafe {
+        let bmp = item.GetImage(SIZE { cx: side as i32, cy: side as i32 }, SIIGBF_ICONONLY).ok()?;
         let mut b = BITMAP::default();
         GetObjectW(bmp.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut b as *mut _ as *mut _));
         let (w, h) = (b.bmWidth.clamp(0, 1024) as usize, b.bmHeight.unsigned_abs().min(1024) as usize);
@@ -92,7 +92,38 @@ pub fn shell(what: &str) -> Option<Vec<u8>> {
         let rows = GetDIBits(dc, bmp, 0, h as u32, Some(px.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
         ReleaseDC(None, dc);
         let _ = DeleteObject(bmp.into());
-        if rows as usize == h { pack(px, w, h, true) } else { None }
+        (rows as usize == h).then_some((px, w, h))
+    };
+    let (px, w, h) = take(SIDE)?;
+    let (px, w, h) = framed(&px, w, h).and_then(take).unwrap_or((px, w, h));
+    pack(px, w, h, true)
+}
+
+/// Un icono que solo existe en pequeño, Windows lo da en medio de un marco casi transparente. Entonces, a qué tamaño pedirlo.
+#[cfg(any(windows, test))]
+fn framed(px: &[u8], w: usize, h: usize) -> Option<usize> {
+    const EDGE: usize = 6;
+    if w < 96 || h < 96 || px.len() != w * h * 4 {
+        return None;
+    }
+    let seen = |x: usize, y: usize| px[(y * w + x) * 4 + 3];
+    let edge = |at: &dyn Fn(usize) -> u8| (0..EDGE).any(|i| at(i) > 0);
+    if !(edge(&|i| seen(w / 2, i)) && edge(&|i| seen(w / 2, h - 1 - i)) && edge(&|i| seen(i, h / 2)) && edge(&|i| seen(w - 1 - i, h / 2))) {
+        return None;
+    }
+    let (mut l, mut t, mut r, mut b) = (w, h, 0, 0);
+    for y in EDGE..h - EDGE {
+        for x in EDGE..w - EDGE {
+            if seen(x, y) > 24 {
+                (l, t, r, b) = (l.min(x), t.min(y), r.max(x + 1), b.max(y + 1));
+            }
+        }
+    }
+    match r.saturating_sub(l).max(b.saturating_sub(t)) {
+        1..=34 => Some(32),
+        35..=52 => Some(48),
+        53..=68 => Some(64),
+        _ => None,
     }
 }
 
@@ -266,6 +297,26 @@ mod tests {
         assert!(p(&[[0; 4], [0; 4]]).is_none() && pack(vec![1; 7], 1, 2, true).is_none() && pack(vec![], 0, 0, true).is_none());
         let big: Vec<u8> = (0..SIDE * SIDE).flat_map(|i| [(i % 251) as u8, (i / 200) as u8, 7, 255]).collect();
         assert_eq!(unpack(&pack(big.clone(), SIDE, SIDE, false).unwrap()), big);
+    }
+
+    /// Los de Windows que solo existen en pequeño, metidos en un marco: se piden a su tamaño. Los demás, y los que llenan su sitio, no.
+    #[test]
+    fn enmarcados() {
+        let draw = |ring: bool, side: usize| -> Vec<u8> {
+            (0..SIDE * SIDE)
+                .flat_map(|i| {
+                    let (x, y) = (i % SIDE, i / SIDE);
+                    let at = (SIDE - side) / 2;
+                    let inside = (at..at + side).contains(&x) && (at..at + side).contains(&y);
+                    let border = [x, y, SIDE - 1 - x, SIDE - 1 - y].iter().any(|d| (1..4).contains(d));
+                    [90, 90, 90, if inside { 255 } else if ring && border { 40 } else { 0 }]
+                })
+                .collect()
+        };
+        for (ring, side, want) in [(true, 32, Some(32)), (true, 44, Some(48)), (true, 64, Some(64)), (true, 170, None), (false, 32, None), (true, 0, None)] {
+            assert_eq!(framed(&draw(ring, side), SIDE, SIDE), want, "{ring} {side}");
+        }
+        assert!(framed(&[0; 32 * 32 * 4], 32, 32).is_none());
     }
 
     /// El del tema de Ubuntu antes que el del programa, los grandes antes que los pequeños, y nada que no sea una imagen.
