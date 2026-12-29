@@ -15,7 +15,7 @@ use objc2::{class, msg_send};
 use objc2_foundation::NSString;
 use std::collections::HashMap;
 use std::ffi::{c_void, CStr};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -207,8 +207,12 @@ impl Buffers {
 struct Gain {
     want: AtomicU32,
     now: AtomicU32,
-    /// Ha llegado algo que no es silencio.
-    heard: AtomicBool,
+    /// Cuántas veces ha llegado algo que no es silencio, y cuánto silencio va desde entonces.
+    loud: AtomicU32,
+    silence: AtomicU32,
+    /// Por dónde tiene que seguir el sonido, y cuántas veces se ha saltado un trozo: el Mac se ha atascado.
+    next: AtomicU64,
+    skips: AtomicU32,
     /// El original está callado: ahora suena esto.
     live: bool,
     left: usize,
@@ -227,9 +231,19 @@ struct Route {
     /// Desde cuándo está en pausa el programa, y si ya se ha parado esto.
     quiet: Option<Instant>,
     resting: bool,
+    /// Para saber si sigue llegando sonido (Route::listen): lo que se ha visto hasta ahora, desde cuándo suena sin cortes, y con
+    /// cuántos segundos de silencio se duda, ahora y la próxima vez.
+    loud: u32,
+    skips: u32,
+    since: Instant,
+    due: f64,
+    wait: f64,
+    doubt: bool,
+    /// Otro igual, que no suena, por si este se ha quedado mudo.
+    spare: Option<Box<Route>>,
 }
 
-unsafe extern "C" fn play(_: u32, _: *const c_void, input: *const Buffers, _: *const c_void, output: *mut Buffers, _: *const c_void, data: *mut c_void) -> i32 {
+unsafe extern "C" fn play(_: u32, _: *const c_void, input: *const Buffers, time: *const c_void, output: *mut Buffers, _: *const c_void, data: *mut c_void) -> i32 {
     let g = &*(data as *const Gain);
     let outs = Buffers::all(output);
     for o in outs {
@@ -241,8 +255,15 @@ unsafe extern "C" fn play(_: u32, _: *const c_void, input: *const Buffers, _: *c
     let Some(src) = Buffers::all(input).last().filter(|b| !b.data.is_null() && b.channels > 0) else { return 0 };
     let (n, frames) = (src.channels as usize, src.bytes as usize / 4 / src.channels as usize);
     let src = std::slice::from_raw_parts(src.data, frames * n);
-    if !g.heard.load(Relaxed) && src.iter().any(|s| s.abs() > 1e-6) {
-        g.heard.store(true, Relaxed);
+    if src.iter().any(|s| s.abs() > 1e-6) {
+        g.loud.fetch_add(1, Relaxed);
+        g.silence.store(0, Relaxed);
+    } else {
+        g.silence.fetch_add(frames as u32, Relaxed);
+    }
+    let at = *(time as *const f64); // lo primero de AudioTimeStamp: el momento, contado en muestras
+    if at > f64::from_bits(g.next.swap((at + frames as f64).to_bits(), Relaxed)) + 1.0 {
+        g.skips.fetch_add(1, Relaxed);
     }
     if !g.live {
         return 0;
@@ -331,8 +352,8 @@ impl Route {
             let uuid: Retained<AnyObject> = msg_send![&*desc, UUID];
             let uuid: Retained<NSString> = msg_send![&*uuid, UUIDString];
 
-            let gain = Gain { want: AtomicU32::new(vol.to_bits()), now: AtomicU32::new(vol.to_bits()), heard: AtomicBool::new(false), live, left: at(0), right: at(1) };
-            let mut r = Route { tap: 0, device: 0, run: None, gain: Arc::new(gain), procs: s.procs.clone(), out, rate: rate(out), born: Instant::now(), quiet: None, resting: false };
+            let gain = Gain { want: AtomicU32::new(vol.to_bits()), now: AtomicU32::new(vol.to_bits()), loud: AtomicU32::new(0), silence: AtomicU32::new(0), next: AtomicU64::new(f64::MAX.to_bits()), skips: AtomicU32::new(0), live, left: at(0), right: at(1) };
+            let mut r = Route { tap: 0, device: 0, run: None, gain: Arc::new(gain), procs: s.procs.clone(), out, rate: rate(out), born: Instant::now(), quiet: None, resting: false, loud: 0, skips: 0, since: Instant::now(), due: START, wait: SOON, doubt: false, spare: None };
             let e = (api.create_tap)(&*desc, &mut r.tap);
             if e != 0 || r.tap == 0 {
                 return Err(fail("recogerlo", e));
@@ -387,13 +408,64 @@ impl Route {
     }
 }
 
+/// Segundos de silencio con los que se duda: normalmente, con un programa que va a ratos y al empezar, que tarda algo en llegar.
+const SOON: f64 = 0.12;
+const LATE: f64 = 2.0;
+const START: f64 = 0.4;
+
 impl Route {
+    /// Mira si sigue llegando sonido, solo con los contadores. Cierto si hay que hacer uno de repuesto.
+    ///
+    /// Si el Mac se atasca un instante, macOS deja a veces de dar el sonido de un programa a quien ya lo recogía, para siempre y
+    /// sin avisar: llega silencio, igual que si el programa estuviera callado. A uno nuevo sí se lo da. Así que, si no llega nada,
+    /// se hace otro que no suena: el que oiga algo es el que vale. Si es el de siempre, no se ha notado nada.
+    fn listen(&mut self, id: &str, now: Instant) -> bool {
+        if self.quiet.is_some() {
+            return false;
+        }
+        let (loud, skips) = (self.gain.loud.load(Relaxed), self.gain.skips.load(Relaxed));
+        let silence = self.gain.silence.load(Relaxed) as f64 / self.rate.max(8000.0);
+        if loud != self.loud {
+            // Una llamada va a ratos: se espera cada vez más, para no hacer uno en cada silencio.
+            if self.spare.take().is_some() {
+                self.wait = (self.wait * 2.0).min(LATE);
+            }
+            (self.loud, self.due) = (loud, self.wait);
+        } else if let Some(new) = self.spare.take_if(|s| s.gain.loud.load(Relaxed) > 2) {
+            crate::log::line(&format!("volumen: el Mac había dejado de dar el sonido de {id}; arreglado"));
+            new.gain.want.store(self.gain.want.load(Relaxed), Relaxed);
+            *self = *new; // el mudo se suelta con el nuevo ya puesto: así no se oye ni un instante a su volumen de siempre
+            return false;
+        }
+        if silence > SOON {
+            self.since = now;
+        } else if now - self.since > Duration::from_secs(15) {
+            self.wait = SOON;
+        }
+        if skips != self.skips {
+            (self.skips, self.wait, self.due) = (skips, SOON, SOON);
+        }
+        if silence < self.due || self.spare.as_ref().is_some_and(|s| now - s.born < Duration::from_secs(1)) {
+            return false;
+        }
+        // El de repuesto también se puede quedar mudo: mientras no llegue nada se va cambiando, cada vez más de tarde en tarde.
+        self.gain.silence.store(0, Relaxed);
+        (self.due, self.doubt) = ((self.due * 2.0).clamp(0.5, 10.0), true);
+        true
+    }
+
     /// Con el programa en pausa no se tiene nada en marcha, o el Mac no se dormiría nunca. Al volver a sonar lo arranca macOS
     /// («tapautostart»), sin que se escape ni un instante a su volumen de antes. Falso si no se ha podido.
     fn rest(&mut self, on: bool, now: Instant) -> bool {
         if on {
-            (self.quiet, self.resting) = (None, false);
-        } else if !self.resting && now - *self.quiet.get_or_insert(now) > Duration::from_secs(3) {
+            if self.quiet.take().is_some() {
+                self.gain.silence.store(0, Relaxed);
+                (self.resting, self.due) = (false, START);
+            }
+            return true;
+        }
+        self.spare = None;
+        if !self.resting && now - *self.quiet.get_or_insert(now) > Duration::from_secs(3) {
             self.resting = true;
             return unsafe { AudioDeviceStop(self.device, self.run) == 0 && AudioDeviceStart(self.device, self.run) == 0 };
         }
@@ -561,7 +633,7 @@ fn keep() {
     let mut written = saved();
     let mut touched: Option<Instant> = None;
     let (mut allowed, mut asked) = (true, Instant::now());
-    let mut turn = 0;
+    let (mut turn, mut last) = (0, Instant::now());
     // Que macOS avise de lo que cambia, en vez de estar mirando.
     let mut watch = |id: u32, what: Address| {
         if !watched.contains(&(id, what.selector)) && unsafe { AudioObjectAddPropertyListener(id, &what, moved, std::ptr::null_mut()) } == 0 {
@@ -574,7 +646,11 @@ fn keep() {
     watch(SYSTEM, sys(b"prs#"));
     watch(SYSTEM, sys(b"dOut"));
     loop {
-        let levels = {
+        // Mientras suena alguno se mira a cada momento que siga llegando (Route::listen); todo lo demás, de vez en cuando.
+        let proving = !HEARD.load(Relaxed) && routes.values().any(|r| r.born.elapsed() < Duration::from_secs(3));
+        let every = Duration::from_millis(if proving { 50 } else if touched.is_some() || !idle.is_empty() { 500 } else { 2000 });
+        let look = if routes.values().any(|r| r.quiet.is_none()) { Duration::from_millis(40) } else { every };
+        let (levels, changed) = {
             let Ok(mut g) = STATE.lock() else { return };
             loop {
                 let Some(s) = g.as_ref() else { return };
@@ -588,25 +664,30 @@ fn keep() {
                     g = next;
                     continue;
                 }
-                let proving = !HEARD.load(Relaxed) && routes.values().any(|r| r.born.elapsed() < Duration::from_secs(3));
-                let wait = if proving { 50 } else if touched.is_some() || !idle.is_empty() { 500 } else { 2000 };
-                let Ok((next, late)) = CHANGED.wait_timeout(g, Duration::from_millis(wait)) else { return };
+                let Ok((next, late)) = CHANGED.wait_timeout(g, look.min(every.saturating_sub(last.elapsed()))) else { return };
                 g = next;
                 if late.timed_out() {
                     break;
                 }
             }
             let Some(s) = g.as_ref() else { return };
+            let changed = s.turn != turn;
             turn = s.turn;
-            s.levels.clone()
+            (s.levels.clone(), changed)
         };
-        for (id, r) in &routes {
+        let now = Instant::now();
+        let mut doubt = false;
+        for (id, r) in &mut routes {
             r.gain.want.store(levels.get(id).copied().unwrap_or(Level::FULL).gain().to_bits(), Relaxed);
-            if r.gain.heard.load(Relaxed) {
+            if r.gain.loud.load(Relaxed) > 0 {
                 HEARD.store(true, Relaxed);
             }
+            doubt |= r.listen(id, now);
         }
-        let now = Instant::now();
+        if !changed && !doubt && now - last < every {
+            continue;
+        }
+        last = now;
         // Mientras se arrastra el dedo no se escribe nada: solo cuando lleva un momento quieto.
         if levels != written {
             touched.get_or_insert(now);
@@ -650,25 +731,33 @@ fn keep() {
         let old = STATE.lock().ok().and_then(|g| Some(g.as_ref()?.failed.clone())).unwrap_or_default();
         for s in all.iter().filter(|_| allowed) {
             let Some(l) = levels.get(&s.app.id) else { continue };
-            if routes.contains_key(&s.app.id) {
+            // El que ya tiene el suyo solo necesita otro, de repuesto, si se duda de él.
+            let doubt = routes.get_mut(&s.app.id).map(|r| std::mem::take(&mut r.doubt));
+            if doubt == Some(false) {
                 continue;
             }
+            let spare = doubt.is_some();
             // Si no se ha podido, se vuelve a probar al rato, no sin parar.
             if let Some(o) = old.get(&s.app.id).filter(|o| now - o.0 < Duration::from_secs(5)) {
                 wrong.insert(s.app.id.clone(), o.clone());
                 continue;
             }
-            match s.device.or(main).ok_or_else(|| "el Mac no tiene por dónde sonar".to_string()).and_then(|d| Route::new(s, d, l.gain())) {
-                Ok(r) => {
-                    watch(r.out, sys(b"nsrt"));
-                    watch(r.device, sys(b"livn"));
-                    routes.insert(s.app.id.clone(), r);
-                }
+            match s.device.or(main).ok_or_else(|| "el Mac no tiene por dónde sonar".to_string()).and_then(|d| Route::new(s, d, if spare { 0.0 } else { l.gain() })) {
+                Ok(new) => match routes.get_mut(&s.app.id) {
+                    Some(r) => r.spare = Some(Box::new(new)),
+                    None => drop(routes.insert(s.app.id.clone(), new)),
+                },
                 Err(e) => {
                     crate::log::line(&format!("volumen: {e}"));
-                    wrong.insert(s.app.id.clone(), (now, e));
+                    if !spare {
+                        wrong.insert(s.app.id.clone(), (now, e));
+                    }
                 }
             }
+        }
+        for r in routes.values() {
+            watch(r.out, sys(b"nsrt"));
+            watch(r.device, sys(b"livn"));
         }
         if let Some(s) = STATE.lock().ok().as_mut().and_then(|g| g.as_mut()) {
             (s.done, s.failed) = (turn, wrong);

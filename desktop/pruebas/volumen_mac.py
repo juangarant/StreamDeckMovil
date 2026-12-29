@@ -36,8 +36,10 @@ def heard():
     try: t, a, b = map(float, level.read_text().split()); return (a, b) if time.time() - t < 1 else None
     except Exception: return None
 def sounds(a, b, limit=5): return until(lambda: (h := heard()) and abs(h[0] - a) < 0.05 and abs(h[1] - b) < 0.05 and h, limit)
-def loudest(since): time.sleep(0.6); return max([float(l.split()[2]) for l in (tmp / "Oido.txt").read_text().splitlines() if l.startswith("H ") and float(l.split()[1]) >= since] or [-1])
+def every20ms(since): return [float(l.split()[2]) for l in (tmp / "Oido.txt").read_text().splitlines()[:-1] if l.startswith("H ") and float(l.split()[1]) >= since]
+def loudest(since): time.sleep(0.6); return max(every20ms(since) or [-1])
 def pause(): sh("pkill", "-USR1", "-f", "tono 440"); return time.time()
+def hush(): sh("pkill", "-USR2", "-f", "tono 440"); return time.time()
 def awake(): return [l.strip() for l in sh("pmset", "-g", "assertions").stdout.splitlines() if "org.sdm.escritorio" in l]
 def cpu(): return max(float(l.split()[-1]) for l in sh("bash", "-c", "top -l 2 -s 4 -stats command,cpu | grep '^SDM '").stdout.splitlines()[1:])
 
@@ -79,6 +81,14 @@ try:
         pause(); check(sounds(0, 0), "en pausa", heard()); time.sleep(1); t = pause(); check(sounds(0.25, 0), "sigue tras una pausa corta", heard()); p = loudest(t); check(p < 0.35, "sin oírse de golpe", p)
         m.volume(B, 1); pause(); time.sleep(7); check(m.now().get(A, {}).get("vol") == 0.5, "en pausa, sigue en la lista"); check(not awake(), "y el Mac se puede dormir", awake()); c = cpu(); check(c < 1, "sin gastar nada", f"{c} %")
         t = pause(); check(sounds(0.25, 1), "sigue tras una pausa larga", heard()); p = loudest(t); check(p < 0.35, "sin oírse de golpe", p); time.sleep(1.5)
+
+        # Si un programa se atasca un instante, macOS deja a veces de dar su sonido, para siempre: SDM tiene que darse cuenta y arreglarlo.
+        cuts, peaks = [], []
+        for _ in range(8):
+            sh("pkill", "-STOP", "-f", "tono 440"); time.sleep(0.15); sh("pkill", "-CONT", "-f", "tono 440"); t = time.time(); time.sleep(2.2); l = every20ms(t); cuts.append(round(sum(v < 0.1 for v in l) * 0.02, 2)); peaks.append(max(l))
+        check(max(cuts) < 1 and sounds(0.25, 1), "si se atasca, vuelve enseguida", (cuts, heard())); check(max(peaks) < 0.35, "sin oírse de golpe", peaks); fixed = LOG.read_text().count("; arreglado"); check(fixed, "y no por casualidad", f"{fixed} veces")
+        # Callado, pero en marcha: SDM no sabe si es eso o que se ha quedado mudo. No se tiene que notar.
+        hush(); check(sounds(0, 1), "callado sin pausarse", heard()); time.sleep(6); t = hush(); check(sounds(0.25, 1), "vuelve a sonar", heard()); p = loudest(t); check(p < 0.35, "sin oírse de golpe", p); time.sleep(1.5)
 
         sh("pkill", "-9", "-x", "SDM"); check(sounds(1, 1), "si SDM se cae, todo se oye como siempre", heard()); m.close(); m = Movil(); check(sounds(0.25, 1), "al abrirlo otra vez, sigue bajo", heard())
         m.volume(A, 0.8); check(sounds(0.64, 1), "y se puede cambiar", heard()); time.sleep(1.5); m.close(); check(sounds(1, 1), "si SDM se cierra, vuelven a su sitio", heard()); m = Movil()

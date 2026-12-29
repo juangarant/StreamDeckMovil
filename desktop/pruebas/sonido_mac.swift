@@ -29,14 +29,15 @@ case "procesos": // qué procesos ve CoreAudio, y cuáles suenan
     }
 case "tono":
     let app = NSApplication.shared; app.setActivationPolicy(.accessory)
-    let engine = AVAudioEngine(), hz = Double(args[2])!, f = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!; var t = 0.0
+    let engine = AVAudioEngine(), hz = Double(args[2])!, f = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!; var t = 0.0, quiet = false
     let src = AVAudioSourceNode(format: f) { _, _, frames, list in
         let bufs = UnsafeMutableAudioBufferListPointer(list)
-        for i in 0..<Int(frames) { let v = Float(sin(t) * 0.2); t += 2 * .pi * hz / 48000; for b in bufs { b.mData!.assumingMemoryBound(to: Float.self)[i] = v } }
+        for i in 0..<Int(frames) { let v = quiet ? 0 : Float(sin(t) * 0.2); t += 2 * .pi * hz / 48000; for b in bufs { b.mData!.assumingMemoryBound(to: Float.self)[i] = v } }
         return noErr
     }
     engine.attach(src); engine.connect(src, to: engine.mainMixerNode, format: f); try! engine.start(); print("tocando", hz, engine.outputNode.outputFormat(forBus: 0)); fflush(stdout)
     signal(SIGUSR1, SIG_IGN); let s = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main); s.setEventHandler { if engine.isRunning { engine.pause() } else { try! engine.start() } }; s.resume() // pausa, y a seguir
+    signal(SIGUSR2, SIG_IGN); let q = DispatchSource.makeSignalSource(signal: SIGUSR2, queue: .main); q.setEventHandler { quiet.toggle() }; q.resume() // callado, pero en marcha
     app.run()
 case "oido": // apunta cada poco cuánto se oye de cada tono (1 = como lo tocan)
     let app = NSApplication.shared; app.setActivationPolicy(.accessory)
