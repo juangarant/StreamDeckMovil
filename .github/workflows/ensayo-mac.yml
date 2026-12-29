@@ -24,3 +24,4 @@ jobs:
           python3 .github/ensayo/volumen_mac.py /Applications/SDM.app navegadores
         env:
           GH_TOKEN: ${{ github.token }}
+# 2

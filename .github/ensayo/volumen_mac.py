@@ -7,7 +7,7 @@ los permisos a mano: solo en las máquinas de prueba.
 import base64, json, os, queue, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
 from pathlib import Path
 
-SDM = Path(sys.argv[1]).resolve(); tmp = Path(tempfile.mkdtemp()); LOG = Path.home() / "Library/Application Support/SDM/sdm.log"; TOOL = str(tmp / "sonido"); bad = 0
+A, B = "org.sdm.prueba.musica", "org.sdm.prueba.juego"; SDM = Path(sys.argv[1]).resolve(); tmp = Path(tempfile.mkdtemp()); LOG = Path.home() / "Library/Application Support/SDM/sdm.log"; TOOL = str(tmp / "sonido"); bad = 0
 def check(ok, what, extra=""):
     global bad; bad += not ok; print(("  ✓ " if ok else "  ✗ ") + what + (f"  [{extra}]" if extra != "" else ""), flush=True); return ok
 def until(f, limit=8):
@@ -30,9 +30,8 @@ def permit(service, client):
 
 print(sh("swiftc", "-O", str(Path(__file__).with_name("sonido_mac.swift")), "-o", TOOL).stderr[-2000:], end="")
 if not check("elegida 0" in sh(TOOL, "salida", "BlackHole").stdout, "hay por dónde sonar"): sys.exit(1)
-for n in ("oido", "musica", "juego"): permit("kTCCServiceMicrophone", "org.sdm.prueba." + n)  # el altavoz de mentira también es micrófono
+for n in ("org.sdm.prueba.oido", A, B, "com.google.Chrome", "com.google.Chrome.helper", "com.apple.Safari", "com.apple.WebKit.GPU"): permit("kTCCServiceMicrophone", n)  # el altavoz de mentira también es micrófono
 level = tmp / "nivel.txt"; app("Oido", "oido", str(level))(); musica = app("Musica", "tono", "440"); juego = app("Juego", "tono", "1000"); musica(); juego()
-A, B = "org.sdm.prueba.musica", "org.sdm.prueba.juego"
 def heard():
     try: t, a, b = map(float, level.read_text().split()); return (a, b) if time.time() - t < 1 else None
     except Exception: return None

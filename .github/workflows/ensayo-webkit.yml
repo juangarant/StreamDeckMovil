@@ -1,11 +1,15 @@
 name: Ensayo del clic en WebKit
 on:
   push:
-    paths: [.github/workflows/ensayo-webkit.yml, .github/ensayo/webkit.sh]
+    paths: [.github/workflows/ensayo-webkit.yml]
 permissions:
   contents: read
 jobs:
   webkit:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -16,6 +20,4 @@ jobs:
         working-directory: panel/pruebas/pc
       - run: for i in 1 2 3 4; do sudo env "PATH=$PATH" HOME=/root timeout -k 5 240 npx playwright install --with-deps webkit && exit 0; sudo pkill apt-get || true; sleep 3; done; exit 1
         working-directory: panel/pruebas/pc
-      - run: |
-          (sed '/^# Dos funciones con el mismo nombre/,$d' panel/pruebas/pc/pruebas.sh; cat .github/ensayo/webkit.sh) > panel/pruebas/pc/base.sh
-          sudo -E env -u XDG_RUNTIME_DIR "PATH=$PATH" HOME=/root NAVEGADORES=webkit SEGUNDOS=300 bash panel/pruebas/pc/base.sh
+      - run: for i in 1 2 3; do echo "VUELTA $i"; sudo -E env -u XDG_RUNTIME_DIR "PATH=$PATH" HOME=/root CHROME=1 NAVEGADORES=webkit bash panel/pruebas/pc/pruebas.sh || true; done
