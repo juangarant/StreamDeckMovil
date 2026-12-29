@@ -17,7 +17,8 @@ fn examine(id: &str, r: &mut Route) {
     let (l, now) = (r.gain.loud.load(Relaxed), Instant::now());
     if l != r.seen.0 { r.seen = (l, now); }
     let on: Vec<_> = r.procs.iter().map(|p| get::<u32>(*p, &sys(b"piro")).unwrap_or(9)).collect();
-    if r.examined || !on.contains(&1) || now - r.seen.1 < Duration::from_millis(400) { return; }
+    if !on.contains(&1) { r.seen.1 = now; }
+    if r.examined || now - r.seen.1 < Duration::from_millis(500) { return; }
     r.examined = true;
     let (ok, a) = alive(&r.gain, 150);
     note(&format!("MUDO {id}: hecho hace {} ms, callado hace {} ms. En total llamadas {} con sonido {} por la segunda {} · {a} {}", r.born.elapsed().as_millis(), r.seen.1.elapsed().as_millis(), r.gain.calls.load(Relaxed), l, r.gain.loud2.load(Relaxed), if ok { "YA SUENA" } else { "" }));
