@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         n: [macos-latest, macos-15]
-        vez: [1, 2]
+        vez: [1]
     runs-on: ${{ matrix.n }}
     timeout-minutes: 15
     steps:

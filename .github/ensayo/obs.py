@@ -3,6 +3,8 @@
 import sys, re
 from pathlib import Path
 V = Path("desktop/pruebas/volumen_mac.py").resolve(); __file__ = str(V)
+W = V.with_name("sonido_mac.swift"); t = W.read_text(); a = 'case "tono":\n    let app = NSApplication.shared; app.setActivationPolicy(.accessory)\n'; assert a in t
+W.write_text(t.replace(a, 'case "tono":\n    let app = NSApplication.shared; app.setActivationPolicy(.regular); let win = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false); win.title = "tono"; win.makeKeyAndOrderFront(nil)\n'))
 exec(V.read_text().split("extra = []\n")[0])
 photo_ = photo
 def photo(n):
@@ -58,30 +60,25 @@ w = until(link, 60); time.sleep(6); photo("obs")
 print("versión", {k: v for k, v in w.ask("GetVersion").items() if k in ("obsVersion", "obsWebSocketVersion", "platformDescription")}); print("clases", w.ask("GetInputKindList")); print("tiene", w.ask("GetInputList"), w.ask("GetSpecialInputs"))
 scene = w.ask("GetCurrentProgramScene")["currentProgramSceneName"]
 def make(name, kind="sck_audio_capture", **st): r = w.ask("CreateInput", sceneName=scene, inputName=name, inputKind=kind, inputSettings=st, sceneItemEnabled=True); print("crea", name, r, flush=True)
-make("fuente musica", type=1, application=A); print(w.ask("GetVersion").get("obsVersion")); show(w, "una fuente", 3); make("fuente juego", type=1, application=B)
-print("ajustes", w.ask("GetInputSettings", inputName="fuente musica")); show(w, "dos fuentes, nadie bajado", 4)
+def ins(n, st, **k): return w.ask("SetInputSettings", inputName=n, inputSettings=st, overlay=True)
+make("M", type=1, application=A); make("J", type=1, application=B); show(w, "dos fuentes, nadie bajado", 3)
 m = Movil(); until(lambda: A in m.now() and B in m.now())
-print(m.volume(A, 0.5)); show(w, "SDM baja la música"); print(m.mute(A)); show(w, "SDM silencia la música"); m.mute(A); w.ask("SetInputVolume", inputName="fuente musica", inputVolumeMul=0.3); show(w, "música bajada en los dos (0.25 y 0.3)")
-m.volume(B, 0.5); show(w, "SDM baja también el juego"); m.volume(A, 1); m.volume(B, 1); show(w, "SDM los devuelve")
-make("todo el escritorio", type=0); show(w, "con todo el escritorio"); m.volume(A, 0.5); show(w, "con todo el escritorio y la música bajada"); print("quita", w.ask("RemoveInput", inputName="todo el escritorio"))
-make("fuente SDM", type=1, application="org.sdm.escritorio"); show(w, "solo SDM"); w.ask("RemoveInput", inputName="fuente SDM"); m.volume(A, 1)
-# Cerrar y volver a abrir un programa; y una fuente hecha antes de abrirlo.
-sh("pkill", "-f", "tono 440"); time.sleep(3); show(w, "música cerrada"); musica(); show(w, "música abierta otra vez", 6)
-sh("pkill", "-f", "tono 1000"); time.sleep(2); w.ask("RemoveInput", inputName="fuente juego"); make("fuente juego 2", type=1, application=B); time.sleep(2); juego(); show(w, "la fuente estaba antes que el juego", 6)
-for n in ("fuente musica", "fuente juego 2"):
-    print("propiedad", n, w.ask("PressInputPropertiesButton", inputName=n, propertyName="reactivate_capture")); show(w, "tras «Reiniciar captura» en " + n, 3)
-    st = w.ask("GetInputSettings", inputName=n).get("inputSettings", {}); w.ask("SetInputSettings", inputName=n, inputSettings={**st, "application": "org.nadie"}, overlay=True); time.sleep(1); print(w.ask("SetInputSettings", inputName=n, inputSettings=st, overlay=True)); show(w, "tras cambiar y devolver los ajustes de " + n, 3)
-# Navegadores
-sh("pkill", "-f", "tono"); d = tmp / "web"; d.mkdir(); (d / "tono.html").write_text("""<title>tono</title><button onclick="go()">x</button><script>function go(){const c=new AudioContext(),o=c.createOscillator(),g=c.createGain();o.frequency.value=440;g.gain.value=.2;o.connect(g).connect(c.destination);o.start()} if(location.search)go()</script>""")
-subprocess.Popen([sys.executable, "-m", "http.server", "4446", "-d", str(d)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); sh("sudo", "xattr", "-dr", "com.apple.quarantine", "/Applications/Google Chrome.app")
-make("fuente chrome", type=1, application="com.google.Chrome"); make("fuente safari", type=1, application="com.apple.Safari")
-sh("open", "-na", "Google Chrome", "--args", f"--user-data-dir={tmp}/chrome", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--autoplay-policy=no-user-gesture-required", "http://127.0.0.1:4446/tono.html?ya")
-until(lambda: "com.google.chrome" in m.now(), 25); show(w, "Chrome, fuente hecha antes", 3); make("fuente chrome 2", type=1, application="com.google.Chrome"); show(w, "Chrome, fuente hecha después", 3); print(m.volume("com.google.chrome", 0.5)); show(w, "Chrome bajado"); photo("chrome"); sh("pkill", "-f", "Google Chrome")
-sh("sudo", "safaridriver", "--enable"); subprocess.Popen(["safaridriver", "-p", "4447"]); time.sleep(2)
-def wd(p, b): return json.loads(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:4447/session" + p, json.dumps(b).encode(), {"Content-Type": "application/json"}), timeout=60).read())["value"]
-try:
-    sid = "/" + wd("", {"capabilities": {}})["sessionId"]; wd(sid + "/url", {"url": "http://127.0.0.1:4446/tono.html"}); e = wd(sid + "/element", {"using": "css selector", "value": "button"}); wd(sid + "/element/" + list(e.values())[0] + "/click", {"id": "1"})
-    until(lambda: "com.apple.safari" in m.now(), 15); show(w, "Safari, fuente hecha antes", 3); make("fuente safari 2", type=1, application="com.apple.Safari"); show(w, "Safari, fuente hecha después", 3); print(m.volume("com.apple.safari", 0.5)); show(w, "Safari bajado")
-except Exception as x: print("Safari", repr(x), getattr(x, "read", bytes)()[:300])
-apps = w.ask("GetInputPropertiesListPropertyItems", inputName="fuente musica", propertyName="application"); print("RESUMEN ofrece", [(i["itemName"], i["itemValue"]) for i in apps.get("propertyItems", [])], apps.get("error"))
+m.volume(A, 0.5); show(w, "SDM baja la música"); m.mute(A); show(w, "SDM silencia la música"); m.mute(A)
+w.ask("SetInputVolume", inputName="M", inputVolumeMul=0.3); show(w, "bajada en los dos (0.25 y 0.3)"); w.ask("SetInputVolume", inputName="M", inputVolumeMul=1)
+make("todo", type=0); show(w, "con todo el escritorio y la música bajada"); w.ask("SetInputMute", inputName="todo", inputMuted=True); show(w, "todo, silenciado")
+lost = 0
+for k in range(12):
+    m.volume(A, 0.5 if k % 2 else 1); time.sleep(1.2); n = w.now(); lost += n["M"][1] < 0.9 or n["J"][1] < 0.9
+print("RESUMEN subiendo y bajando 12 veces, se pierde", lost); show(w, "después")
+sh("pkill", "-f", "tono 440"); show(w, "música cerrada", 3); musica(); show(w, "música abierta otra vez", 5)
+print(w.ask("PressInputPropertiesButton", inputName="M", propertyName="reactivate_capture")); show(w, "tras «Reiniciar captura»", 2)
+sh("pkill", "-f", "tono 440"); time.sleep(2); musica(); time.sleep(3); print(ins("M", {"application": "org.nadie"})); time.sleep(0.5); ins("M", {"application": A}); show(w, "tras cambiar el programa y devolverlo", 2)
+sh("pkill", "-f", "tono 440"); time.sleep(2); musica(); time.sleep(3); ins("M", {"application": A}); show(w, "tras ponerle los mismos ajustes", 2)
+ins("M", {"application": "org.nadie"}); time.sleep(1); ins("M", {"application": A}); show(w, "y cambiándolos", 2)
+r = w.ask("RemoveInput", inputName="M"); time.sleep(0.5); make("M", type=1, application=A); show(w, "quitada y hecha otra vez", 2)
+sh("pkill", "-f", "tono 1000"); time.sleep(1); make("J2", type=1, application=B); time.sleep(2); juego(); show(w, "J2 estaba antes que el juego", 5); print(w.ask("PressInputPropertiesButton", inputName="J2", propertyName="reactivate_capture")); show(w, "J2 tras «Reiniciar captura»", 2)
+ins("J2", {"application": "org.nadie"}); time.sleep(0.5); ins("J2", {"application": B}); show(w, "J2 cambiando y devolviendo", 2); show(w, "a los 10 s", 10)
+# Minúsculas: SDM guarda así los nombres.
+make("m", type=1, application="ORG.SDM.PRUEBA.MUSICA"); show(w, "con otras mayúsculas", 3)
+print("escena", w.ask("CreateScene", sceneName="Otra"), w.ask("CreateSceneItem", sceneName="Otra", sourceName="M"), w.ask("SetCurrentProgramScene", sceneName="Otra")); show(w, "en otra escena, solo M", 2)
 photo("fin"); logs = sorted((HOME / "logs").glob("*")); print(logs[-1].read_text()[-6000:] if logs else "sin registro"); print("FIN DEL ENSAYO", flush=True); os._exit(0)
