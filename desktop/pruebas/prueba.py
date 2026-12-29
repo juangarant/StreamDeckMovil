@@ -117,6 +117,19 @@ class Phone:
         return None, None
 
 
+def marco():
+    """En Windows, qué hay delante: su clase, su título y, si es un marco de la Tienda, el programa de dentro."""
+    import ctypes as C
+    from ctypes import wintypes as W
+    u, k = C.windll.user32, C.windll.kernel32; u.GetForegroundWindow.restype = u.FindWindowExW.restype = W.HWND; u.FindWindowExW.argtypes = [W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR]; k.OpenProcess.restype = W.HANDLE
+    def quien(h):
+        pid = W.DWORD(); u.GetWindowThreadProcessId(W.HWND(h), C.byref(pid)); p = k.OpenProcess(0x1000, False, pid); b = C.create_unicode_buffer(600); n = W.DWORD(600); k.QueryFullProcessImageNameW(W.HANDLE(p), 0, b, C.byref(n)); k.CloseHandle(W.HANDLE(p)); return b.value.split("\\")[-1]
+    h = u.GetForegroundWindow()
+    if not h: return "nada"
+    c, t = C.create_unicode_buffer(200), C.create_unicode_buffer(200); u.GetClassNameW(W.HWND(h), c, 200); u.GetWindowTextW(W.HWND(h), t, 200); d = u.FindWindowExW(h, None, "Windows.UI.Core.CoreWindow", None)
+    return f"{quien(h)} {c.value} «{t.value}»" + (f" · dentro, {quien(d)}" if d else "")
+
+
 def type_key():
     """Pulsa una «x», como la persona que está escribiendo en otra ventana."""
     import ctypes as C
@@ -243,7 +256,10 @@ if SYS != "linux":
         check(not lost, "24 cambios seguidos de una app a otra: avisa de todos", lost)
     if SYS == "windows":  # las de la Tienda salen dentro de un marco, que al principio está vacío
         t = time.perf_counter(); os.startfile("ms-settings:"); at, m = ph.wait_active(t, lambda m: m["app"] == "systemsettings", 25)
-        check(at is not None, "avisa de las apps de la Tienda, que aparecen después que su marco (ms)", f"{(at - t) * 1000:.0f}" if at else since(t))
+        if at is None and "SystemSettings" not in marco():  # hay máquinas en las que «Configuración» no llega a abrirse: vale cualquier otra de la Tienda
+            print("  · «Configuración» no se ha abierto aquí:", marco(), "·", sh("tasklist", "/FI", "IMAGENAME eq SystemSettings.exe", "/NH").strip()); sh("taskkill", "/F", "/IM", "CalculatorApp.exe"); time.sleep(1.5)
+            t = time.perf_counter(); os.startfile("calculator:"); at, m = ph.wait_active(t, lambda m: m["app"] == "calculatorapp", 25)
+        check(at is not None, "avisa de las apps de la Tienda, que aparecen después que su marco (ms)", f"{(at - t) * 1000:.0f} · {m['name']}" if at else (since(t), marco()))
         sh("taskkill", "/F", "/IM", "SystemSettings.exe"); time.sleep(1)
     # Lo normal es estar escribiendo en otra ventana. Entonces Windows deja detrás lo que abre un programa que está en segundo plano.
     for what, ask, app in (("una aplicación", dict(t="open", app=names[pick[1]]), None), ("una carpeta", dict(t="folder", path="C:\\Windows" if SYS == "windows" else "/Applications"), "explorer finder"),
@@ -405,7 +421,7 @@ if os.environ.get("SDM_RAPIDA"): mem = usage(p)[1]  # el gasto se mide en otra p
 else:
     print("— Gasto en reposo")
     time.sleep(22); c0, _ = usage(p); time.sleep(15); c1, mem = usage(p)
-    measure("procesador en reposo, conectada (%)", f"{(c1 - c0) / 15 * 100:.2f}", 0.7); measure("memoria propia (MB)", f"{mem:.0f}", 90 if SYS == "mac" else 40)
+    measure("procesador en reposo, conectada (%)", f"{(c1 - c0) / 15 * 100:.2f}", 0.7); measure("memoria propia (MB)", f"{mem:.0f}", 90 if SYS == "mac" else 60 if SLOW else 40)  # traducida, ocupa más
     if SYS == "mac":
         b0, _ = usage(boss := int(sh("ps", "-o", "ppid=", "-p", str(p)))); time.sleep(5); b1, bm = usage(boss)
         measure("la app que espera al programa: procesador (%)", f"{(b1 - b0) / 5 * 100:.2f}", 0.2); measure("y memoria, contando la compartida con el sistema (MB)", f"{bm:.0f}", 60)

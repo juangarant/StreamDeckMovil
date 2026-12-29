@@ -232,7 +232,6 @@ main { flex: 1; min-height: 0; position: relative; }
 .pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; }
 .pic.hay { background: none; color: transparent; } .pic.hay img { opacity: 1; }
 .chip .pic { width: 24px; height: 24px; margin-left: -5px; border-radius: 6px; font-size: 12px; background: var(--line); } .chip .pic.hay { background: none; }
-.icons button .pic { width: 26px; height: 26px; }
 .applist { margin-top: 8px; }
 .key.sola { cursor: default; }
 .val { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -315,7 +314,7 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
 .icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 6px; }
 .icons button { position: relative; aspect-ratio: 1; border-radius: 12px; background: var(--card2); display: grid; place-items: center; font-size: 23px; line-height: 1; }
 .icons button:hover { background: var(--line); }
-.icons .i { width: 24px; height: 24px; } .icons img { width: 74%; height: 74%; object-fit: contain; }
+.icons .i { width: 24px; height: 24px; } .icons img { width: 74%; height: 74%; object-fit: contain; } .icons .pic { width: 74%; height: 74%; } .icons .pic img { width: 100%; height: 100%; }
 .icons .sel { background: var(--fill) !important; color: #fff; }
 .icons .mi { position: relative; } .icons .mi > button:first-child { width: 100%; background: #2a3040; } /* oscuro: suelen ser blancos */
 .icons .mi .del { position: absolute; top: -5px; right: -5px; width: 24px; height: 24px; aspect-ratio: auto; border-radius: 50%; background: var(--line); } .icons .del .i { width: 13px; height: 13px; }
@@ -341,6 +340,7 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
 .fondos { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 9px; margin-top: 14px; }
 .fondos > * { position: relative; aspect-ratio: 851 / 393; border-radius: 10px; cursor: pointer; } .fondos > * > button:first-child { width: 100%; height: 100%; border-radius: inherit; }
 .fondos .new { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; background: var(--card2); font-size: 13px; font-weight: 600; } .fondos .new .i { width: 18px; height: 18px; }
+.fondos [data-fondo=liso] { color: #b4bdcb; font-size: 13px; font-weight: 600; } /* el panel es oscuro siempre */
 .fondos input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .fondos .del { position: absolute; top: -6px; right: -6px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--line); } .fondos .del .i { width: 13px; height: 13px; }
 .modos { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 8px; }
@@ -2121,7 +2121,7 @@ function backView() {
   const root = cfg.pages[rootOf(page)], many = cfg.pages.filter(p => !p.folder).length > 1, here = many && (onlyHere ?? !!root.fondo), now = (here || root.fondo ? root.fondo : (cfg.aspecto || {}).fondo) || null, fotos = cfg.fotos || {};
   const moving = !!now && now.mueve === true, walk = (f, on) => { const { mueve, ...r } = f; return on && canMove(r) ? { ...r, mueve: true } : r; };
   const put = (f, tag, on = moving) => dress(a => { const g = f && tidyBack(clone(walk(f, on)), cfg.fotos); /* igual que quedará al volver a leerlo */ if (here) { if (g) root.fondo = g; else delete root.fondo; } else { for (const p of cfg.pages) delete p.fondo; a.fondo = g || ""; } }, tag);
-  const sw = (f, on, name) => h("button", { class: on ? "sel" : "", title: name, "aria-label": "Fondo " + name, "data-fondo": f.id || f.obra || f.foto, style: `background:${backCss(f, true)}`, onclick: () => put(f.id === "liso" && !here ? null : f) });
+  const sw = (f, on, name) => h("button", { class: on ? "sel" : "", title: name, "aria-label": "Fondo " + name, "data-fondo": f.id || f.obra || f.foto, style: `background:${backCss(f, true)}`, onclick: () => put(f.id === "liso" && !here ? null : f) }, f.id === "liso" ? name : null);
   const file = h("input", { type: "file", id: "f-foto", accept: "image/*", "aria-label": "Elegir una foto", onchange: e => { const f = e.target.files[0]; if (f) untilPainted(readImage(f).then(img => { if (!img) return toast("Ese archivo no es una imagen que se pueda usar"); raw = { img, id: "", at: img.width / img.height > 851 / 393 ? .5 : .35 }; cropPhoto(put); })); } });
   const flat = { id: "liso", c: [BG], b: BG }, own = now && now.id === "color", liso = here ? !!now && now.id === "liso" : !now;
   const out = [many ? h("div", { class: "seg", role: "tablist" }, [[false, "Todas las páginas"], [true, `Solo «${root.name || "esta"}»`]].map(([v, n]) => h("button", { class: here === v ? "sel" : "", role: "tab", "aria-selected": String(here === v), onclick: () => { onlyHere = v; drawLook(true); } }, n))) : null,
@@ -2996,7 +2996,7 @@ const SECTIONS = {
         : button("Buscar", () => { api("POST", "/api/update", { action: "check" }); toast("Buscando una versión nueva…"); }, { off: busy })));
     if (updInfo.state && !busy) out.push(warn(updInfo.state));
     out.push(note("El móvil mira solo si hay versión nueva al enchufarlo y cada 6 horas. Enciende el wifi para eso y lo vuelve a apagar."),
-      ...(agentOn && agentInfo.build ? [h("div", { class: "row" }, h("span", { class: "grow" }, "SDM Escritorio en el ordenador", h("small", {}, "Se actualiza sola, con el móvil desenchufado.")), h("span", { class: "val" }, String(agentInfo.build)))] : []), h("h3", {}, "Wifi para actualizarse"), ...wifiParts());
+      ...(agentOn && agentInfo.build ? [h("h3", {}, "En el ordenador"), h("div", { class: "row" }, h("span", { class: "grow" }, "SDM Escritorio", h("small", {}, "Se actualiza sola, con el móvil desenchufado.")), h("span", { class: "val" }, String(agentInfo.build)))] : []), h("h3", {}, "Wifi para actualizarse"), ...wifiParts());
     if (!wifiList && !wifiBusy) scanWifi();
     return out;
   } },

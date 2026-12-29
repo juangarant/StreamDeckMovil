@@ -324,10 +324,13 @@ fn message(title: &str, text: &str) {
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
     use windows::Win32::UI::Controls::{TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TASKDIALOG_BUTTON, TASKDIALOG_NOTIFICATIONS, TDF_ALLOW_DIALOG_CANCELLATION, TDN_CREATED};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT};
     use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, SetForegroundWindow, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND};
     type Show = unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut BOOL) -> HRESULT;
     unsafe extern "system" fn ready(window: HWND, what: TASKDIALOG_NOTIFICATIONS, _: WPARAM, _: LPARAM, _: isize) -> HRESULT {
         if what == TDN_CREATED {
+            // La acaban de abrir, pero este proceso es otro (la copia instalada) y Windows lo dejaría detrás: como en `shell_open`.
+            SendInput(&[INPUT::default()], std::mem::size_of::<INPUT>() as i32);
             let _ = SetForegroundWindow(window);
         }
         HRESULT(0)

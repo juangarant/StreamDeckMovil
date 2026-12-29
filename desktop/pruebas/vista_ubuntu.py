@@ -15,6 +15,16 @@ for e in ("ubuntu-appindicators@ubuntu.com", "appindicatorsupport@rgcjonas.gmail
 os.environ["WAYLAND_DISPLAY"] = "wayland-0"; sh("pkill", "-x", "sdm-escritorio"); time.sleep(0.5); start(); ph.accept(30); ph.send(t="watch", on=True); time.sleep(12)
 MENU = "const k = Object.keys(Main.panel.statusArea).find(x => /appindicator/i.test(x)), m = k && Main.panel.statusArea[k].menu;"
 print("barra:", js("Object.keys(Main.panel.statusArea)")); foto("u-conectado")
-js("(() => { " + MENU + " if (m) m.open(); return k || ''; })()"); time.sleep(1.5); foto("u-menu")
-print(js("(() => { " + MENU + " const i = m && m._getMenuItems().find(x => x.label && /Buscar/.test(x.label.text)); if (i) i.activate(imports.gi.Clutter.get_current_event()); if (m) m.close(); return i ? i.label.text : 'no está'; })()"))
-time.sleep(4); print("avisos:", js("Main.messageTray.getSources().map(s => s.title + ': ' + s.notifications.map(n => n.title).join()).join(' | ')")); foto("u-aviso"); shell.terminate(); sh("pkill", "-x", "sdm-escritorio"); os._exit(0)
+RATON = "const { Clutter } = imports.gi, b = global.stage.get_context?.().get_backend?.() ?? Clutter.get_default_backend(); globalThis._raton ??= b.get_default_seat().create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);"
+def toca(actor):
+    """Un clic de verdad en el medio de algo de la pantalla."""
+    ok = js("(() => { " + MENU + RATON + " const a = " + actor + "; if (!a) return false; const [x, y] = a.get_transformed_position(), [w, h] = a.get_transformed_size(); globalThis._raton.notify_absolute_motion(0, x + w / 2, y + h / 2); return true; })()"); time.sleep(0.3)
+    for s in ("PRESSED", "RELEASED"): js("(() => { const { Clutter } = imports.gi; globalThis._raton.notify_button(0, Clutter.BUTTON_PRIMARY, Clutter.ButtonState." + s + "); return 1; })()"); time.sleep(0.08)
+    return ok
+# Los avisos de la propia máquina de pruebas se pondrían delante del nuestro.
+js("Main.messageTray.getSources().forEach(s => s.destroy()); 1")
+print("toca el icono:", toca("Main.panel.statusArea[k]")); time.sleep(1.5); foto("u-menu")
+print("toca «Buscar actualizaciones»:", toca("m._getMenuItems().find(x => x.label && /Buscar/.test(x.label.text))")); time.sleep(0.5); js("global.stage && globalThis._raton.notify_absolute_motion(0, 300, 500); 1")
+salen = lambda: js("Main.messageTray.getSources().flatMap(s => s.notifications.map(n => s.title + ': ' + n.title))")
+ok = wait(lambda: "SDM" in (js("Main.messageTray._banner?.notification?.title ?? ''") or ""), 15); time.sleep(1); print("  ✓" if ok else "  ✗", "el aviso sale en la pantalla:", salen(), js("Main.messageTray._banner?.notification?.title ?? null")); foto("u-aviso")
+print("\n".join(logtext().splitlines()[-6:])); shell.terminate(); sh("pkill", "-x", "sdm-escritorio"); os._exit(0 if ok else 1)

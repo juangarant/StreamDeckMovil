@@ -770,6 +770,7 @@ mod imp {
         use zbus::{blocking::Connection, zvariant::Value};
         static BUS: Mutex<Option<Connection>> = Mutex::new(None);
         let Ok(mut bus) = BUS.lock() else { return };
+        let mut why = String::new();
         for _ in 0..2 {
             if bus.is_none() {
                 *bus = zbus::blocking::connection::Builder::session().and_then(|b| b.method_timeout(Duration::from_secs(5)).build()).ok();
@@ -779,9 +780,14 @@ mod imp {
             let what = ("SDM Escritorio", 0u32, "sdm-escritorio", title, text, Vec::<&str>::new(), about, -1i32);
             match c.call_method(Some("org.freedesktop.Notifications"), "/org/freedesktop/Notifications", Some("org.freedesktop.Notifications"), "Notify", &what) {
                 Ok(_) => return,
-                Err(_) => *bus = None, // quizá la sesión es otra: se vuelve a conectar una vez
+                Err(e) => {
+                    // Quizá la sesión es otra: se vuelve a conectar una vez.
+                    *bus = None;
+                    why = e.to_string();
+                }
             }
         }
+        crate::log::line(&format!("El escritorio no ha enseñado el aviso: {why}"));
     }
 
     /// ksni quiere ARGB (orden de red); los píxeles están en RGBA.
