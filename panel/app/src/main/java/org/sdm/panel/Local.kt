@@ -49,6 +49,9 @@ class Local(private val ctx: Context) {
                 (if (a.optJSONObject("mantener") != null || a.optString("type") == "timer") 2 else 0)
         }
 
+        /** Las de OBS que salen bien sin que se note en la tecla: el panel les pone un «✓». Las demás ya lo enseñan (grabar, silenciar, un clip…). */
+        fun silent(a: JSONObject): Boolean = a.optString("type") == "obs" && a.optString("request") in setOf("SaveReplayBuffer", "SaveScreenshot", "CreateRecordChapter", "SplitRecordFile")
+
         /** Para «Varias», doble toque y mantener: pulsar y soltar. Ahí nadie levanta el dedo, y se quedaría pulsada. */
         fun tap(a: JSONObject): JSONObject = if (!a.optBoolean("hold") && !a.optBoolean("ptt")) a
             else JSONObject(a.toString()).apply { remove("hold"); remove("ptt") }

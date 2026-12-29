@@ -80,6 +80,7 @@ try:
         r = ask(t="output", outs=[]); check(r.get("name") == "Cascos" and until(lambda: "Default Sink: cascos" in pactl("info")), "cambia de salida", r); check(heard("Cascos"), "y la tecla se entera", said[-3:]); send(t="follow", volumes=[{"app": A, "name": "Mi música"}])
         for on in True, False: r = ask(t="mic"); check(r.get("muted") is on and until(lambda: f"Mute: {'yes' if on else 'no'}" in pactl("get-source-mute", "nada.monitor")), f"micrófono {'silenciado' if on else 'abierto'}", r)
         n_ = sum("volumes" not in ask(t="volumes") for _ in range(600)); check(n_ == 0, "600 preguntas seguidas, ninguna sin respuesta", n_)
+    r = [ask(t="icon", app=x, name=l[x]["name"], sound=True) for x in (A, B)]; check(all("error" in x or x.get("png", "").startswith("iVBOR") for x in r) and (SYS != "windows" or "png" in r[0]), "su icono, si lo tiene", [list(x)[1:] for x in r])
     r = ask(t="volume", app="no-existe", name="Spotify", vol=0.5); check("«Spotify» no está sonando" in r.get("error", ""), "si no está sonando, lo dice", r)
     for p in open_[2:] if SYS == "linux" else [pa]: 
         if p.args[0].endswith("musica") or p is pa: p.kill(); p.wait()

@@ -257,6 +257,8 @@ class DeckView(ctx: Context) : View(ctx) {
         /** Enseña lo que suena en el ordenador. */
         val song = PcData.opOf(k.action) == "song"
         val slider = obs != null && obs.optString("request") == "VolumeSlider" || k.action?.optString("type") == "volume"
+        /** De una página de volúmenes: lleva el icono del programa, cuánto y su nombre. */
+        val fader = slider && d.pages.getOrNull(id.substringBefore(':').toInt())?.volumes == true
         val tint = d.skin.tint(k.color, k.textColor, base)
         val fill = tint.fill
         /** Su color, a oscuras (la base), con más luz (encendida) y con mucha (pulsada). */
@@ -352,7 +354,7 @@ class DeckView(ctx: Context) : View(ctx) {
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        super.onSizeChanged(w, h, ow, oh); molds.clear(); tabsReady = false; fitScreen()
+        super.onSizeChanged(w, h, ow, oh); molds.clear(); tabsReady = false; card = null; fitScreen()
         postDelayed({ for (i in 0..3) { bold[i]; plain[i]; tagLetter[i]; numLetter[i] } }, 1200) // todas las letras, ya preparadas: que ninguna página se atasque la primera vez
     }
 
@@ -527,50 +529,163 @@ class DeckView(ctx: Context) : View(ctx) {
     override fun onDraw(canvas: Canvas) {
         animating = false; animSlow = false; drifting = false
         if (sleeping) { drawSleep(canvas); return }
+        val now = SystemClock.uptimeMillis()
+        pickCard(now)
         drawAll(canvas)
         drawHole(canvas)
-        drawAlert(canvas)
-        drawOffer(canvas)
-        drawArrival(canvas)
+        drawPulse(canvas, now)
+        drawCard(canvas, now)
         if (animating) postInvalidateOnAnimation() else if (animSlow) postInvalidateDelayed(33) else if (drifting) postInvalidateDelayed(41)
     }
 
-    /** Quién acaba de llegar al directo: una tarjeta arriba, unos segundos. No tapa los toques. */
+    // ---------------------------------------------------------------- avisos
+
+    /**
+     * Todo lo que el panel tiene que decir sale en el mismo sitio y con la misma forma: una tarjeta arriba, de una en una. Va sobre la
+     * barra, que le hace sitio, y de las teclas solo roza el filo. [kind]: «mal», «bien», «alerta», «oferta» o el de una [Llegada].
+     */
+    private class Card(val kind: String, val title: String, val text: String = "", val button: String = "", /** El detalle, seguido y no debajo. */ val line: Boolean = false, var until: Long = 0)
+    private var card: Card? = null
+    private var cardAt = 0L
+    private val cardBox = RectF()
+    private var cardTitle: Fit? = null
+    private var cardText: Fit? = null
+
+    /** Lo que toca enseñar. Manda lo más urgente: algo va mal en el directo, qué ha pasado con la tecla que se ha tocado, quién llega y lo que se ofrece. */
+    private fun pickCard(now: Long) {
+        val c = alarm?.takeIf { now < it.until } ?: note?.takeIf { now < it.until } ?: arrivals.now(now)?.let { t -> if (t !== came) { came = t; cameCard = Card(t.kind, t.title, t.text, line = true) }; cameCard } ?: offered?.takeIf { now < it.until }
+        if (c === card) return
+        if (c != null && c === cameCard) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        card = c; cardAt = now
+        if (c == null) cardBox.setEmpty() else placeCard(c)
+    }
+
+    /** Lo que ha pasado con la última tecla: «mal» o «bien». La primera frase va en grande y el resto, debajo. */
+    private var note: Card? = null
+    fun say(kind: String, what: String) {
+        val now = SystemClock.uptimeMillis()
+        val cut = Regex("(?<=.{7}[^«]{0,60})(: |\\. )").find(what)?.takeIf { m -> what.substring(0, m.range.first).let { h -> h.count { it == '«' } == h.count { it == '»' } } }
+        val title = (if (cut == null) what else what.substring(0, cut.range.first)).trimEnd('.').replaceFirstChar { it.uppercase() }
+        val text = if (cut == null) "" else what.substring(cut.range.last + 1).trimEnd('.').replaceFirstChar { it.uppercase() }
+        val until = now + if (kind == "bien") 2600L else (3000L + 45L * what.length).coerceAtMost(8000L)
+        val was = note
+        // La misma otra vez (al arrastrar el dedo, por ejemplo): sigue ahí, sin volver a entrar.
+        if (was != null && was.title == title && was.text == text && now < was.until) was.until = until
+        else { note = Card(kind, title, text, until = until); if (Build.VERSION.SDK_INT >= 30) performHapticFeedback(if (kind == "bien") HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT) }
+        invalidate()
+    }
+
+    /** Quién acaba de llegar al directo. */
     val arrivals = Cola()
     fun arrive(a: Llegada) { arrivals.add(a, SystemClock.uptimeMillis()); invalidate() }
-    private var card: Cola.Tarjeta? = null
-    private var cardAt = 0L
+    private var came: Cola.Tarjeta? = null
+    private var cameCard: Card? = null
 
-    private fun drawArrival(canvas: Canvas) {
-        val now = SystemClock.uptimeMillis()
-        val c = arrivals.now(now)
-        if (c !== card) { card = c; cardAt = now; if (c != null) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
-        if (c == null) return
-        val t = if (still) 1f else ((now - cardAt) / 260f).coerceAtMost(1f); val ease = 1f - (1f - t) * (1f - t) * (1f - t)
-        if (t < 1f) animating = true else postInvalidateDelayed(250) // lo justo para enterarse de que toca quitarla
-        val room = width - 2 * (cornerInset + 40 * dp)
-        text.typeface = bold[0]; text.textSize = 19 * dp
-        val title = cut(c.title, room * 0.6f); val tw = text.measureText(title)
-        text.typeface = plain[0]; text.textSize = 17 * dp
-        val more = cut(c.text, room - tw - 78 * dp); val mw = text.measureText(more)
-        val w = 62 * dp + tw + 9 * dp + mw; val h = 48 * dp
-        val top = (if (alert != null && now - alertAt < ALERT_MS) 60 else 10) * dp - (1f - ease) * (h + 20 * dp)
-        dst.set((width - w) / 2, top, (width + w) / 2, top + h)
-        fill.color = 0x66000000; canvas.drawRoundRect(dst.left, dst.top + 3 * dp, dst.right, dst.bottom + 3 * dp, h / 2, h / 2, fill)
-        fill.color = CARD; canvas.drawRoundRect(dst, h / 2, h / 2, fill)
-        val x = dst.left; val cy = dst.centerY(); val col = when (c.kind) { "seguidor" -> 0xFFE5538A.toInt(); "suscripcion" -> 0xFF9A6BFF.toInt(); "bits" -> 0xFF2FB5A8.toInt(); else -> 0xFFE8853A.toInt() }
-        fill.color = col; canvas.drawCircle(x + h / 2, cy, h / 2 - 5 * dp, fill)
-        canvas.save(); canvas.translate(x + h / 2 - 11 * dp, cy - 11 * dp); canvas.scale(22 * dp / 24, 22 * dp / 24)
-        fill.color = Color.WHITE; canvas.drawPath(glyphs.getValue(if (c.kind in glyphs) c.kind else "raid"), fill); canvas.restore()
-        write(canvas, title, x + 56 * dp, cy + 6.6f * dp, bold, 19 * dp, Color.WHITE, Paint.Align.LEFT)
-        write(canvas, more, x + 65 * dp + tw, cy + 6.2f * dp, plain, 17 * dp, 0xFFC9D0DF.toInt(), Paint.Align.LEFT)
+    /** Algo va mal en el directo: una tarjeta y el borde de la pantalla que late unos segundos. Después, solo queda en la barra. */
+    var alert: String? = null
+        set(v) {
+            if (v == field) return
+            field = v
+            alertAt = SystemClock.uptimeMillis()
+            alarm = v?.let { Card("alerta", it, until = alertAt + ALERT_MS) }
+            if (v != null) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            invalidate()
+        }
+    private var alertAt = 0L
+    private var alarm: Card? = null
+
+    /** Algo que se puede arreglar con un toque: su tarjeta lleva un botón. Después, solo queda en la barra. */
+    var offer: String? = null
+        set(v) { if (v == field) return; field = v; offered = v?.let { Card("oferta", it, button = "Añadir", until = SystemClock.uptimeMillis() + OFFER_MS) }; if (v != null) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); invalidate() }
+    var onOffer: (() -> Unit)? = null
+    private var offered: Card? = null
+
+    /** El sitio de la tarjeta: centrada, tan ancha como lo que dice. Con detalle debajo es más alta. */
+    private fun placeCard(c: Card) {
+        fun width(f: Fit?): Float { if (f == null) return 0f; text.typeface = f.face; text.textSize = f.size; return text.measureText(f.lines[0]) }
+        text.typeface = bold[0]; text.textSize = 16 * dp
+        val end = if (c.button.isEmpty()) 20 * dp else text.measureText(c.button) + 50 * dp
+        val room = width - 2 * (cornerInset + 12 * dp) - 52 * dp - end
+        val one = c.line || c.text.isEmpty()
+        val a = fit(c.title, bold, if (c.line && c.text.isNotEmpty()) room * 0.6f else room, 17 * dp, 13 * dp, false); val aw = width(a)
+        val b = if (c.text.isEmpty()) null else fit(c.text, plain, if (one) room - aw - 9 * dp else room, (if (one) 16.5f else 15f) * dp, 12 * dp, false); val bw = width(b)
+        val w = 52 * dp + (if (one) aw + (if (b == null) 0f else 9 * dp + bw) else maxOf(aw, bw)) + end
+        cardTitle = a; cardText = b
+        cardBox.set((width - w) / 2, 3 * dp, (width + w) / 2, (if (one) 47 else 63) * dp)
     }
+
+    private fun drawCard(canvas: Canvas, now: Long) {
+        val c = card ?: return; val a = cardTitle ?: return; val b = cardText
+        val t = if (still) 1f else ((now - cardAt) / 240f).coerceAtMost(1f); val ease = 1f - (1f - t) * (1f - t) * (1f - t)
+        if (t < 1f) animating = true else postInvalidateDelayed(250) // lo justo para enterarse de que toca quitarla
+        val box = cardBox; val rad = minOf(box.height() / 2, 22 * dp); val cy = box.centerY()
+        canvas.save(); canvas.translate(0f, -(1f - ease) * (box.bottom + 8 * dp))
+        fill.color = 0x73000000; canvas.drawRoundRect(box.left, box.top + 3 * dp, box.right, box.bottom + 3 * dp, rad, rad, fill)
+        fill.color = CARD; canvas.drawRoundRect(box, rad, rad, fill)
+        dst.set(box); dst.inset(dp / 2, dp / 2); ring.color = 0x24FFFFFF; ring.strokeWidth = dp; canvas.drawRoundRect(dst, rad, rad, ring)
+        val x = box.left + 25 * dp
+        fill.color = when (c.kind) { "seguidor" -> 0xFFE5538A.toInt(); "suscripcion" -> 0xFF9A6BFF.toInt(); "bits" -> 0xFF2FB5A8.toInt(); "bien" -> GREEN; "mal" -> AMBER; "alerta" -> RED; "oferta" -> BLUE; else -> 0xFFE8853A.toInt() }
+        canvas.drawCircle(x, cy, 17 * dp, fill)
+        when (c.kind) {
+            "bien", "mal", "alerta" -> drawSign(canvas, x, cy, 17 * dp, c.kind == "bien", if (c.kind == "alerta") Color.WHITE else 0xFF14181F.toInt())
+            else -> { canvas.save(); canvas.translate(x - 11 * dp, cy - 11 * dp); canvas.scale(22 * dp / 24, 22 * dp / 24); fill.color = Color.WHITE; canvas.drawPath(glyphs.getValue(if (c.kind in glyphs) c.kind else "raid"), fill); canvas.restore() }
+        }
+        fun put(f: Fit, px: Float, y: Float, color: Int): Float { text.typeface = f.face; text.textSize = f.size; text.color = color; text.textAlign = Paint.Align.LEFT; canvas.drawText(f.lines[0], px, y, text); text.textAlign = Paint.Align.CENTER; return text.measureText(f.lines[0]) }
+        val tx = box.left + 52 * dp; val gray = 0xFFC9D0DF.toInt()
+        if (b == null || c.line) { val w = put(a, tx, cy + 6 * dp, Color.WHITE); if (b != null) put(b, tx + w + 9 * dp, cy + 5.8f * dp, gray) }
+        else { put(a, tx, cy - 3.5f * dp, Color.WHITE); put(b, tx, cy + 17 * dp, gray) }
+        if (c.button.isNotEmpty()) {
+            text.typeface = bold[0]; text.textSize = 16 * dp; val gw = text.measureText(c.button) + 30 * dp
+            dst.set(box.right - gw - 6 * dp, box.top + 6 * dp, box.right - 6 * dp, box.bottom - 6 * dp)
+            fill.color = BLUE; canvas.drawRoundRect(dst, dst.height() / 2, dst.height() / 2, fill)
+            write(canvas, c.button, dst.centerX(), dst.centerY() + 5.7f * dp, bold, 16 * dp, Color.WHITE)
+        }
+        canvas.restore()
+    }
+
+    /** Un «✓» o una «!», del tamaño de un círculo de radio [s]. */
+    private fun drawSign(canvas: Canvas, cx: Float, cy: Float, s: Float, ok: Boolean, color: Int) {
+        ring.color = color; ring.strokeWidth = s * 0.2f
+        if (ok) { seg.reset(); seg.moveTo(cx - 0.42f * s, cy + 0.04f * s); seg.lineTo(cx - 0.12f * s, cy + 0.34f * s); seg.lineTo(cx + 0.44f * s, cy - 0.3f * s); ring.strokeJoin = Paint.Join.ROUND; canvas.drawPath(seg, ring) }
+        else { canvas.drawLine(cx, cy - 0.48f * s, cx, cy + 0.1f * s, ring); fill.color = color; canvas.drawCircle(cx, cy + 0.46f * s, 0.125f * s, fill) }
+    }
+
+    /** El borde de la pantalla, que late mientras se ve la alerta. */
+    private fun drawPulse(canvas: Canvas, now: Long) {
+        val c = alarm ?: return
+        if (card !== c) return
+        animSlow = true
+        val glow = (0.5f - 0.5f * Math.cos((now - alertAt) / 1000.0 * 2 * Math.PI).toFloat()) // un latido por segundo
+        ring.color = (RED and 0xFFFFFF) or ((60 + 195 * glow).toInt() shl 24); ring.strokeWidth = 10 * dp
+        dst.set(5 * dp, 5 * dp, width - 5 * dp, height - 5 * dp)
+        canvas.drawRoundRect(dst, cornerInset + 14 * dp, cornerInset + 14 * dp, ring)
+    }
+
+    /**
+     * Cómo ha ido la última pulsación, dicho en la propia tecla: si no se ha podido, se sacude y lleva una «!»; si ha salido bien pero no se
+     * notaría (guardar la repetición, un clip…), un «✓».
+     */
+    private class Mark(val ok: Boolean, val at: Long)
+    private val marks = HashMap<String, Mark>()
+    fun mark(id: String, ok: Boolean) { marks[id] = Mark(ok, SystemClock.uptimeMillis()); invalidate() }
+    private fun drawMark(canvas: Canvas, id: String, now: Long) {
+        val m = marks[id] ?: return
+        val t = now - m.at; val all = if (m.ok) 1200L else 1800L
+        if (t >= all) { marks.remove(id); return }
+        animating = true
+        val a = minOf(t / 90f, (all - t) / 260f).coerceIn(0f, 1f); val s = (minOf(r.width(), r.height()) * 0.23f).coerceAtMost(28 * dp) * (0.8f + 0.2f * a)
+        fill.color = alpha(Color.BLACK, 0.62f * a); canvas.drawRoundRect(r, radius, radius, fill)
+        fill.color = alpha(if (m.ok) GREEN else AMBER, a); canvas.drawCircle(r.centerX(), r.centerY(), s, fill)
+        drawSign(canvas, r.centerX(), r.centerY(), s, m.ok, alpha(0xFF14181F.toInt(), a))
+    }
+
     /** Un corazón, una estrella, un diamante y dos personas, en un cuadro de 24. */
     private val glyphs by lazy {
         mapOf(
             "seguidor" to Path().apply { moveTo(12f, 20.5f); cubicTo(5f, 15.2f, 2.6f, 12f, 2.6f, 8.6f); cubicTo(2.6f, 5.6f, 4.8f, 3.6f, 7.4f, 3.6f); cubicTo(9.3f, 3.6f, 11f, 4.6f, 12f, 6.3f); cubicTo(13f, 4.6f, 14.7f, 3.6f, 16.6f, 3.6f); cubicTo(19.2f, 3.6f, 21.4f, 5.6f, 21.4f, 8.6f); cubicTo(21.4f, 12f, 19f, 15.2f, 12f, 20.5f); close() },
             "suscripcion" to Path().apply { for (i in 0 until 10) { val a = Math.PI * i / 5 - Math.PI / 2; val q = if (i % 2 == 0) 10.6 else 4.9; val px = (12 + q * Math.cos(a)).toFloat(); val py = (12.6 + q * Math.sin(a)).toFloat(); if (i == 0) moveTo(px, py) else lineTo(px, py) }; close() },
             "bits" to Path().apply { moveTo(12f, 1.8f); lineTo(20f, 13f); lineTo(12f, 22.2f); lineTo(4f, 13f); close() },
+            "oferta" to Path().apply { moveTo(3f, 9f); lineTo(7.4f, 9f); lineTo(12.6f, 4.4f); lineTo(12.6f, 19.6f); lineTo(7.4f, 15f); lineTo(3f, 15f); close(); for (q in floatArrayOf(3.4f, 7f)) { addArc(RectF(12.4f - q, 12f - q, 12.4f + q, 12f + q), -48f, 96f); arcTo(RectF(12.4f - q - 1.9f, 12f - q - 1.9f, 12.4f + q + 1.9f, 12f + q + 1.9f), 48f, -96f, false); close() } },
             "raid" to Path().apply { for (px in floatArrayOf(8f, 16.4f)) { addOval(RectF(px - 3.4f, 4.4f, px + 3.4f, 11.2f), Path.Direction.CW); addRoundRect(RectF(px - 5.4f, 12.8f, px + 5.4f, 25f), 5.4f, 5.4f, Path.Direction.CW) } },
         )
     }
@@ -603,55 +718,6 @@ class DeckView(ctx: Context) : View(ctx) {
         text.typeface = letter[step]; text.textSize = size; text.color = color; text.textAlign = align
         canvas.drawText(s, x, y, text)
         text.textAlign = Paint.Align.CENTER
-    }
-
-    /** Algo va mal en el directo: un cartel arriba y el borde de la pantalla que late unos segundos. Después, solo queda en la barra. */
-    var alert: String? = null
-        set(v) {
-            if (v == field) return
-            field = v
-            alertAt = SystemClock.uptimeMillis()
-            if (v != null) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            invalidate()
-        }
-    private var alertAt = 0L
-
-    private fun drawAlert(canvas: Canvas) {
-        val s = alert ?: return
-        val t = SystemClock.uptimeMillis() - alertAt
-        if (t > ALERT_MS) return
-        animSlow = true
-        val glow = (0.5f - 0.5f * Math.cos(t / 1000.0 * 2 * Math.PI).toFloat()) // un latido por segundo
-        ring.color = (RED and 0xFFFFFF) or ((60 + 195 * glow).toInt() shl 24); ring.strokeWidth = 10 * dp
-        dst.set(5 * dp, 5 * dp, width - 5 * dp, height - 5 * dp)
-        canvas.drawRoundRect(dst, cornerInset + 14 * dp, cornerInset + 14 * dp, ring)
-        text.typeface = bold[0]; text.textSize = 17 * dp
-        val w = text.measureText(s) / 2 + 20 * dp
-        dst.set(width / 2f - w, 14 * dp, width / 2f + w, 54 * dp)
-        fill.color = RED; canvas.drawRoundRect(dst, 20 * dp, 20 * dp, fill)
-        write(canvas, s, width / 2f, 40 * dp, bold, 17 * dp, Color.WHITE)
-    }
-
-    /** Algo que se puede arreglar con un toque: un cartel arriba unos segundos, que se puede tocar. Después, solo queda en la barra. */
-    var offer: String? = null
-        set(v) { if (v == field) return; field = v; offerAt = SystemClock.uptimeMillis(); offerBox.setEmpty(); if (v != null) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); invalidate() }
-    var onOffer: (() -> Unit)? = null
-    private var offerAt = 0L
-    private val offerBox = RectF()
-    private fun drawOffer(canvas: Canvas) {
-        val now = SystemClock.uptimeMillis(); val s = offer
-        if (s == null || now - offerAt > OFFER_MS || alert != null && now - alertAt < ALERT_MS || arrivals.now(now) != null) { offerBox.setEmpty(); if (s != null && now - offerAt <= OFFER_MS) postInvalidateDelayed(500); return }
-        postInvalidateDelayed(OFFER_MS - (now - offerAt) + 20)
-        val h = 48 * dp; val go = "Añadir"
-        text.typeface = bold[0]; text.textSize = 17 * dp; val gw = text.measureText(go) + 30 * dp
-        text.typeface = plain[0]; val t = cut(s, width - 2 * (cornerInset + 40 * dp) - gw); val w = 22 * dp + text.measureText(t) + 16 * dp + gw + 6 * dp
-        offerBox.set((width - w) / 2, 10 * dp, (width + w) / 2, 10 * dp + h)
-        fill.color = 0x66000000; canvas.drawRoundRect(offerBox.left, offerBox.top + 3 * dp, offerBox.right, offerBox.bottom + 3 * dp, h / 2, h / 2, fill)
-        fill.color = CARD; canvas.drawRoundRect(offerBox, h / 2, h / 2, fill)
-        write(canvas, t, offerBox.left + 22 * dp, offerBox.centerY() + 6.2f * dp, plain, 17 * dp, Color.WHITE, Paint.Align.LEFT)
-        dst.set(offerBox.right - gw - 6 * dp, offerBox.top + 6 * dp, offerBox.right - 6 * dp, offerBox.bottom - 6 * dp)
-        fill.color = 0xFF0A7BE0.toInt(); canvas.drawRoundRect(dst, dst.height() / 2, dst.height() / 2, fill)
-        write(canvas, go, dst.centerX(), dst.centerY() + 6.2f * dp, bold, 17 * dp, Color.WHITE)
     }
 
     /** Qué se ve en reposo: "" (la hora), "fondo", "caratula" o "foto" ([restPhoto]). */
@@ -703,7 +769,7 @@ class DeckView(ctx: Context) : View(ctx) {
     private val pill = RectF()
 
     /** Un dato de la barra: su texto, el color y, si está en marcha (directo, grabación), la píldora de ese color. */
-    private data class BarItem(val text: String, val color: Int, val chip: Boolean, val dot: Boolean = false)
+    private data class BarItem(val text: String, val color: Int, val chip: Boolean, val dot: Boolean = false, /** Lo mismo que dice la tarjeta de aviso, mientras se ve. */ val note: Boolean = false)
     private var barItems: List<BarItem> = emptyList()
     private var barClock = ""
     private val es = java.util.Locale("es", "ES")
@@ -720,7 +786,7 @@ class DeckView(ctx: Context) : View(ctx) {
         fun item(t: String, color: Int = GRAY, dot: Boolean = false) { l.add(BarItem(t, color, false, dot)) }
         if (b == null) { if (cable) item("OBS sin conectar", 0xFF66708A.toInt(), true) else item(if (power) "Cargando, sin ordenador" else "Sin cable: enchúfalo al ordenador", AMBER, true) }
         else {
-            (alert ?: offer)?.let { l.add(BarItem(it, 0xFFB45309.toInt(), true)) }
+            (alert ?: offer)?.let { l.add(BarItem(it, 0xFFB45309.toInt(), true, note = true)) }
             // Primero lo que está en marcha, en su píldora de color; después, los datos en gris (en amarillo o rojo, si algo va mal).
             fun see(k: String) = k !in barHide
             if (see("directo")) b.live?.let { l.add(BarItem("En directo  " + it.label(now), 0xFFE5322D.toInt(), true)) }
@@ -751,9 +817,11 @@ class DeckView(ctx: Context) : View(ctx) {
         val size = 12.5f * dp
         var x = gap + 2 * dp + cornerInset
         text.typeface = bold[0]; text.textSize = 13 * dp
-        val end = width - gap - 2 * dp - cornerInset - text.measureText(barClock) - 10 * dp
+        val clockX = width - gap - 2 * dp - cornerInset - text.measureText(barClock); val shy = card != null
+        val end = minOf(clockX, if (shy) cardBox.left else clockX) - 10 * dp
         for (i in barItems.indices) {
             val it = barItems[i]
+            if (it.note && shy) continue
             val letter = if (it.chip) bold else plain
             text.typeface = letter[0]; text.textSize = size
             val tw = text.measureText(it.text)
@@ -769,7 +837,7 @@ class DeckView(ctx: Context) : View(ctx) {
             write(canvas, it.text, x + lead, y, letter, size, if (it.chip) Color.WHITE else chrome(if (it.dot) GRAY else it.color), Paint.Align.LEFT)
             x += lead + tw + (if (it.chip) 20 else 16) * dp
         }
-        write(canvas, barClock, width - gap - 2 * dp - cornerInset, y, bold, 13 * dp, if (backdropOf(page)?.light == true) Skin.INK else 0xFFD6DBE6.toInt(), Paint.Align.RIGHT)
+        if (!shy || clockX > cardBox.right + 6 * dp) write(canvas, barClock, width - gap - 2 * dp - cornerInset, y, bold, 13 * dp, if (backdropOf(page)?.light == true) Skin.INK else 0xFFD6DBE6.toInt(), Paint.Align.RIGHT)
     }
 
     /** Todo menos la carpeta abierta: la barra, la página y el pie. */
@@ -894,6 +962,7 @@ class DeckView(ctx: Context) : View(ctx) {
             if (relief) canvas.translate(0f, LIP * dp * t)
             val s = 1f - (if (relief) 0.035f else 0.06f) * t; canvas.scale(s, s, r.centerX(), r.centerY())
         }
+        marks[look.id]?.let { if (!it.ok && !still) { val x = (now - it.at) / 380f; if (x < 1f) canvas.translate(Math.sin(x * 6 * Math.PI).toFloat() * (1f - x) * 7 * dp, 0f) } }
         val name = nameOf(k, look, st)
         if (photo != null) { drawThumb(canvas, photo, m, if (thumb == null) k.motion else null, thumb != null || name.lines.isNotEmpty()); if (look.song && paused) drawPause(canvas, m) }
         else drawCap(canvas, look, m, on, t)
@@ -910,6 +979,7 @@ class DeckView(ctx: Context) : View(ctx) {
             canvas.drawRoundRect(dst, radius - 1.5f * dp, radius - 1.5f * dp, ring)
         }
         val vol = if (look.slider) volOf(look.id, st, now) else -1f
+        if (vol >= 0f && look.fader) { drawFader(canvas, k, look, vol, m, st?.off == true, name); drawConfirm(canvas, look.id, now, m); drawMark(canvas, look.id, now); return }
         if (vol >= 0f) drawVolume(canvas, vol, m, st?.off == true, look)
         if (photo != null && (thumb != null || st?.icon == null)) {
             if (thumb == null && st?.off == true) { // silenciada: la foto, tachada
@@ -926,6 +996,7 @@ class DeckView(ctx: Context) : View(ctx) {
         if (skin.stickers.isNotEmpty() && !look.slider) { val z = (minOf(r.width(), r.height()) * 0.34f).coerceIn(14 * dp, 40 * dp); skin.stickers[k.pos % skin.stickers.size].draw(canvas, stickerPaint, r.right - 0.3f * z, r.top + 0.3f * z, z) }
         if (look.input != null) drawLevel(canvas, look.input, st?.off == true, name)
         drawConfirm(canvas, look.id, now, m)
+        drawMark(canvas, look.id, now)
         if (hintKey == look.id && now - hintAt < 1300) {
             animating = true
             fill.color = 0xD9000000.toInt()
@@ -965,7 +1036,7 @@ class DeckView(ctx: Context) : View(ctx) {
     private val darkCap get() = skin.style == Style.NEON || skin.style == Style.PLAIN
 
     /** Mezclador: la tecla se llena hasta donde está el volumen, con una raya en el borde. */
-    private fun drawVolume(canvas: Canvas, vol: Float, m: Mold, muted: Boolean, look: Look) {
+    private fun drawVolume(canvas: Canvas, vol: Float, m: Mold, muted: Boolean, look: Look, vararg words: RectF) {
         val v = vol.coerceIn(0f, 1f)
         canvas.save()
         canvas.clipPath(m.outline)
@@ -977,8 +1048,60 @@ class DeckView(ctx: Context) : View(ctx) {
         fill.color = if (darkCap) alpha(look.fill, 0.62f) else 0x80000000.toInt(); canvas.drawRect(dst, fill)
         val t = 1.5f * dp
         if (across) { val x = at.coerceIn(r.left + t, r.right - t); dst.set(x - t, r.top, x + t, r.bottom) } else { val y = at.coerceIn(r.top + t, r.bottom - t); dst.set(r.left, y - t, r.right, y + t) }
-        fill.color = if (darkCap) alpha(look.tint.ink, if (muted) 0.5f else 1f) else if (muted) 0x80FFFFFF.toInt() else Color.WHITE; canvas.drawRect(dst, fill)
+        fill.color = if (darkCap) alpha(look.tint.ink, if (muted) 0.5f else 1f) else if (muted) 0x80FFFFFF.toInt() else Color.WHITE
+        // Si la raya pasa por detrás de algo escrito, se corta ahí: si no, no se leería. [words] va de izquierda a derecha y de arriba abajo.
+        for (w in words) if (dst.right > w.left && dst.left < w.right && dst.bottom > w.top && dst.top < w.bottom) {
+            if (across) { canvas.drawRect(dst.left, dst.top, dst.right, w.top, fill); dst.top = w.bottom } else { canvas.drawRect(dst.left, dst.top, w.left, dst.bottom, fill); dst.left = w.right }
+        }
+        if (dst.right > dst.left && dst.bottom > dst.top) canvas.drawRect(dst, fill)
         canvas.restore()
+    }
+
+    private val number = RectF()
+    private val named = RectF()
+    private val tile = RectF()
+
+    /** Una tecla de la página de volúmenes. Alta: cuánto, el icono del programa y su nombre, de arriba abajo; baja: el icono al lado de cuánto. Silenciada, el icono se apaga y lo dice. */
+    private fun drawFader(canvas: Canvas, k: Key, look: Look, vol: Float, m: Mold, off: Boolean, name: Fit) {
+        val ink = look.tint.ink; val cx = r.centerX(); val tall = r.height() > r.width() * 1.25f
+        val foot = r.bottom - skin.foot * dp - name.lines.size * name.size * 1.15f
+        val much = if (off) "Silenciado" else "${Math.round(vol * 100)} %"
+        val free = foot - r.top - 4 * dp
+        val side = if (tall) minOf(r.width() * 0.56f, free * 0.5f, 92 * dp) else minOf(free * 0.64f, r.width() * 0.34f)
+        val w = if (tall) r.width() - 2 * skin.side * dp else r.width() - side - 26 * dp
+        val start = (if (tall) minOf(r.width() * 0.2f, 26 * dp) else free * 0.4f) * (if (off && tall) 0.8f else 1f)
+        val f = look.live?.takeIf { it.text == much && it.w == w && it.start == start } ?: fit(much, numLetter, w, start, 9 * dp, false).also { look.live = it }
+        text.typeface = f.face; text.textSize = f.size
+        val tw = text.measureText(f.lines[0])
+        // Dónde va cada cosa.
+        val tx = if (tall) cx else cx + (side + 8 * dp) / 2; val ty = if (tall) r.top + 12 * dp + start * 0.75f else r.top + 4 * dp + free / 2 + f.size * 0.343f
+        val ix = if (tall) cx else cx - (tw + 8 * dp) / 2; val iy = if (tall) (ty + 6 * dp + foot) / 2 else r.top + 4 * dp + free / 2
+        number.set(tx - tw / 2 - 6 * dp, ty - f.size * 0.8f, tx + tw / 2 + 6 * dp, ty + f.size * 0.12f)
+        text.typeface = name.face; text.textSize = name.size
+        val nw = name.lines.maxOfOrNull { text.measureText(it) } ?: 0f
+        named.set(cx - nw / 2 - 6 * dp, foot + name.size * 0.2f, cx + nw / 2 + 6 * dp, r.bottom - skin.foot * dp + name.size * 0.25f)
+        val gap = if (k.image != null) 0f else 5 * dp // la inicial va en un cuadro que deja ver lo de detrás
+        tile.set(ix - side / 2 - gap, iy - side / 2 - gap, ix + side / 2 + gap, iy + side / 2 + gap)
+        if (tall) drawVolume(canvas, vol, m, off, look, number, tile, named) else drawVolume(canvas, vol, m, off, look, tile, number, named)
+        text.typeface = f.face; text.textSize = f.size
+        if (look.pale) { text.color = 0x4D000000; canvas.drawText(f.lines[0], tx, ty + dp, text) }
+        text.color = if (off) alpha(ink, 0.82f) else ink; canvas.drawText(f.lines[0], tx, ty, text)
+        drawProgram(canvas, k, look, ix, iy, side, off)
+        drawName(canvas, name, ink, look.pale, r.bottom - skin.foot * dp)
+    }
+
+    /** El icono de un programa. Si su ordenador no lo da, la inicial en un cuadro; para los sonidos del sistema, un altavoz. */
+    private fun drawProgram(canvas: Canvas, k: Key, look: Look, cx: Float, cy: Float, side: Float, off: Boolean) {
+        dst.set(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
+        if (off) canvas.saveLayerAlpha(dst, 130)
+        if (k.image != null) canvas.drawBitmap(k.image, null, dst, bmpPaint)
+        else {
+            fill.color = if (look.pale) 0x33FFFFFF else 0x24000000; canvas.drawRoundRect(dst, side * 0.24f, side * 0.24f, fill)
+            if (k.action?.optString("app") == "sonidos-del-sistema") { val z = side * 0.62f; canvas.save(); canvas.translate(cx - z / 2, cy - z / 2); canvas.scale(z / 24, z / 24); fill.color = look.tint.ink; canvas.drawPath(glyphs.getValue("oferta"), fill); canvas.restore() }
+            else { text.typeface = bold[0]; text.textSize = side * 0.56f; text.color = look.tint.ink; canvas.drawText(k.label.trim().take(1).uppercase(), cx, cy + side * 0.2f, text) }
+        }
+        val d = side * 0.42f
+        if (off) { eraser.strokeWidth = side * 0.22f; canvas.drawLine(cx - d, cy - d, cx + d, cy + d, eraser); canvas.restore(); ring.strokeWidth = side * 0.08f; ring.color = look.tint.ink; canvas.drawLine(cx - d, cy - d, cx + d, cy + d, ring) }
     }
 
     /** Progreso (0..1) de la animación de pulsar de una tecla. */
@@ -1210,6 +1333,7 @@ class DeckView(ctx: Context) : View(ctx) {
         const val GREEN = 0xFF3DD68C.toInt()
         const val AMBER = 0xFFF2B33D.toInt()
         const val RED = 0xFFFF4A40.toInt()
+        const val BLUE = 0xFF2F6FEB.toInt()
         /** Lo que sube la tapa de una tecla por encima de su base (dp). */
         const val LIP = 2.5f
         const val ALERT_MS = 6000L
@@ -1277,7 +1401,10 @@ class DeckView(ctx: Context) : View(ctx) {
                 if (sleeping) { swallow = true; onWake?.invoke(); return true }
                 swallow = false
                 gesture = false
-                if (offerBox.contains(e.x, e.y)) { swallow = true; offerAt = 0; offerBox.setEmpty(); invalidate(); onOffer?.invoke(); return true }
+                // La tarjeta de aviso: la que lleva botón se toca entera; las demás solo se quitan tocándolas en la barra, para no quitarle el toque a una tecla.
+                card?.takeIf { cardBox.contains(e.x, e.y) && (it.button.isNotEmpty() || e.y < barH + space) }?.let { c ->
+                    swallow = true; c.until = 0; if (c === cameCard) arrivals.skip(); invalidate(); if (c === offered) onOffer?.invoke(); return true
+                }
                 // Pestaña de página (abajo): cambia de página.
                 if (open == null && e.y > height - bottom - 4 * dp) {
                     tabs.firstOrNull { e.x >= it.box.left - 2 * dp && e.x <= it.box.right + 2 * dp }?.let { tab ->

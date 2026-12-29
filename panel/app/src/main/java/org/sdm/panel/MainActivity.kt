@@ -21,7 +21,6 @@ class MainActivity : Activity() {
     private lateinit var local: Local
     private lateinit var editor: EditorServer
     private var ticks = 0
-    private var lastToast = 0L
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Diag.guard()
@@ -44,6 +43,7 @@ class MainActivity : Activity() {
         AgentLink.onActive = { app, _ -> main.post { autoProfile(app) } }
         AgentLink.sounds = { local.soundFiles(cfg()) }
         AgentLink.onData = { main.post { showSong(); fillVolumes(); refreshStates() } }
+        Iconos.onReady = { main.post { fillVolumes() } }
         AgentLink.start()
         Twitch.start(this)
         summary = Resumen(java.io.File(filesDir, "directo.json"))
@@ -105,6 +105,7 @@ class MainActivity : Activity() {
             }
         }
         Obs.onStates = { main.post { refreshStates() } }
+        Obs.onTrouble = ::say
         watchUsb()
         main.postDelayed(ticker, 1000)
         main.postDelayed(fastTick, 250)
@@ -318,7 +319,7 @@ class MainActivity : Activity() {
     private fun fillVolumes() {
         val d = deck ?: return
         if (shown != null && view.touching) return // con el dedo puesto no se mueve nada: lo hará el siguiente segundo
-        val full = volumePages.fill(d, PcData.apps(), view.page)
+        val full = volumePages.fill(d, PcData.apps(), view.page) { Iconos.of(it.id, it.name) }
         if (full !== shown) { shown = full; view.deck = full }
         view.noSound = when {
             !AgentLink.connected -> "Hace falta SDM Escritorio en el ordenador."
@@ -368,22 +369,18 @@ class MainActivity : Activity() {
         if (a.optString("type") == "summary") { if (phase == "down") main.post { Balance.show(this, summary) }; return }
         // Con una encuesta o una predicción en marcha, su tecla enseña cómo va.
         if (a.optString("type") == "twitch") Twitch.active(a.optString("op"))?.let { g ->
-            if (phase == "down") main.post { Balance.vote(this, g) { err -> main.post { refreshStates(); if (err != null) android.widget.Toast.makeText(this, err, android.widget.Toast.LENGTH_LONG).show() } } }
+            if (phase == "down") main.post { Balance.vote(this, g) { err -> main.post { refreshStates() }; if (err != null) say(err) } }
             return
         }
         local.run(a, cfg(), phase, "$p:${k.pos}") { err ->
-            main.post { refreshStates() }
+            main.post { refreshStates(); if (err != null || phase == "down" && Local.silent(a)) view.mark("$p:${k.pos}", err == null) }
             if (err != null) say(err)
         }
     }
 
-    /** Dice por qué no ha funcionado una tecla. Si falla muchas veces seguidas (al arrastrar el dedo), solo una. */
-    private fun say(err: String) = main.post {
-        val now = SystemClock.elapsedRealtime()
-        if (lastToast != 0L && now - lastToast < 4000) return@post
-        lastToast = now
-        android.widget.Toast.makeText(this, err.replaceFirstChar { it.uppercase() }, android.widget.Toast.LENGTH_LONG).show()
-    }.let { }
+    /** Dice por qué no ha funcionado algo (o, con «bien», que ya está hecho). */
+    private fun say(what: String) = say(what, "mal")
+    private fun say(what: String, kind: String) = main.post { view.say(kind, what) }.let { }
 
     /** Guarda y aplica una configuración nueva. De una en una: el editor puede mandar otra antes de acabar con esta. */
     @Synchronized private fun applyDeck(d: Deck) {
@@ -416,7 +413,7 @@ class MainActivity : Activity() {
                 .put("system", when (os) { "mac" -> "Darwin"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "" })
                 .put("detected", HostDetect.host)
                 .put("obs", Obs.connected).put("net", HidOut.netUp)
-                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("copias", AgentLink.knows("copias")).put("volumen", AgentLink.knows("volumen")).put("volumenes", AgentLink.knows("volumenes")).put("directo", AgentLink.knows("directo")).put("descargar", AgentLink.knows("descargar")).put("build", AgentLink.build))
+                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("copias", AgentLink.knows("copias")).put("volumen", AgentLink.knows("volumen")).put("volumenes", AgentLink.knows("volumenes")).put("directo", AgentLink.knows("directo")).put("descargar", AgentLink.knows("descargar")).put("iconos", AgentLink.knows("iconos")).put("build", AgentLink.build))
                 .put("twitch", Twitch.status())
                 .put("update", JSONObject().put("latest", SelfUpdate.latest).put("state", SelfUpdate.state))
                 .put("app_version", appVersion()).put("app_name", packageManager.getPackageInfo(packageName, 0).versionName ?: "")
@@ -462,6 +459,7 @@ class MainActivity : Activity() {
             if (what == "apps") m.put("keys", local.appKeys(cfg())) // para saber cuál es cada una en este ordenador
             return AgentLink.request(m, 12_000) ?: JSONObject().put("error", "SDM Escritorio no responde")
         }
+        override fun icon(app: String, name: String, sound: Boolean): ByteArray? = Iconos.get(app, name, sound)?.png
         override fun backup(name: String): JSONObject = try { AgentLink.backupRead(name) } catch (e: Exception) { JSONObject().put("error", e.message ?: "no se ha podido leer la copia") }
         override fun wifi(): JSONObject = try { SelfUpdate.scan(this@MainActivity) } catch (e: Exception) { JSONObject().put("error", e.message ?: "error") }
     }
@@ -476,57 +474,32 @@ class MainActivity : Activity() {
     private fun askWifi() {
         if (askedWifi || isFinishing || isDestroyed) return
         askedWifi = true
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Elige tu wifi")
-            .setMessage("El móvil usa el wifi solo para buscar actualizaciones de SDM Panel (lo enciende un momento y lo vuelve a apagar). Elige tu red y escribe la contraseña una vez.")
-            .setPositiveButton("Elegir wifi") { _, _ ->
-                startActivity(editorIntent().putExtra("ajustes", true))
-            }
-            .setNegativeButton("Ahora no", null)
-            .show()
+        Cartel(this, "Elige tu wifi", "El móvil lo usa solo para buscar versiones nuevas: lo enciende un momento y lo vuelve a apagar. Elige tu red y escribe la contraseña una vez.")
+            .no("Ahora no").yes("Elegir wifi") { startActivity(editorIntent().putExtra("ajustes", true)) }.show()
     }
 
-    /** Ventana con el progreso de la actualización (qué hace y el % de la descarga). */
+    /** Cómo va la actualización: qué está haciendo y cuánto lleva descargado. */
     private fun showUpdateProgress(v: Long) {
-        val msg = android.widget.TextView(this).apply {
-            setPadding(64, 32, 64, 16); textSize = 17f; text = "Preparando…"
-        }
-        val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            isIndeterminate = true; setPadding(64, 0, 64, 32)
-        }
-        val box = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL; addView(msg); addView(bar)
-        }
-        val dlg = android.app.AlertDialog.Builder(this)
-            .setTitle("Actualizando a la versión $v")
-            .setView(box)
-            .setCancelable(false)
-            .setNegativeButton("Ocultar", null)
-            .show()
-        val tick = object : Runnable {
+        val c = Cartel(this, "Actualizando a la versión $v", "Preparando…").waiting().no("Ocultar").show()
+        main.post(object : Runnable {
             override fun run() {
-                if (!dlg.isShowing) return
+                if (!c.showing) return
                 val st = SelfUpdate.state
                 val pct = Regex("descargando (\\d+) %").find(st)?.groupValues?.get(1)?.toIntOrNull()
-                if (pct != null) { bar.isIndeterminate = false; bar.progress = pct } else bar.isIndeterminate = true
-                msg.text = when {
+                val doing = when {
                     st.isEmpty() || st == "preparando" -> "Preparando…"
+                    st.startsWith("buscando") -> "Buscando la versión nueva…"
                     st.startsWith("encendiendo") -> "Encendiendo el wifi…"
                     st.startsWith("conectando") -> "Conectando al wifi…"
                     st.startsWith("descargando") -> "Descargando… ${pct ?: 0} %"
-                    st == "instalando" -> "Instalando… la app se cerrará y se volverá a abrir sola en unos segundos."
-                    else -> "No se ha podido actualizar: $st"
+                    st == "instalando" -> "Instalando… El panel se cerrará y volverá a abrirse solo en unos segundos."
+                    else -> null
                 }
-                val failed = !st.isEmpty() && !Regex("^(preparando|encendiendo|conectando|descargando|instalando|buscando)").containsMatchIn(st)
-                if (failed) {
-                    bar.visibility = View.GONE
-                    dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.text = "Cerrar"
-                    return
-                }
+                if (doing == null) { c.say("No se ha podido actualizar: $st", null); c.rename("Cerrar"); return }
+                c.say(doing, pct ?: -1)
                 main.postDelayed(this, 300)
             }
-        }
-        main.post(tick)
+        })
     }
 
     /** Aviso en pantalla cuando hay versión nueva (una vez por versión). */
@@ -534,15 +507,8 @@ class MainActivity : Activity() {
     private fun offerUpdate(v: Long) {
         if (v == offered || isFinishing || isDestroyed) return
         offered = v
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Hay una versión nueva")
-            .setMessage("SDM Panel $v está disponible (tienes la ${appVersion()}). Se descarga por wifi y tarda menos de un minuto.")
-            .setPositiveButton("Actualizar") { _, _ ->
-                SelfUpdate.install(this)
-                showUpdateProgress(v)
-            }
-            .setNegativeButton("Más tarde", null)
-            .show()
+        Cartel(this, "Hay una versión nueva", "SDM Panel $v ya está lista (tienes la ${appVersion()}). Se descarga por el wifi y tarda menos de un minuto.")
+            .no("Más tarde").yes("Actualizar") { SelfUpdate.install(this); showUpdateProgress(v) }.show()
     }
 
     override fun onResume() {
@@ -562,11 +528,8 @@ class MainActivity : Activity() {
 
     /** Reiniciar o apagar el móvil (con root), preguntando antes. */
     private fun power(off: Boolean) {
-        android.app.AlertDialog.Builder(this)
-            .setMessage(if (off) "¿Apagar el móvil?" else "¿Reiniciar el móvil? SDM vuelve a abrirse solo al arrancar.")
-            .setPositiveButton(if (off) "Apagar" else "Reiniciar") { _, _ -> powerNow(off) }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        Cartel(this, if (off) "¿Apagar el móvil?" else "¿Reiniciar el móvil?", if (off) "Para volver a encenderlo, mantén pulsado su botón de encendido." else "Tarda un minuto, y SDM se vuelve a abrir solo.")
+            .no("Cancelar").yes(if (off) "Apagar" else "Reiniciar", red = off) { powerNow(off) }.show()
     }
 
     private fun powerNow(off: Boolean) {
@@ -581,41 +544,25 @@ class MainActivity : Activity() {
     /** Mantener pulsado «Editar» 10 s: salir del kiosco (para usar Android) o quitarlo. */
     private fun kioskMenu() {
         if (!Kiosk.isOwner(this)) {
-            android.app.AlertDialog.Builder(this)
-                .setTitle("Modo kiosco")
-                .setMessage("El modo kiosco está quitado. ¿Activarlo? SDM será lo único que se vea en el móvil y arrancará solo al encenderlo.")
-                .setPositiveButton("Activar") { _, _ ->
+            Cartel(this, "¿Activar el modo kiosco?", "SDM será lo único que se vea en el móvil, y se abrirá solo al encenderlo.")
+                .no("Cancelar").yes("Activar") {
                     thread {
                         val err = Kiosk.activate(this)
-                        main.post {
-                            if (err == null) { Kiosk.setup(this); Kiosk.resume(this) }
-                            android.widget.Toast.makeText(this, err ?: "Modo kiosco activado", android.widget.Toast.LENGTH_LONG).show()
-                        }
+                        main.post { if (err == null) { Kiosk.setup(this); Kiosk.resume(this) } }
+                        if (err != null) say(err) else say("Modo kiosco activado", "bien")
                     }
-                }
-                .setNegativeButton("Cancelar", null)
-                .show()
+                }.show()
             return
         }
-        val opts = (if (Kiosk.paused) arrayOf("Volver al modo kiosco", "Abrir Ajustes de Android", "Quitar el modo kiosco del todo")
-                   else arrayOf("Abrir Ajustes de Android", "Quitar el modo kiosco del todo")) + arrayOf("Reiniciar el móvil", "Apagar el móvil")
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Modo kiosco")
-            .setItems(opts) { _, i ->
-                when (opts[i]) {
-                    "Volver al modo kiosco" -> Kiosk.resume(this)
-                    "Abrir Ajustes de Android" -> Kiosk.pauseAndOpenSettings(this)
-                    "Reiniciar el móvil" -> power(false)
-                    "Apagar el móvil" -> power(true)
-                    else -> android.app.AlertDialog.Builder(this)
-                        .setMessage("¿Quitar el modo kiosco? Para volver a activarlo, mantén pulsado «Editar» 10 segundos.")
-                        .setPositiveButton("Quitar") { _, _ -> Kiosk.remove(this) }
-                        .setNegativeButton("Cancelar", null)
-                        .show()
-                }
+        val c = Cartel(this, "Modo kiosco")
+        if (Kiosk.paused) c.row("Volver al modo kiosco") { Kiosk.resume(this) }
+        c.row("Abrir Ajustes de Android") { Kiosk.pauseAndOpenSettings(this) }
+            .row("Quitar el modo kiosco") {
+                Cartel(this, "¿Quitar el modo kiosco?", "El móvil volverá a ser un Android normal. Para activarlo otra vez, mantén pulsado «Editar» 10 segundos.")
+                    .no("Cancelar").yes("Quitarlo", red = true) { Kiosk.remove(this) }.show()
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+            .row("Reiniciar el móvil") { power(false) }.row("Apagar el móvil") { power(true) }
+            .no("Cerrar").show()
     }
 
     /**
@@ -688,10 +635,10 @@ class MainActivity : Activity() {
         if (isFinishing || isDestroyed) return
         fun go(action: String) = thread(isDaemon = true) {
             val err = try { Directo.ask(cfg(), JSONObject().put("action", action).put("id", a.id).put("name", a.name)); null } catch (e: Exception) { e.message ?: "OBS no responde" }
-            if (err != null) say(err) else if (action == "add") say("«${a.name}» ya sale en el directo")
+            if (err != null) say(err) else if (action == "add") say("«${a.name}» ya sale en el directo", "bien")
         }
-        android.app.AlertDialog.Builder(this).setTitle("¿Añadir «${a.name}» al directo?").setMessage("Está sonando en el ordenador, pero quien te ve no lo oye.")
-            .setPositiveButton("Añadirlo") { _, _ -> go("add") }.setNegativeButton("Dejarlo fuera") { _, _ -> go("no") }.setNeutralButton("Ahora no", null).show()
+        Cartel(this, "¿Añadir «${a.name}» al directo?", "Está sonando en el ordenador, pero quien te ve no lo oye.")
+            .no("Ahora no").no("Dejarlo fuera") { go("no") }.yes("Añadirlo") { go("add") }.show()
     }
 
     private fun showSong() { view.cover = PcData.cover; view.paused = PcData.song?.playing == false }

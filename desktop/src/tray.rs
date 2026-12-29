@@ -1,6 +1,6 @@
 //! Icono junto al reloj (Windows: área de notificación · Mac: barra de menús · Linux: StatusNotifier).
-//! En color con el móvil conectado y en gris mientras espera. Menú: estado, abrir el editor del móvil
-//! en el navegador, ver el registro y salir. Se dibuja con lo que trae cada sistema: sin GTK ni motor web.
+//! En color con el móvil conectado y en gris mientras espera. Menú: cómo está, abrir el editor del móvil
+//! en el navegador, buscar actualizaciones, ver el registro y salir. Se dibuja con lo que trae cada sistema: sin GTK ni motor web.
 //! Si el sistema no tiene dónde ponerlo (p. ej. Linux sin bandeja), la app sigue funcionando sin icono.
 
 use std::time::Duration;
@@ -36,32 +36,35 @@ fn tip(on: bool) -> String {
     if crate::update::available() > 0 { format!("{base} · hay una actualización") } else { base.into() }
 }
 
-/// Notificación del sistema (sin ventanas propias): globo en Windows, centro de notificaciones en Mac
-/// y notify-send en Linux.
+/// Un aviso corto: una notificación en Windows y Linux, y un cartel que sale del icono en Mac.
 pub fn notify(title: &str, text: &str) {
     crate::log::line(&format!("Aviso: {title}"));
-    #[cfg(windows)]
-    imp::balloon(title, text);
-    #[cfg(target_os = "macos")]
-    {
-        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-        let script = format!("display notification \"{}\" with title \"{}\"", esc(text), esc(title));
-        let mut c = crate::system::tool("osascript");
-        c.args(["-e", &script]);
-        std::thread::spawn(move || crate::system::spawn_detached(c));
+    imp::note(title, text);
+}
+
+/// Han abierto la app a mano, y siempre está ya funcionando: enseña el editor o, si no hay móvil, dónde está.
+pub fn show_up() {
+    if connected() {
+        return open_editor();
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let mut c = crate::system::tool("notify-send");
-        c.args(["-i", "sdm-escritorio", title, text]);
-        std::thread::spawn(move || crate::system::spawn_detached(c));
+    #[cfg(target_os = "macos")]
+    let place = "arriba a la derecha, en la barra de menús";
+    #[cfg(not(target_os = "macos"))]
+    let place = "junto al reloj";
+    notify("SDM ya está funcionando", &format!("Lo tienes {place}. Enchufa el móvil por el cable y se conectará solo."));
+}
+
+/// «SDM Escritorio, versión 64», para el menú.
+fn version_text() -> String {
+    match crate::update::build() {
+        0 => format!("SDM Escritorio {}", crate::VERSION),
+        b => format!("SDM Escritorio, versión {b}"),
     }
 }
 
-/// «SDM Escritorio 0.1.0 · compilación 4», para el menú.
-fn version_text() -> String {
-    let b = crate::update::build();
-    if b > 0 { format!("SDM Escritorio {} · compilación {b}", crate::VERSION) } else { format!("SDM Escritorio {}", crate::VERSION) }
+/// La primera línea del menú: cómo está.
+fn status_text(on: bool) -> &'static str {
+    if on { "Móvil conectado" } else { "Esperando al móvil…" }
 }
 
 /// Bloquea para siempre: o atiende el icono, o simplemente espera (la conexión va en su propio hilo).
@@ -81,7 +84,7 @@ fn state() -> u8 {
 /// Píxeles del icono con un punto naranja arriba a la derecha si hay una actualización.
 #[allow(dead_code)]
 fn icon_rgba(on: bool, upd: bool, size: u32) -> Vec<u8> {
-    let mut px = pixels(on, size).to_vec();
+    let mut px = pixels(on, size);
     if upd {
         let s = size as f32;
         let (cx, cy, r) = (s * 0.8, s * 0.2, s * 0.16);
@@ -100,14 +103,54 @@ fn icon_rgba(on: bool, upd: bool, size: u32) -> Vec<u8> {
     px
 }
 
-/// Píxeles RGBA del icono (32 o 64 px), en color o en gris.
+/// Píxeles RGBA del icono, en color o en gris. Los de 32 y 64 están dibujados; a otra medida, cada uno es la media de los que ocupa en el de 64.
 #[allow(dead_code)]
-fn pixels(on: bool, size: u32) -> &'static [u8] {
-    match (on, size) {
-        (true, 64) => include_bytes!("../../assets/icono/bandeja-color-64.rgba"),
-        (false, 64) => include_bytes!("../../assets/icono/bandeja-gris-64.rgba"),
-        (true, _) => include_bytes!("../../assets/icono/bandeja-color-32.rgba"),
-        (false, _) => include_bytes!("../../assets/icono/bandeja-gris-32.rgba"),
+fn pixels(on: bool, size: u32) -> Vec<u8> {
+    let big: &[u8; 64 * 64 * 4] = if on { include_bytes!("../../assets/icono/bandeja-color-64.rgba") } else { include_bytes!("../../assets/icono/bandeja-gris-64.rgba") };
+    match size {
+        64 => return big.to_vec(),
+        32 => return if on { include_bytes!("../../assets/icono/bandeja-color-32.rgba") } else { include_bytes!("../../assets/icono/bandeja-gris-32.rgba") }.to_vec(),
+        _ => {}
+    }
+    let k = 64.0 / size as f32;
+    let mut out = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let (x0, x1, y0, y1) = (x as f32 * k, (x + 1) as f32 * k, y as f32 * k, (y + 1) as f32 * k);
+            let (mut sum, mut all) = ([0f32; 4], 0f32);
+            for j in y0 as usize..(y1.ceil() as usize).min(64) {
+                for i in x0 as usize..(x1.ceil() as usize).min(64) {
+                    let part = (y1.min(j as f32 + 1.0) - y0.max(j as f32)) * (x1.min(i as f32 + 1.0) - x0.max(i as f32));
+                    let p = &big[(j * 64 + i) * 4..][..4];
+                    let a = p[3] as f32 * part;
+                    for c in 0..3 {
+                        sum[c] += p[c] as f32 * a;
+                    }
+                    sum[3] += a;
+                    all += part;
+                }
+            }
+            let a = sum[3].max(f32::MIN_POSITIVE);
+            out.extend([sum[0] / a, sum[1] / a, sum[2] / a, sum[3] / all].map(|v| v.round() as u8));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn icono_a_medida() {
+        for on in [true, false] {
+            let mean = |v: &[u8]| (0..4).map(|c| v.chunks(4).map(|p| p[c] as f32 * p[3] as f32 / 255.0).sum::<f32>() / (v.len() / 4) as f32).collect::<Vec<_>>();
+            let big = mean(&super::pixels(on, 64));
+            for size in [16, 20, 24, 28, 32, 40, 48, 96] {
+                let v = super::pixels(on, size);
+                assert_eq!(v.len() as u32, size * size * 4);
+                assert!(mean(&v).iter().zip(&big).all(|(a, b)| (a - b).abs() < 6.0), "{size}: {:?} {big:?}", mean(&v));
+                assert_ne!(super::icon_rgba(on, true, size), v, "con actualización lleva su punto");
+            }
+        }
     }
 }
 
@@ -116,9 +159,9 @@ fn pixels(on: bool, size: u32) -> &'static [u8] {
 #[cfg(windows)]
 mod imp {
     use std::sync::atomic::{AtomicIsize, AtomicU32, AtomicU8, Ordering};
-    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::core::{w, HSTRING, PCSTR, PCWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
     use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW};
     use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
     use windows::Win32::UI::WindowsAndMessaging::*;
@@ -137,7 +180,9 @@ mod imp {
         if h != 0 {
             return h;
         }
-        let h = make_icon(st.is_multiple_of(2), st > 2);
+        // A su medida exacta (16 píxeles, 24 con la pantalla al 150 %…): si lo encoge Windows, sale borroso.
+        let side = unsafe { GetSystemMetrics(SM_CXSMICON) };
+        let h = make_icon(st.is_multiple_of(2), st > 2, side.clamp(16, 128) as u32);
         ICONS[i].store(h, Ordering::Relaxed);
         h
     }
@@ -146,9 +191,13 @@ mod imp {
     const ID_UPDATE: usize = 4;
     const ID_CHECK: usize = 5;
 
-    /// Globo de aviso sobre el icono (Windows lo muestra como notificación).
-    pub fn balloon(title: &str, text: &str) {
-        use windows::Win32::UI::Shell::{NIF_INFO, NIIF_INFO};
+    /// Globo de aviso sobre el icono (Windows lo muestra como notificación), con el dibujo de SDM.
+    pub fn note(title: &str, text: &str) {
+        use windows::Win32::UI::Shell::{NIF_INFO, NIIF_LARGE_ICON, NIIF_USER};
+        static LARGE: AtomicIsize = AtomicIsize::new(0);
+        if LARGE.load(Ordering::Relaxed) == 0 {
+            LARGE.store(make_icon(true, false, unsafe { GetSystemMetrics(SM_CXICON) }.clamp(32, 256) as u32), Ordering::Relaxed);
+        }
         for _ in 0..20 {
             if HWND_TRAY.load(Ordering::Relaxed) != 0 { break; }
             std::thread::sleep(std::time::Duration::from_millis(500));
@@ -160,7 +209,8 @@ mod imp {
             hWnd: HWND(h as _),
             uID: 1,
             uFlags: NIF_INFO,
-            dwInfoFlags: NIIF_INFO,
+            dwInfoFlags: NIIF_USER | NIIF_LARGE_ICON,
+            hBalloonIcon: HICON(LARGE.load(Ordering::Relaxed) as _),
             ..Default::default()
         };
         let t: Vec<u16> = title.encode_utf16().take(63).collect();
@@ -173,13 +223,13 @@ mod imp {
     static SHOWN: AtomicU8 = AtomicU8::new(0);
 
     /// Icono a partir de los píxeles RGBA (Windows los quiere en BGRA).
-    fn make_icon(on: bool, upd: bool) -> isize {
-        let mut bgra = super::icon_rgba(on, upd, 32);
+    fn make_icon(on: bool, upd: bool, side: u32) -> isize {
+        let mut bgra = super::icon_rgba(on, upd, side);
         for p in bgra.chunks_exact_mut(4) {
             p.swap(0, 2);
         }
-        let and_mask = [0u8; 32 * 32 / 8];
-        unsafe { CreateIcon(None, 32, 32, 1, 32, and_mask.as_ptr(), bgra.as_ptr()).map(|h| h.0 as isize).unwrap_or(0) }
+        let and_mask = vec![0u8; (side.div_ceil(16) * 2 * side) as usize];
+        unsafe { CreateIcon(None, side as i32, side as i32, 1, 32, and_mask.as_ptr(), bgra.as_ptr()).map(|h| h.0 as isize).unwrap_or(0) }
     }
 
     fn notify(hwnd: HWND, action: windows::Win32::UI::Shell::NOTIFY_ICON_MESSAGE) -> bool {
@@ -217,22 +267,44 @@ mod imp {
         }
     }
 
+    /// El menú, claro u oscuro como la barra de tareas. Windows lo pinta siempre claro si no se le pide otra cosa: se hace con las
+    /// funciones 135 (qué modo) y 136 (volver a pintarlos) de «uxtheme», las que usan sus propios programas desde Windows 10 (1903).
+    fn follow_theme() {
+        use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+        use windows::Win32::System::SystemInformation::{GetVersionExW, OSVERSIONINFOW};
+        unsafe {
+            let mut v = OSVERSIONINFOW { dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32, ..Default::default() };
+            if GetVersionExW(&mut v).is_err() || v.dwBuildNumber < 18362 {
+                return;
+            }
+            let (mut light, mut size) = (1u32, 4u32);
+            let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+            let _ = RegGetValueW(HKEY_CURRENT_USER, key, w!("SystemUsesLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut light as *mut u32 as _), Some(&mut size));
+            let Ok(lib) = LoadLibraryW(w!("uxtheme.dll")) else { return };
+            let (Some(mode), Some(repaint)) = (GetProcAddress(lib, PCSTR(135 as _)), GetProcAddress(lib, PCSTR(136 as _))) else { return };
+            let mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(mode);
+            let repaint: unsafe extern "system" fn() = std::mem::transmute(repaint);
+            mode(if light == 0 { 2 } else { 3 }); // 2: siempre oscuro; 3: siempre claro
+            repaint();
+        }
+    }
+
     fn menu(hwnd: HWND) {
         let on = super::connected();
+        follow_theme();
         unsafe {
             let Ok(m) = CreatePopupMenu() else { return };
-            let status = HSTRING::from(if on { "✓ Móvil conectado" } else { "Esperando al móvil…" });
-            let _ = AppendMenuW(m, MF_STRING | MF_GRAYED, 0, &HSTRING::from(super::version_text()));
-            let _ = AppendMenuW(m, MF_STRING | MF_GRAYED, 0, &status);
-            let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(m, MF_STRING | MF_GRAYED, 0, &HSTRING::from(super::status_text(on)));
             let _ = AppendMenuW(m, if on { MF_STRING } else { MF_STRING | MF_GRAYED }, ID_EDITOR, w!("Abrir el editor"));
-            let _ = AppendMenuW(m, MF_STRING, ID_LOG, w!("Ver el registro"));
+            let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
             if crate::update::available() > 0 {
-                let _ = AppendMenuW(m, MF_STRING, ID_UPDATE, w!("⬆ Actualizar ahora"));
+                let _ = AppendMenuW(m, MF_STRING, ID_UPDATE, w!("Actualizar ahora"));
             } else {
                 let _ = AppendMenuW(m, MF_STRING, ID_CHECK, w!("Buscar actualizaciones"));
             }
+            let _ = AppendMenuW(m, MF_STRING, ID_LOG, w!("Ver el registro"));
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(m, MF_STRING | MF_GRAYED, 0, &HSTRING::from(super::version_text()));
             let _ = AppendMenuW(m, MF_STRING, ID_QUIT, w!("Salir de SDM"));
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -366,9 +438,10 @@ mod imp {
     use objc2::{define_class, msg_send, sel, AnyThread, MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
         NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBitmapFormat, NSBitmapImageRep, NSColorSpace, NSDeviceRGBColorSpace,
-        NSImage, NSMenu, NSMenuItem, NSRunningApplication, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
+        NSColor, NSFont, NSImage, NSMenu, NSMenuItem, NSPopover, NSPopoverBehavior, NSRunningApplication, NSStatusBar, NSStatusItem, NSTextField, NSVariableStatusItemLength, NSView, NSViewController,
+        NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
     };
-    use objc2_foundation::{NSDistributedNotificationCenter, NSNotificationSuspensionBehavior, NSActivityOptions, NSNotification, NSProcessInfo, NSSize, NSString};
+    use objc2_foundation::{NSDistributedNotificationCenter, NSNotificationSuspensionBehavior, NSActivityOptions, NSNotification, NSPoint, NSProcessInfo, NSRect, NSRectEdge, NSSize, NSString};
     use std::cell::{Cell, RefCell};
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -379,6 +452,9 @@ mod imp {
         static SHOWN: Cell<Option<(bool, bool, bool)>> = const { Cell::new(None) };
         static UPDATE: RefCell<Option<Retained<NSMenuItem>>> = const { RefCell::new(None) };
         static PERMISSION: RefCell<Option<Retained<NSMenuItem>>> = const { RefCell::new(None) };
+        /// El cartel que está puesto, y cuántos van: el reloj de uno no puede quitar el siguiente.
+        static NOTE: RefCell<Option<Retained<NSPopover>>> = const { RefCell::new(None) };
+        static NOTES: Cell<usize> = const { Cell::new(0) };
     }
 
     define_class!(
@@ -445,10 +521,82 @@ mod imp {
         }
     );
 
+    define_class!(
+        // Lo de dentro de un cartel: al tocarlo, se quita.
+        #[unsafe(super(NSView))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "SDMCartel"]
+        struct Cartel;
+
+        impl Cartel {
+            #[unsafe(method(hitTest:))]
+            fn hit_test(&self, _donde: NSPoint) -> *const NSView {
+                self as *const Self as _
+            }
+            #[unsafe(method(mouseDown:))]
+            fn mouse_down(&self, _toque: Option<&AnyObject>) {
+                close_note(NOTES.get() as _);
+            }
+        }
+    );
+
     #[link(name = "System", kind = "dylib")]
     extern "C" {
         static _dispatch_main_q: c_void;
         fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
+        fn dispatch_time(from: u64, nanoseconds: i64) -> u64;
+        fn dispatch_after_f(when: u64, queue: *const c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
+    }
+
+    /// Un cartel que sale del icono de la barra de menús. Las notificaciones de macOS no sirven: una app sin firmar no las puede enviar, y las de
+    /// «osascript» no salen si no se han activado antes para el Editor de Scripts.
+    pub fn note(title: &str, text: &str) {
+        for _ in 0..20 {
+            if READY.load(Ordering::Acquire) { break; }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        if READY.load(Ordering::Acquire) {
+            let what = Box::into_raw(Box::new((title.to_string(), text.to_string())));
+            unsafe { dispatch_async_f(std::ptr::addr_of!(_dispatch_main_q), what as _, show_note) };
+        }
+    }
+
+    extern "C" fn show_note(what: *mut c_void) {
+        let (title, text) = *unsafe { Box::from_raw(what as *mut (String, String)) };
+        let (Some(mtm), Some(button)) = (MainThreadMarker::new(), MainThreadMarker::new().and_then(|m| ITEM.with(|i| i.borrow().as_ref().and_then(|i| i.button(m))))) else { return };
+        close_note(NOTES.get() as _);
+        let (top, body) = (NSTextField::labelWithString(&NSString::from_str(&title), mtm), NSTextField::wrappingLabelWithString(&NSString::from_str(&text), mtm));
+        top.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
+        body.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+        body.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        let (a, b) = (top.sizeThatFits(NSSize::new(320.0, 1000.0)), body.sizeThatFits(NSSize::new(280.0, 1000.0)));
+        let (w, pad) = (a.width.max(b.width).ceil(), 14.0);
+        let all = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(w + 2.0 * pad, a.height + 4.0 + b.height + 2.0 * pad));
+        let view: Retained<Cartel> = unsafe { msg_send![Cartel::alloc(mtm), initWithFrame: all] };
+        body.setFrame(NSRect::new(NSPoint::new(pad, pad), NSSize::new(w, b.height)));
+        top.setFrame(NSRect::new(NSPoint::new(pad, pad + b.height + 4.0), NSSize::new(w, a.height)));
+        view.addSubview(&top);
+        view.addSubview(&body);
+        let inside = NSViewController::new(mtm);
+        inside.setView(&view);
+        let pop = NSPopover::new(mtm);
+        pop.setBehavior(NSPopoverBehavior::ApplicationDefined);
+        pop.setContentViewController(Some(&inside));
+        pop.setContentSize(all.size);
+        pop.showRelativeToRect_ofView_preferredEdge(button.bounds(), &button, NSRectEdge::MinY);
+        NOTE.with(|n| *n.borrow_mut() = Some(pop));
+        let turn = NOTES.get() + 1;
+        NOTES.set(turn);
+        unsafe { dispatch_after_f(dispatch_time(0, 8_000_000_000), std::ptr::addr_of!(_dispatch_main_q), turn as _, close_note) };
+    }
+
+    /// Quita el cartel, si sigue siendo el número `turn`.
+    extern "C" fn close_note(turn: *mut c_void) {
+        if turn as usize == NOTES.get() {
+            if let Some(p) = NOTE.with(|n| n.borrow_mut().take()) {
+                p.close();
+            }
+        }
     }
     /// El icono ya existe (antes no hay nada que redibujar).
     static READY: AtomicBool = AtomicBool::new(false);
@@ -521,7 +669,7 @@ mod imp {
         });
         STATUS.with(|s| {
             if let Some(st) = s.borrow().as_ref() {
-                let t = if blocked { "macOS no deja a SDM hablar con el móvil" } else if on { "✓ Móvil conectado" } else { "Esperando al móvil…" };
+                let t = if blocked { "macOS no deja a SDM hablar con el móvil" } else { super::status_text(on) };
                 st.setTitle(&NSString::from_str(t));
             }
         });
@@ -545,19 +693,19 @@ mod imp {
         let target: Retained<Bandeja> = unsafe { msg_send![Bandeja::alloc(mtm), init] };
         app.setDelegate(Some(ProtocolObject::from_ref(&*target)));
         let menu = NSMenu::new(mtm);
-        add(&menu, &super::version_text(), None, &target, mtm);
-        let status = add(&menu, "Esperando al móvil…", None, &target, mtm);
+        let status = add(&menu, super::status_text(false), None, &target, mtm);
         let perm = add(&menu, "⚠️ Dar permiso: baja a «Red local» y activa «SDM»…", Some(sel!(permiso:)), &target, mtm);
         perm.setHidden(true);
         PERMISSION.with(|p| *p.borrow_mut() = Some(perm));
-        menu.addItem(&NSMenuItem::separatorItem(mtm));
         add(&menu, "Abrir el editor", Some(sel!(abrirEditor:)), &target, mtm);
-        add(&menu, "Ver el registro", Some(sel!(verRegistro:)), &target, mtm);
-        add(&menu, "Buscar actualizaciones", Some(sel!(buscar:)), &target, mtm);
-        let upd = add(&menu, "⬆ Actualizar ahora", Some(sel!(actualizar:)), &target, mtm);
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        let upd = add(&menu, "Actualizar ahora", Some(sel!(actualizar:)), &target, mtm);
         upd.setHidden(true);
         UPDATE.with(|u| *u.borrow_mut() = Some(upd));
+        add(&menu, "Buscar actualizaciones", Some(sel!(buscar:)), &target, mtm);
+        add(&menu, "Ver el registro", Some(sel!(verRegistro:)), &target, mtm);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
+        add(&menu, &super::version_text(), None, &target, mtm);
         add(&menu, "Salir de SDM", Some(sel!(salir:)), &target, mtm);
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         item.setMenu(Some(&menu));
@@ -617,6 +765,25 @@ mod imp {
         }
     }
 
+    /// Una notificación del escritorio. La conexión se queda abierta: si se cierra, GNOME la quita al momento.
+    pub fn note(title: &str, text: &str) {
+        use zbus::{blocking::Connection, zvariant::Value};
+        static BUS: Mutex<Option<Connection>> = Mutex::new(None);
+        let Ok(mut bus) = BUS.lock() else { return };
+        for _ in 0..2 {
+            if bus.is_none() {
+                *bus = zbus::blocking::connection::Builder::session().and_then(|b| b.method_timeout(Duration::from_secs(5)).build()).ok();
+            }
+            let Some(c) = bus.as_ref() else { return };
+            let about = std::collections::HashMap::from([("desktop-entry", Value::from("sdm-escritorio"))]);
+            let what = ("SDM Escritorio", 0u32, "sdm-escritorio", title, text, Vec::<&str>::new(), about, -1i32);
+            match c.call_method(Some("org.freedesktop.Notifications"), "/org/freedesktop/Notifications", Some("org.freedesktop.Notifications"), "Notify", &what) {
+                Ok(_) => return,
+                Err(_) => *bus = None, // quizá la sesión es otra: se vuelve a conectar una vez
+            }
+        }
+    }
+
     /// ksni quiere ARGB (orden de red); los píxeles están en RGBA.
     fn argb(on: bool, upd: bool, size: u32) -> ksni::Icon {
         let mut data = super::icon_rgba(on, upd, size);
@@ -650,11 +817,9 @@ mod imp {
         }
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
             vec![
-                StandardItem { label: super::version_text(), enabled: false, ..Default::default() }.into(),
-                StandardItem { label: if self.on { "✓ Móvil conectado".into() } else { "Esperando al móvil…".into() }, enabled: false, ..Default::default() }.into(),
-                ksni::MenuItem::Separator,
+                StandardItem { label: super::status_text(self.on).into(), enabled: false, ..Default::default() }.into(),
                 StandardItem { label: "Abrir el editor".into(), enabled: self.on, activate: Box::new(|_| super::open_editor()), ..Default::default() }.into(),
-                StandardItem { label: "Ver el registro".into(), activate: Box::new(|_| super::open_log()), ..Default::default() }.into(),
+                ksni::MenuItem::Separator,
                 StandardItem {
                     label: "Buscar actualizaciones".into(),
                     visible: crate::update::available() == 0,
@@ -663,13 +828,15 @@ mod imp {
                 }
                 .into(),
                 StandardItem {
-                    label: "⬆ Actualizar ahora".into(),
+                    label: "Actualizar ahora".into(),
                     visible: crate::update::available() > 0,
                     activate: Box::new(|_| crate::update::apply_now()),
                     ..Default::default()
                 }
                 .into(),
+                StandardItem { label: "Ver el registro".into(), activate: Box::new(|_| super::open_log()), ..Default::default() }.into(),
                 ksni::MenuItem::Separator,
+                StandardItem { label: super::version_text(), enabled: false, ..Default::default() }.into(),
                 StandardItem {
                     label: "Salir de SDM".into(),
                     activate: Box::new(|_| {

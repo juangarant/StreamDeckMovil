@@ -92,7 +92,7 @@ object PcData {
     @Synchronized fun clear() { song = null; cover = null; output = ""; stats = null; volumes = emptyMap(); heard.clear(); songId = 0 }
 
     /** La carátula, sin leerla más grande de lo que se ve: algunas son enormes. */
-    private fun picture(b: ByteArray): Bitmap? = try {
+    internal fun picture(b: ByteArray): Bitmap? = try {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(b, 0, b.size, o)
         var n = 1

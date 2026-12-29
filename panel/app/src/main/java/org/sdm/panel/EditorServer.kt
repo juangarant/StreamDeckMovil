@@ -38,6 +38,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         fun twitch(json: JSONObject) {}
         /** Categorías de Twitch que se llaman así o, con «», el título y la categoría que tiene ahora el canal. */
         fun twitchAsk(q: String): JSONObject = JSONObject()
+        /** El icono (PNG) de una aplicación del ordenador o de un programa que está sonando. */
+        fun icon(app: String, name: String, sound: Boolean): ByteArray? = null
         /** Una copia de seguridad guardada en el ordenador: la configuración, o {"error":…}. */
         fun backup(name: String): JSONObject = JSONObject()
         /** Redes wifi cercanas y guardadas (tarda unos segundos). */
@@ -192,6 +194,10 @@ class EditorServer(private val ctx: Context, private val api: Api) {
             method == "GET" && path == "/api/pc/apps" -> reply(sock, 200, api.pc("apps").toString().toByteArray())
             method == "GET" && path == "/api/pc/outputs" -> reply(sock, 200, api.pc("outputs").toString().toByteArray())
             method == "GET" && path == "/api/pc/volumes" -> reply(sock, 200, api.pc("volumes").toString().toByteArray())
+            method == "GET" && path == "/api/pc/icono" -> {
+                val b = api.icon(query(req[1], "app"), query(req[1], "name"), query(req[1], "suena") == "1")
+                if (b == null) reply(sock, 404, json("error", "sin icono")) else reply(sock, 200, b, "image/png")
+            }
             method == "GET" && path == "/api/pc/recent" -> reply(sock, 200, api.pc("recent").toString().toByteArray())
             method == "GET" && path == "/api/pc/copias" -> reply(sock, 200, api.pc("backups").toString().toByteArray())
             method == "GET" && path == "/api/pc/copia" -> reply(sock, 200, api.backup(query(req[1], "n")).toString().toByteArray())

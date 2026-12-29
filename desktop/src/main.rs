@@ -21,6 +21,7 @@ mod apps;
 mod audio;
 mod copias;
 mod editor;
+mod icon;
 mod install;
 #[cfg(relevo)]
 mod launcher;
@@ -66,6 +67,13 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |a: &str| args.iter().any(|x| x == a);
 
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Some(i) = args.iter().position(|a| a == "--icono") {
+        use std::io::Write;
+        let png = args.get(i + 1).and_then(|p| icon::svg(std::path::Path::new(p)));
+        let _ = std::io::stdout().write_all(&png.unwrap_or_default());
+        return;
+    }
     if has("--red") {
         println!("{}", net::describe());
         return;
@@ -140,7 +148,19 @@ fn run(lock: TcpListener, welcome: bool) {
     if std::env::args().any(|a| a == "--actualizado") {
         std::thread::spawn(|| {
             std::thread::sleep(Duration::from_secs(3)); // que el icono ya esté puesto
-            tray::notify("SDM Escritorio se ha actualizado", &format!("Ya tienes la versión nueva (compilación {}).", update::build()));
+            tray::notify("SDM Escritorio se ha actualizado", &format!("Ya tienes la versión {}.", update::build()));
+        });
+    }
+    // Abierta a mano (desde el menú Inicio o el de aplicaciones), y no por el ordenador al encenderse.
+    if std::env::args().any(|a| a == "--abierta") {
+        std::thread::spawn(|| {
+            for _ in 0..16 {
+                std::thread::sleep(Duration::from_millis(250)); // que le dé tiempo a encontrar el móvil
+                if link::is_connected() {
+                    break;
+                }
+            }
+            tray::show_up();
         });
     }
     update::start();

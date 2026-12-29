@@ -322,7 +322,8 @@ object Obs {
         @Volatile private var downUntil = 0L
 
         fun request(cfg: JSONObject, type: String, data: JSONObject?, quick: Boolean): JSONObject {
-            if (quick && SystemClock.elapsedRealtime() < downUntil) throw IllegalStateException(problem.ifEmpty { "OBS no disponible" })
+            // Si otra conexión ya ha llegado a OBS, es que acaba de volver: no hay que esperar a los 2 s desde el último fallo.
+            if (quick && SystemClock.elapsedRealtime() < downUntil && (this === bg || !bg.connected)) throw IllegalStateException(problem.ifEmpty { "OBS no disponible" })
             synchronized(lock) {
                 var reached = false
                 for (attempt in 1..2) {
@@ -762,7 +763,7 @@ object Obs {
                 val cfg = deckCfg
                 val now = SystemClock.elapsedRealtime()
                 try {
-                    if (!bg.connected) met = false else if (!met && cfg != null) { met = true; if (playing == 0) hush(bg, cfg, false) }
+                    if (!bg.connected) met = false
                     if (cfg == null || !HidOut.netUp) forget()
                     else {
                         if (!hasObsKeys(cfg)) setStates(emptyMap(), emptyMap())
@@ -773,6 +774,7 @@ object Obs {
                         }
                         if (!cfg.optBoolean("barra", true) && !cfg.optBoolean("avisos", true) && !cfg.optBoolean("resumen", true) && !Twitch.ready) { bar = null; alert = null }
                         else if (now - barAt >= 950) { barAt = now; computeBar(cfg) }
+                        if (bg.connected && !met) { bg.request(cfg, "GetCurrentProgramScene", null, false); met = true; metAt = now; if (playing == 0) hush(bg, cfg, false) }
                     }
                 } catch (e: Exception) {
                     forget()
@@ -797,6 +799,19 @@ object Obs {
         states.keys.retainAll(st.keys); states.putAll(st)
         timers.keys.retainAll(tm.keys); timers.putAll(tm)
         if (!same) onStates?.invoke()
+    }
+
+    /** Desde cuándo contesta OBS. */
+    @Volatile private var metAt = 0L
+
+    /**
+     * Espera a que OBS acabe de abrirse. Dice que está listo un poco antes de estarlo, y si justo entonces se le pide crear una escena se
+     * queda colgado para siempre. Si ya lleva un rato funcionando, no espera.
+     */
+    fun settle(cfg: JSONObject) {
+        val s = aside(cfg, "GetStats", null)
+        val left = metAt + 5000 - SystemClock.elapsedRealtime()
+        if (left > 0 && s.optDouble("renderTotalFrames", 0.0) / s.optDouble("activeFps", 60.0).coerceAtLeast(1.0) < 120) Thread.sleep(left.coerceAtMost(5000))
     }
 
     private val warming = java.util.concurrent.atomic.AtomicBoolean()

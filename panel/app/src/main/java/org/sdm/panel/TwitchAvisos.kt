@@ -168,4 +168,7 @@ class Cola {
         until = now + 6000
         return shown
     }
+
+    /** Se ha tocado para quitarla. */
+    @Synchronized fun skip() { shown = null }
 }

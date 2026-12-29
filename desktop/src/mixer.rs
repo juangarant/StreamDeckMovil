@@ -117,6 +117,26 @@ pub fn message(keys: &[(String, String)], all: bool) -> Value {
     m
 }
 
+/// El icono de un programa que suena.
+pub fn icon(id: &str, name: &str) -> Option<Vec<u8>> {
+    let installed = || crate::apps::icon(id, name);
+    #[cfg(windows)]
+    {
+        let own = os::path(id);
+        // Los de la Microsoft Store no lo llevan en su archivo, sino en el menú Inicio.
+        let store = own.as_ref().is_none_or(|p| p.to_lowercase().contains("\\windowsapps\\"));
+        let first = if store { installed() } else { None };
+        first.or_else(|| crate::icon::shell(&own?)).or_else(|| if store { None } else { installed() })
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let apps = group(os::streams().ok()?.into_iter().map(|s| s.app));
+        pick(&apps, id, name).and_then(|a| crate::icon::running(a.origin.as_ref()?.1)).or_else(installed)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    installed().or_else(|| crate::icon::named(id)).or_else(|| crate::icon::named(&name.to_lowercase()))
+}
+
 pub fn change(id: &str, name: &str, to: Change) -> Result<Value, String> {
     let all = os::streams()?;
     let apps = group(all.iter().map(|s| s.app.clone()));
@@ -195,11 +215,21 @@ mod os {
             // Algunos juegos no dejan que se les mire: el propio Windows lleva apuntado su archivo.
             let Some(path) = crate::active::exe_path(pid).or_else(|| of_session(s)) else { return Ok(None) };
             let stem = crate::active::stem(&path);
-            (stem.to_lowercase(), title(&path).unwrap_or(stem))
+            let id = stem.to_lowercase();
+            if let Ok(mut p) = PATHS.lock() {
+                p.insert(id.clone(), path.clone());
+            }
+            (id, title(&path).unwrap_or(stem))
         };
         let v: ISimpleAudioVolume = s.cast()?;
         let app = App { id, name, vol: v.GetMasterVolume()?, muted: v.GetMute()?.as_bool(), origin: None };
         Ok(Some(Stream { app, handle: Handle(v, crate::system::Com::new()) }))
+    }
+
+    /// El archivo de cada programa que ha sonado, para su icono.
+    static PATHS: std::sync::Mutex<std::collections::BTreeMap<String, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    pub fn path(id: &str) -> Option<String> {
+        PATHS.lock().ok()?.get(id).cloned()
     }
 
     unsafe fn of_session(s: &IAudioSessionControl2) -> Option<String> {

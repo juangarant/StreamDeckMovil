@@ -13,6 +13,8 @@ print("arranca", wait(ready, 60), sh("gnome-shell", "--version")); js("import('r
 wait(lambda: js("!Main.layoutManager._startingUp && Main.overview.visible")); js("Main.overview.hide(); 1")
 for e in ("ubuntu-appindicators@ubuntu.com", "appindicatorsupport@rgcjonas.gmail.com"): print(e, sh("gnome-extensions", "enable", e))
 os.environ["WAYLAND_DISPLAY"] = "wayland-0"; sh("pkill", "-x", "sdm-escritorio"); time.sleep(0.5); start(); ph.accept(30); ph.send(t="watch", on=True); time.sleep(12)
+MENU = "const k = Object.keys(Main.panel.statusArea).find(x => /appindicator/i.test(x)), m = k && Main.panel.statusArea[k].menu;"
 print("barra:", js("Object.keys(Main.panel.statusArea)")); foto("u-conectado")
-js("(() => { const k = Object.keys(Main.panel.statusArea).find(x => /appindicator/i.test(x)); if (k) Main.panel.statusArea[k].menu.open(); return k || ''; })()"); time.sleep(1.5); foto("u-menu"); js("(() => { const k = Object.keys(Main.panel.statusArea).find(x => /appindicator/i.test(x)); if (k) Main.panel.statusArea[k].menu.close(); return 1; })()")
-print(sh("notify-send", "-i", "sdm-escritorio", "SDM Escritorio está al día", "Tienes la última versión (compilación 63).")); time.sleep(1); foto("u-aviso"); shell.terminate(); sh("pkill", "-x", "sdm-escritorio"); os._exit(0)
+js("(() => { " + MENU + " if (m) m.open(); return k || ''; })()"); time.sleep(1.5); foto("u-menu")
+print(js("(() => { " + MENU + " const i = m && m._getMenuItems().find(x => x.label && /Buscar/.test(x.label.text)); if (i) i.activate(imports.gi.Clutter.get_current_event()); if (m) m.close(); return i ? i.label.text : 'no está'; })()"))
+time.sleep(4); print("avisos:", js("Main.messageTray.getSources().map(s => s.title + ': ' + s.notifications.map(n => n.title).join()).join(' | ')")); foto("u-aviso"); shell.terminate(); sh("pkill", "-x", "sdm-escritorio"); os._exit(0)

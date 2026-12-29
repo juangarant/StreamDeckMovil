@@ -51,7 +51,7 @@ def obs():
     args = "--multi", "--disable-shutdown-check", "--disable-updater", "--disable-missing-files-check"
     if WIN: exe = next(x for x in Path(os.environ["ProgramFiles"], "obs-studio/bin").glob("*/obs*.exe") if x.stem in ("obs64", "obs-arm64", "obsarm64")); p = run(exe, *args, cwd=exe.parent)
     else: p = run("obs", *args)
-    return p, until(web, 90)
+    s = until(web, 90); time.sleep(8 if platform.machine().lower().startswith(("arm", "aarch")) else 3); return p, s  # contesta un poco antes de haber terminado de abrirse: si entonces se le crea una escena, se queda colgado
 def play(n):
     if not WIN: shutil.copy(shutil.which("paplay"), tmp / n); return run(tmp / n, "--client-name=" + n.capitalize(), tmp / f"{n}.wav")
     if n == "musica": return run("powershell", "-NoProfile", "-Command", f"$p = New-Object Media.SoundPlayer '{tmp / n}.wav'; $p.PlayLooping(); Start-Sleep 9999")

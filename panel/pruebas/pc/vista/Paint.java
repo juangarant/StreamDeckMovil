@@ -8,6 +8,8 @@ public class Paint { public Paint() {} public void setFilterBitmap(boolean b) {}
     public void setTextAlign(Align a) {}
     public void setStyle(Style s) {}
     public void setStrokeCap(Cap c) {}
+    public enum Join { MITER, ROUND, BEVEL }
+    public void setStrokeJoin(Join j) {}
     public Xfermode setXfermode(Xfermode x) { return x; }
     public Xfermode getXfermode() { return null; }
     public ColorFilter setColorFilter(ColorFilter f) { return f; }

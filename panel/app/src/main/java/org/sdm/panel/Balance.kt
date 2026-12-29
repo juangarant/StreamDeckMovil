@@ -1,7 +1,6 @@
 package org.sdm.panel
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.Dialog
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -76,16 +75,16 @@ object Balance {
 
     /** Una encuesta o una predicción en marcha: cómo va, y terminarla. En la predicción, tocar un resultado lo da por ganador. */
     fun vote(a: Activity, g: Twitch.Going, done: (String?) -> Unit) {
-        val total = g.options.sumOf { it.votes }
-        fun line(o: Twitch.Option) = "${o.name}   ${if (total == 0L) 0 else o.votes * 100 / total} %"
-        val b = AlertDialog.Builder(a).setNegativeButton("Cerrar", null)
-        if (g.op == "poll") b.setTitle(g.title).setMessage(g.options.joinToString("\n") { line(it) } + "\n\n" + (if (total == 1L) "1 voto" else "$total votos"))
-            .setPositiveButton("Terminar ya") { _, _ -> Twitch.finish(g, null, done) }
-        else b.setTitle("${g.title}  Toca quién ha ganado").setItems(g.options.map { line(it) }.toTypedArray()) { _, i ->
-            // Reparte puntos de verdad y no se puede deshacer.
-            AlertDialog.Builder(a).setMessage("¿Ha ganado «${g.options[i].name}»? Twitch reparte los puntos y no se puede deshacer.")
-                .setPositiveButton("Sí, ha ganado") { _, _ -> Twitch.finish(g, g.options[i].id, done) }.setNegativeButton("No", null).show()
-        }.setNeutralButton("Devolver los puntos") { _, _ -> Twitch.finish(g, null, done) }
-        b.show()
+        val total = g.options.sumOf { it.votes }; val poll = g.op == "poll"
+        val c = Cartel(a, g.title, if (!poll) "Toca quién ha ganado." else if (total == 1L) "1 voto" else "$total votos")
+        for (o in g.options) {
+            val share = if (total == 0L) 0f else o.votes.toFloat() / total
+            c.row(o.name, "${Math.round(share * 100)} %", share, if (poll) null else ({
+                Cartel(a, "¿Ha ganado «${o.name}»?", "Twitch reparte los puntos y no se puede deshacer.").no("No").yes("Sí, ha ganado") { Twitch.finish(g, o.id, done) }.show()
+            }))
+        }
+        c.no("Cerrar")
+        if (poll) c.yes("Terminar ya") { Twitch.finish(g, null, done) } else c.no("Devolver los puntos") { Twitch.finish(g, null, done) }
+        c.show()
     }
 }

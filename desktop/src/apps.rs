@@ -56,6 +56,20 @@ fn pick<'a>(all: &'a [App], id: &str, name: &str) -> Option<&'a App> {
     all.iter().find(|a| a.id == id).or_else(|| find(&who(id, name), all.iter().map(|a| &a.who)).map(|i| &all[i]))
 }
 
+/// El icono de una de las instaladas.
+pub fn icon(id: &str, name: &str) -> Option<Vec<u8>> {
+    let id = {
+        let all = KNOWN.lock().ok()?;
+        pick(&all, id, name)?.id.clone()
+    };
+    #[cfg(windows)]
+    return crate::icon::shell(&format!("shell:AppsFolder\\{id}"));
+    #[cfg(target_os = "macos")]
+    return crate::icon::file(&id);
+    #[cfg(all(unix, not(target_os = "macos")))]
+    crate::icon::launcher(&id)
+}
+
 pub fn launch(id: &str, name: &str) -> Result<(), String> {
     let local = || KNOWN.lock().ok().and_then(|all| pick(&all, id, name).map(|a| a.id.clone()));
     let found = local().or_else(|| {

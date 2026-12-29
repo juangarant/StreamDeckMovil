@@ -130,8 +130,8 @@ fn autostart(exe: &std::path::Path) {
         if let Err(e) = win::autostart(exe) {
             crate::log::line(&format!("No se pudo poner a arrancar con Windows: {}", e.message()));
         }
-        // Acceso directo en el menú Inicio (con su icono), para abrirla de nuevo si se cierra con «Salir».
-        if let Some(lnk) = win::start_menu_link().filter(|l| !l.exists()) {
+        // Acceso directo en el menú Inicio (con su icono), para abrir el editor o abrirla de nuevo si se cierra con «Salir».
+        if let Some(lnk) = win::start_menu_link() {
             if let Err(e) = win::shortcut(exe, &lnk) {
                 crate::log::line(&format!("No se pudo crear el acceso directo: {}", e.message()));
             }
@@ -163,14 +163,14 @@ fn autostart(exe: &std::path::Path) {
         let icons = data.join("icons/hicolor/256x256/apps");
         let _ = fs::create_dir_all(&icons);
         let _ = fs::write(icons.join("sdm-escritorio.png"), include_bytes!("../../assets/icono/sdm-256.png"));
-        let entry = format!(
-            "[Desktop Entry]\nType=Application\nName=SDM Escritorio\nComment=Complemento del panel SDM del móvil\nExec=\"{}\"\nIcon=sdm-escritorio\nTerminal=false\nCategories=Utility;\n",
-            exe.display()
-        );
-        let _ = fs::write(dir.join("sdm-escritorio.desktop"), format!("{entry}NoDisplay=true\nX-GNOME-Autostart-enabled=true\n"));
+        let entry = |how: &str| {
+            let exe = exe.display();
+            format!("[Desktop Entry]\nType=Application\nName=SDM Escritorio\nComment=Complemento del panel SDM del móvil\nExec=\"{exe}\"{how}\nIcon=sdm-escritorio\nTerminal=false\nCategories=Utility;\n")
+        };
+        let _ = fs::write(dir.join("sdm-escritorio.desktop"), format!("{}NoDisplay=true\nX-GNOME-Autostart-enabled=true\n", entry("")));
         let apps = data.join("applications");
         let _ = fs::create_dir_all(&apps);
-        let _ = fs::write(apps.join("sdm-escritorio.desktop"), entry);
+        let _ = fs::write(apps.join("sdm-escritorio.desktop"), entry(" --abierta"));
     }
 }
 
@@ -248,7 +248,7 @@ pub fn uninstall(quiet: bool) {
         }
         clean();
         if !quiet {
-            message("SDM se ha desinstalado.");
+            message("SDM se ha desinstalado", "Ya no se abrirá al encender el ordenador. El móvil sigue funcionando como teclado, igual que antes.");
         }
         // El propio .exe no se puede borrar mientras se ejecuta: cmd espera un poco y lo borra.
         use std::os::windows::process::CommandExt;
@@ -281,7 +281,7 @@ pub fn uninstall(quiet: bool) {
         }
         clean();
         if !quiet {
-            let _ = tool("notify-send").args(["SDM", "SDM se ha desinstalado."]).spawn();
+            crate::tray::notify("SDM se ha desinstalado", "Ya no se abrirá al encender el ordenador.");
         }
     }
 }
@@ -301,31 +301,58 @@ pub fn first_time() -> bool {
 /// Aviso de bienvenida la primera vez (sin bloquear: la app sigue arrancando).
 pub fn welcome() {
     #[cfg(target_os = "macos")]
-    let text = "SDM ya está funcionando y se abrirá solo al encender el Mac. Lo tienes arriba a la derecha, en la barra de menús.\n\n\
-Enchufa el móvil por el cable. Si el Mac pregunta si SDM puede buscar dispositivos en la red local, pulsa «Permitir»: es para hablar con el móvil.";
-    #[cfg(not(target_os = "macos"))]
-    let text = "SDM está funcionando en segundo plano y se abrirá solo al encender el ordenador. Lo tienes junto al reloj.\n\n\
-Enchufa el móvil por el cable y el icono se pondrá en color.";
+    dialog(
+        "SDM ya está funcionando y se abrirá solo al encender el Mac. Lo tienes arriba a la derecha, en la barra de menús.\n\n\
+Enchufa el móvil por el cable. Si el Mac pregunta si SDM puede buscar dispositivos en la red local, pulsa «Permitir»: es para hablar con el móvil.",
+    );
     #[cfg(windows)]
-    {
-        std::thread::spawn(move || message(text));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        dialog(text);
-    }
+    std::thread::spawn(|| {
+        message(
+            "SDM ya está funcionando",
+            "Se abrirá solo al encender el ordenador. Enchufa el móvil por el cable y su icono, junto al reloj, se pondrá en color.\n\n\
+Si no ves el icono, pulsa la flecha «^» que hay junto al reloj y arrástralo fuera: así lo tendrás siempre a la vista.",
+        )
+    });
     #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let _ = tool("notify-send").args(["SDM", text]).spawn();
-    }
+    std::thread::spawn(|| crate::tray::notify("SDM ya está funcionando", "Se abrirá solo al encender el ordenador. Enchufa el móvil por el cable y su icono, junto al reloj, se pondrá en color."));
 }
 
+/// Un cartel con un botón, con el aspecto de los de Windows de ahora y el icono de SDM. Si no se puede, el de siempre.
 #[cfg(windows)]
-fn message(text: &str) {
-    use windows::core::HSTRING;
-    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK};
+fn message(title: &str, text: &str) {
+    use windows::core::{s, w, BOOL, HRESULT, HSTRING, PCWSTR};
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+    use windows::Win32::UI::Controls::{TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TASKDIALOG_BUTTON, TASKDIALOG_NOTIFICATIONS, TDF_ALLOW_DIALOG_CANCELLATION, TDN_CREATED};
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, SetForegroundWindow, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND};
+    type Show = unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut BOOL) -> HRESULT;
+    unsafe extern "system" fn ready(window: HWND, what: TASKDIALOG_NOTIFICATIONS, _: WPARAM, _: LPARAM, _: isize) -> HRESULT {
+        if what == TDN_CREATED {
+            let _ = SetForegroundWindow(window);
+        }
+        HRESULT(0)
+    }
+    let (title, text) = (HSTRING::from(title), HSTRING::from(text));
     unsafe {
-        MessageBoxW(None, &HSTRING::from(text), &HSTRING::from("SDM"), MB_OK | MB_ICONINFORMATION);
+        let ok = [TASKDIALOG_BUTTON { nButtonID: 1, pszButtonText: w!("Entendido") }];
+        let c = TASKDIALOGCONFIG {
+            cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
+            hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
+            dwFlags: TDF_ALLOW_DIALOG_CANCELLATION,
+            pszWindowTitle: w!("SDM"),
+            Anonymous1: TASKDIALOGCONFIG_0 { pszMainIcon: PCWSTR(1 as _) }, // el icono del programa (build.rs)
+            pszMainInstruction: PCWSTR(title.as_ptr()),
+            pszContent: PCWSTR(text.as_ptr()),
+            cButtons: 1,
+            pButtons: ok.as_ptr(),
+            pfCallback: Some(ready),
+            ..Default::default()
+        };
+        // Solo está en la versión moderna de «comctl32», la que pide el manifiesto (build.rs).
+        let show = LoadLibraryW(w!("comctl32.dll")).ok().and_then(|l| GetProcAddress(l, s!("TaskDialogIndirect")));
+        if show.is_none_or(|f| std::mem::transmute::<_, Show>(f)(&c, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()).is_err()) {
+            MessageBoxW(None, &text, &title, MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+        }
     }
 }
 
@@ -339,13 +366,10 @@ pub fn opened_again() {
         return;
     }
     #[cfg(target_os = "macos")]
-    dialog(if crate::link::is_connected() {
-        "SDM ya está funcionando y conectado con el móvil. Lo tienes arriba a la derecha, en la barra de menús."
-    } else if crate::link::permission::missing() {
-        "SDM ya está funcionando, pero macOS no le deja hablar con el móvil. Arriba a la derecha, en «⚠️ SDM», pulsa «Dar permiso»."
-    } else {
-        "SDM ya está funcionando, esperando a que enchufes el móvil. Lo tienes arriba a la derecha, en la barra de menús."
-    });
+    if crate::link::permission::missing() {
+        return dialog("SDM ya está funcionando, pero macOS no le deja hablar con el móvil. Arriba a la derecha, en «⚠️ SDM», pulsa «Dar permiso».");
+    }
+    std::thread::spawn(crate::tray::show_up);
 }
 
 /// Aviso con un botón. No espera a que se pulse; si ya hay uno delante, no se pone otro encima.
@@ -356,10 +380,11 @@ fn dialog(text: &str) {
     if open.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
         return;
     }
-    let script = format!(
-        "activate\ndisplay dialog \"{}\" with title \"SDM\" buttons {{\"OK\"}} default button \"OK\"",
-        text.replace('\\', "\\\\").replace('"', "\\\"")
-    );
+    let quoted = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+    let app = crate::launcher::app_exe().or_else(|_| std::env::current_exe()).unwrap_or_default();
+    let icon = app.parent().map(|p| p.with_file_name("Resources").join("sdm.icns")).filter(|p| p.is_file());
+    let icon = icon.map(|p| format!(" with icon POSIX file {}", quoted(&p.display().to_string()))).unwrap_or_default();
+    let script = format!("activate\ndisplay dialog {} with title \"SDM\" buttons {{\"Entendido\"}} default button 1{icon}", quoted(text));
     *open = tool("osascript").args(["-e", &script]).stdin(std::process::Stdio::null()).spawn().ok();
 }
 
@@ -387,14 +412,20 @@ mod win {
     }
 
     pub fn shortcut(exe: &Path, lnk: &Path) -> windows::core::Result<()> {
-        use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER};
+        use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
         use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
         let _com = crate::system::Com::new();
         unsafe {
             let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            let file = l.cast::<IPersistFile>()?;
+            let mut with = [0u16; 32];
+            if lnk.exists() && file.Load(&HSTRING::from(lnk), STGM_READ).is_ok() && l.GetArguments(&mut with).is_ok() && with.starts_with(windows::core::w!("--abierta").as_wide()) {
+                return Ok(()); // ya está como tiene que estar
+            }
             l.SetPath(&HSTRING::from(exe))?;
+            l.SetArguments(w!("--abierta"))?;
             l.SetDescription(w!("SDM Escritorio"))?;
-            l.cast::<IPersistFile>()?.Save(&HSTRING::from(lnk), true)
+            file.Save(&HSTRING::from(lnk), true)
         }
     }
 }

@@ -26,10 +26,12 @@ fn main() {
             .set("ProductName", "SDM Escritorio")
             .set("FileDescription", "SDM Escritorio: complemento del panel SDM del móvil")
             .set("CompanyName", "SDM")
-            // Nítido en pantallas con escala (iconos y avisos) y sin pedir nunca permisos de administrador.
+            // Nítido en pantallas con escala (iconos y avisos), con los carteles de Windows de ahora y sin pedir nunca permisos de administrador.
             .set_manifest(r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
 <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>
 <requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo>
+<dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency>
 <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application>
 <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/></application></compatibility>
 <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings>

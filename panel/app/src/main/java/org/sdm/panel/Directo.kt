@@ -248,7 +248,7 @@ object Directo {
         look(cfg)
         if (id in sources) return
         val first = !on
-        if (first) { load(cfg); r(cfg, "CreateScene", JSONObject().put("sceneName", SCENE)) }
+        if (first) { load(cfg); Obs.settle(cfg); r(cfg, "CreateScene", JSONObject().put("sceneName", SCENE)) }
         val name = app.optString("name"); val input = "🔊 $name (SDM)"
         try {
             r(cfg, "CreateInput", JSONObject().put("sceneName", SCENE).put("inputName", input).put("inputKind", KIND).put("sceneItemEnabled", true)

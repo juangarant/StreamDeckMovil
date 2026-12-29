@@ -15,6 +15,8 @@ audio = ["dep:rodio"]
 serde_json = "1"
 # Comprobar que una actualización descargada es exactamente la publicada.
 sha2 = { version = "0.10", default-features = false }
+# Comprimir los iconos de los programas (PNG) que se mandan al móvil.
+miniz_oxide = { version = "0.8", features = ["with-alloc"] }
 rodio = { version = "0.23", default-features = false, features = ["playback", "mp3", "wav", "vorbis", "flac"], optional = true }
 
 [build-dependencies]
@@ -41,6 +43,7 @@ windows = { version = "0.61", features = [
     "Win32_System_Registry",
     "Win32_Storage_FileSystem",
     "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell_Common",
     "Win32_UI_Shell_PropertiesSystem",
@@ -58,7 +61,7 @@ libc = "0.2"
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSObject", "NSProcessInfo", "NSFileManager", "NSNotification", "NSDistributedNotificationCenter", "NSDictionary", "NSGeometry", "objc2-core-foundation"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSMenu", "NSMenuItem", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSRunningApplication", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSColorSpace", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSMenu", "NSMenuItem", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSRunningApplication", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSGraphicsContext", "NSPopover", "NSViewController", "NSTextField", "NSFont", "NSColor", "NSColorSpace", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = "0.13"

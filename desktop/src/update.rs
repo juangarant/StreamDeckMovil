@@ -173,7 +173,7 @@ fn check(manual: bool) -> Result<(), String> {
         AVAILABLE.store(0, Ordering::Relaxed);
         crate::tray::changed();
         if manual {
-            crate::tray::notify("SDM Escritorio está al día", &format!("Tienes la última versión (compilación {}).", build()));
+            crate::tray::notify("SDM Escritorio está al día", &format!("Tienes la última versión, la {}.", build()));
         }
         return Ok(());
     }

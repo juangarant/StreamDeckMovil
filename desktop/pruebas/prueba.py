@@ -6,7 +6,7 @@
 Abre la app de verdad (la misma que se publica), hace de móvil y comprueba lo que contesta, lo que tarda,
 lo que gasta y que rechaza lo que tiene que rechazar. Sale con error si algo falla: así no se publica.
 """
-import http.client, io, json, math, os, platform, re, shutil, socket, struct, subprocess, sys, threading, time, wave
+import base64, http.client, io, json, math, os, platform, re, shutil, socket, struct, subprocess, sys, threading, time, wave
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,6 +16,7 @@ EXE, PHONE = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "127.0.0.2")
 HOME = Path(os.environ["LOCALAPPDATA"]) / "SDM" if SYS == "windows" else Path.home() / ("Library/Application Support/SDM" if SYS == "mac" else ".local/share/sdm")
 LOG = HOME / "sdm.log"
 fails, notes = [], []
+SLOW = SYS == "windows" and platform.machine().upper() == "ARM64"  # la app es para Intel, y un Windows ARM la traduce: la primera vez tarda más
 try: sys.stdout.reconfigure(encoding="utf-8")
 except Exception: pass
 
@@ -208,6 +209,16 @@ check(len(apps) >= (15 if SYS != "linux" else 0) and all(a["id"] and a["name"] f
 print("   ", ", ".join(sorted(names)[:60]))
 if SYS == "mac": check(any(n in names for n in ("Safari",)) and "Finder" in names and not any(n.endswith(".app") for n in names), "están Safari y Finder, sin «.app»"); check("Calculadora" in names, "con sus nombres en español", [n for n in names if n[:3] in ("Cal", "Edi", "Not")])
 
+# El icono de cada una, como lo enseña el sistema. Los primeros, al registro, para verlos.
+if apps:
+    known = ("Google Chrome", "Firefox", "Navegador web Firefox", "Microsoft Edge", "Safari", "Spotify", "Discord", "Visual Studio Code", "Xcode", "Calculator", "Calculadora", "Notepad", "File Explorer", "Finder", "Settings", "Terminal", "Paint")
+    some = sorted(apps, key=lambda a: a["name"] not in known)[:40]; pics, slow = {}, 0
+    for a in some: r, ms = ph.ask(t="icon", app=a["id"], name=a["name"]); pics[a["name"]] = base64.b64decode(r.get("png", "")); slow = max(slow, ms)
+    ok = {n: b for n, b in pics.items() if b.startswith(b"\x89PNG") and len(b) > 300}
+    check(len(ok) >= len(some) * (0.9 if SYS != "linux" else 0.3), "sus iconos", f"{len(ok)} de {len(some)}; sin él: {[n for n in pics if n not in ok][:12]}"); measure("el que más tarda (ms)", f"{slow:.0f}", 3000)
+    for i, (n, b) in enumerate(list(ok.items())[:16]): print(f"CAPTURA icono-{i:02}.png {base64.b64encode(b).decode()}", flush=True)
+r, _ = ph.ask(t="icon", app="/etc/passwd", name="Ninguna Que Exista"); check("error" in r, "solo de las que hay", r)
+
 print("— Abrir aplicaciones y saber cuál está delante")
 ph.send(t="watch", on=True); time.sleep(0.5)
 if SYS != "linux":
@@ -215,7 +226,7 @@ if SYS != "linux":
     check(len(pick) >= 2, "hay aplicaciones con las que probar", pick)
     for n in pick:
         t = time.perf_counter(); r, ms = ph.ask(t="open", app=names[n]); at, m = ph.wait_active(t)
-        check(r.get("ok") is True, f"abre «{n}»", r); measure(f"contesta al abrir «{n}» (ms)", f"{ms:.0f}", 2500)
+        check(r.get("ok") is True, f"abre «{n}»", r); measure(f"contesta al abrir «{n}» (ms)", f"{ms:.0f}", 6000 if SLOW else 2500)
         check(at is not None, f"avisa de que está delante", (m or {}).get("name")); 
         if at: measure(f"de pulsar a «{n}» delante (ms)", f"{(at - t) * 1000:.0f}")
         time.sleep(1)
@@ -438,6 +449,10 @@ for junk in (b"", b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\nsalir\r\n", b"x" * 
     except OSError: pass
 time.sleep(1); check(len(pids()) == 1, "solo se cierra si se lo pide otra copia de SDM")
 before = pids(); start(); ph.accept(20); time.sleep(1.5); after = pids(); check(len(after) == 1 and after != before, "abrirla otra vez sustituye a la anterior", [before, after])
+if SYS == "windows":  # desde el menú Inicio: con el móvil puesto, enseña el editor
+    Web.hits.clear(); start("--abierta"); ph.accept(20); end = time.time() + 30
+    while "/" not in Web.hits and time.time() < end: time.sleep(0.2)
+    check("/" in Web.hits, "abrirla a mano enseña el editor en el navegador", Web.hits[:4]); [sh("taskkill", "/F", "/IM", f"{n}.exe") for n in ("msedge", "firefox", "chrome")]
 hang(ph.c); ph.srv.close(); time.sleep(1)
 s, d, _ = web(); check(s == 503 and "Enchufa" in d.decode(), "sin móvil, el editor lo dice")
 if SYS == "mac": check(not barra.icono("barra-gris"), "y el icono de la barra de menús se queda en gris")

@@ -160,7 +160,7 @@ object AgentLink {
             if (mine) {
                 val gone = synchronized(lock) { (current === s).also { if (it) { connected = false; writer = null; current = null } } }
                 try { s.close() } catch (_: Exception) {}
-                if (gone) { PcData.clear(); onData?.invoke(); Diag.log("SDM Escritorio desconectado") }
+                if (gone) { PcData.clear(); Iconos.clear(); onData?.invoke(); Diag.log("SDM Escritorio desconectado") }
             }
         }
     }

@@ -173,7 +173,7 @@ fn session(s: TcpStream) {
     if let Ok(mut g) = OUT.lock() {
         *g = Some(s);
     }
-    let can = [&["copias"], crate::mixer::can()].concat();
+    let can = [&["copias", "iconos"], crate::mixer::can()].concat();
     send(&json!({ "t": "hello", "app": "sdm-escritorio", "version": crate::VERSION, "build": crate::update::build(), "os": crate::system::OS, "can": can }));
     let mut r = BufReader::new(reader);
     let mut line = Vec::new();
@@ -312,7 +312,7 @@ fn handle(v: Value) {
                 }
             });
         }
-        "apps" | "open" | "url" | "folder" | "sound" | "mic" | "recent" | "outputs" | "output" | "volumes" | "volume" | "backups" | "backup_read" => {
+        "apps" | "open" | "url" | "folder" | "sound" | "mic" | "recent" | "outputs" | "output" | "volumes" | "volume" | "icon" | "backups" | "backup_read" => {
             std::thread::spawn(move || {
                 let body = match t.as_str() {
                     "apps" => crate::apps::list(v["keys"].as_array().map(Vec::as_slice).unwrap_or(&[])),
@@ -332,6 +332,7 @@ fn handle(v: Value) {
                         Err(e) => json!({ "error": e }),
                     },
                     "volumes" => crate::mixer::list(),
+                    "icon" => crate::icon::find(v["app"].as_str().unwrap_or(""), v["name"].as_str().unwrap_or(""), v["sound"].as_bool().unwrap_or(false)),
                     // Con «vol», lo pone ahí; sin él, silencia o vuelve a oírse.
                     "volume" => {
                         let to = v["vol"].as_f64().map_or(crate::mixer::Change::Toggle, |x| crate::mixer::Change::Volume(x as f32));

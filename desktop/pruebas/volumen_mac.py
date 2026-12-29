@@ -69,6 +69,7 @@ try:
     else:
         m = Movil(); check({"volumen", "volumenes"} <= set(m.hello["can"]) and "descargar" not in m.hello["can"], "dice que sabe hacerlo", m.hello)
         l = until(lambda: (x := m.now()) and A in x and B in x and x) or m.now(); check(A in l and B in l and l[A]["name"] == "Musica" and l[A]["vol"] == 1, "ve los dos programas", l)
+        r = m.ask(t="icon", app=A, name=l[A]["name"], sound=True); check(r.get("png", "").startswith("iVBOR"), "su icono", list(r))
         r = m.volume(A, 0.5); check("permiso" in r.get("error", ""), "sin permiso, lo dice", r); check(sounds(1, 1), "y no deja mudo a nadie", heard()); m.close()
 
         permit("kTCCServiceAudioCapture", "org.sdm.escritorio"); m = Movil(); until(lambda: A in m.now()); t = time.time(); r = m.volume(A, 0.5); check(r.get("ok"), "con permiso, baja uno", r)

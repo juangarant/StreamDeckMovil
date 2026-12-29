@@ -113,7 +113,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           open /Applications/SDM.app; sleep 4
-          open /Applications/SDM.app; sleep 2; grep "ya estaba funcionando" ~/Library/Application\ Support/SDM/sdm.log # doble clic estando ya abierta
+          open /Applications/SDM.app; sleep 2; grep "ya estaba funcionando" ~/Library/Application\ Support/SDM/sdm.log && grep "Aviso: SDM ya está funcionando" ~/Library/Application\ Support/SDM/sdm.log # doble clic estando ya abierta
           pkill -x sdm-escritorio; pkill -x osascript; sleep 1
           launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.sdm.escritorio.plist; sleep 4
           launchctl print gui/$(id -u)/org.sdm.escritorio | tee estado.txt | grep -E "state = running|spawn type"
@@ -256,6 +256,116 @@ jobs:
           ditto -x -k SDM-mac.zip /Applications; for i in 1 2; do sudo ifconfig lo0 alias 192.168.77.$i; done
           python3 desktop/pruebas/directo_mac.py /Applications/SDM.app clases
 
+  # Lo mismo en Windows y en Ubuntu: las teclas de OBS, y el sonido de cada programa en lo que se emite y se graba.
+  directo_windows:
+    needs: [build, movil]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+        parte: [teclas, sonido]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sdm-escritorio-windows.exe
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: clases-del-movil
+          path: clases
+      - if: matrix.os == 'windows-latest'
+        continue-on-error: true
+        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
+      - if: matrix.os == 'windows-11-arm'
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File desktop/pruebas/windows11.ps1 -Sonido
+      - name: OBS
+        shell: pwsh
+        run: |
+          if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { winget install --id OBSProject.OBSStudio -e --architecture arm64 --accept-source-agreements --accept-package-agreements --silent --disable-interactivity | Select-Object -Last 5 }
+          if (-not (Test-Path "$env:ProgramFiles\obs-studio\bin")) { choco install obs-studio -y --no-progress | Select-Object -Last 6 }
+          choco install ffmpeg -y --no-progress | Select-Object -Last 3
+          foreach ($i in 1, 2) { netsh interface ipv4 add address "Loopback Pseudo-Interface 1" 192.168.77.$i 255.255.255.0 }; Start-Sleep 3
+      - shell: pwsh
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:Path
+          python desktop/pruebas/obs_pc.py sdm-escritorio-windows.exe clases ${{ matrix.parte }}
+  directo_ubuntu:
+    needs: [build, movil]
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: [teclas, sonido]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sdm-escritorio-linux
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: clases-del-movil
+          path: clases
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends obs-studio obs-plugins ffmpeg xvfb pulseaudio-utils pipewire pipewire-pulse pipewire-alsa wireplumber dbus-daemon && for i in 1 2; do sudo ip addr add 192.168.77.$i/24 dev lo; done
+      - run: chmod +x sdm-escritorio-linux && python3 desktop/pruebas/obs_pc.py sdm-escritorio-linux clases ${{ matrix.parte }}
+
+  # «windows-latest» es un Windows de servidor. Esto es un Windows 11 como el de cualquiera, con su escritorio: el icono, el menú y los avisos, y todo lo demás.
+  windows11:
+    needs: build
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sdm-escritorio-windows.exe
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File desktop/pruebas/windows11.ps1 -Sonido
+      - run: reg add HKLM\SOFTWARE\Policies\Microsoft\Edge /v HideFirstRunExperience /t REG_DWORD /d 1 /f
+      - run: python desktop/pruebas/vista_windows.py sdm-escritorio-windows.exe
+      - if: "!cancelled()"
+        run: python desktop/pruebas/prueba.py sdm-escritorio-windows.exe
+      - if: "!cancelled()"
+        run: python desktop/pruebas/volumen.py sdm-escritorio-windows.exe
+
+  # Fotos de cómo se ve en el Mac y en Ubuntu, para mirarlas. No deciden si se publica.
+  vista_mac:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: SDM-mac.zip
+      - run: |
+          ditto -x -k SDM-mac.zip /Applications; sudo ifconfig lo0 alias 192.168.77.1; defaults write -g AppleLanguages -array es-ES en
+          bash desktop/pruebas/vista_mac.sh /Applications/SDM.app
+  vista_ubuntu:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sdm-escritorio-linux
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gnome-shell gnome-shell-extension-appindicator yaru-theme-gnome-shell yaru-theme-icon yaru-theme-gtk fonts-ubuntu libnotify-bin ffmpeg python3-gi dconf-service dconf-gsettings-backend libglib2.0-bin xdg-utils adwaita-icon-theme gsettings-desktop-schemas
+      - run: |
+          chmod +x sdm-escritorio-linux && sed 's#/gnome.py#/vista_ubuntu.py#' desktop/pruebas/gnome.sh > desktop/pruebas/vista.sh
+          bash desktop/pruebas/vista.sh "$PWD/sdm-escritorio-linux"
+
   # ¿Alguna biblioteca que usa la app tiene un fallo de seguridad conocido?
   bibliotecas:
     runs-on: ubuntu-latest
@@ -269,7 +379,7 @@ jobs:
         working-directory: desktop
 
   publish:
-    needs: [build, volumen, volumen_mac, directo_mac, gnome, bibliotecas]
+    needs: [build, volumen, volumen_mac, directo_mac, directo_windows, directo_ubuntu, windows11, gnome, bibliotecas]
     if: ${{ !contains(github.event.head_commit.message, '[sin publicar]') }} # para probar en las máquinas de verdad sin publicar
     runs-on: ubuntu-latest
     timeout-minutes: 10
