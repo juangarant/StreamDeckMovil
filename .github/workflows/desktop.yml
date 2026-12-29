@@ -219,6 +219,43 @@ jobs:
       - if: failure()
         run: tail -80 gnome-shell.log
 
+  # Cada programa por su cuenta en el directo: la app, el código del móvil y un OBS de verdad, en un Mac.
+  movil:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: bash panel/pruebas/pc/clases.sh clases
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: clases-del-movil
+          path: clases
+  directo_mac:
+    needs: [build, movil]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: SDM-mac.zip
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: clases-del-movil
+          path: clases
+      - run: for i in 1 2 3; do brew install --cask blackhole-2ch obs && break; sleep 10; done; sudo killall coreaudiod
+      - run: |
+          ditto -x -k SDM-mac.zip /Applications; for i in 1 2; do sudo ifconfig lo0 alias 192.168.77.$i; done
+          python3 desktop/pruebas/directo_mac.py /Applications/SDM.app clases
+
   # ¿Alguna biblioteca que usa la app tiene un fallo de seguridad conocido?
   bibliotecas:
     runs-on: ubuntu-latest
@@ -232,7 +269,7 @@ jobs:
         working-directory: desktop
 
   publish:
-    needs: [build, volumen, volumen_mac, gnome, bibliotecas]
+    needs: [build, volumen, volumen_mac, directo_mac, gnome, bibliotecas]
     if: ${{ !contains(github.event.head_commit.message, '[sin publicar]') }} # para probar en las máquinas de verdad sin publicar
     runs-on: ubuntu-latest
     timeout-minutes: 10

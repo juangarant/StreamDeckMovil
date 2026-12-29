@@ -88,10 +88,11 @@ const cortado = () => {
     });
     await caso('programas en el directo', async () => {
       const pc = { os: 'mac', volumen: true, volumenes: true, directo: true }; await finge(pc); const mandado = []; let falla = '', on = [], todo = true;
-      await p.route('**/api/directo', async r => { const m = JSON.parse(r.request().postData() || '{}'); if (m.action) mandado.push(m); if (falla && m.action) return r.fulfill({ json: { error: falla } });
+      await p.route('**/api/directo', async r => { const m = JSON.parse(decodeURIComponent(r.request().headers()['x-cuerpo'] || '{}')); if (m.action) mandado.push(m); if (falla && m.action) return r.fulfill({ json: { error: falla } });
         if (m.action === 'add') on.push({ id: m.id, name: m.name }); if (m.action === 'remove') on = on.filter(o => o.id !== m.id); if (m.action === 'off') on = []; if (m.action === 'whole') todo = m.on; else if (m.action === 'add') todo = false;
         await r.fulfill({ json: { ok: true, on: on.length > 0, programs: on, whole: on.length ? [{ name: 'Audio del Mac', on: todo }] : [] } }); });
       await poner([{ name: 'Inicio', keys: [{ pos: 0, label: 'Spotify', icon: '', action: { type: 'volume', app: 'spotify', name: 'Spotify' } }] }, { name: 'Volumen', volumenes: true, keys: [] }]); await p.waitForFunction(() => agentInfo.directo && obsLive);
+      await p.evaluate(() => { const f = window.fetch; window.fetch = (u, o) => f(u, o && o.body && /directo/.test(u) ? { ...o, headers: { ...o.headers, 'x-cuerpo': encodeURIComponent(o.body) } } : o); }); // con Firefox, Playwright no enseña lo que se manda
       const chip = t => p.locator('#sheetBody .chip', { hasText: t }), clave = async () => (await leer()).pages[0].keys[0].action; await toca('#grid .key[data-pos="0"]'); await p.waitForTimeout(400);
       ck(await p.locator('#sheetBody .chip.sel', { hasText: 'En los dos' }).count() === 1, 'la tecla cambia los dos volúmenes si no se dice otra cosa'); await toca(chip('Lo que oyes tú')); let k = await clave(); ck(k.donde === 'yo', 'o solo lo que se oye', JSON.stringify(k)); await toca(chip('El directo')); k = await clave(); ck(k.donde === 'directo', 'o solo el directo', JSON.stringify(k)); await entero('dónde cambia el volumen'); await toca(chip('En los dos')); k = await clave(); ck(!('donde' in k), 'y al volver no queda nada apuntado', JSON.stringify(k));
       await toca(p.locator('#sheetBody button', { hasText: 'Elegirlos' })); await p.waitForTimeout(400); const fila = t => p.locator('#directo label.row', { hasText: t });
