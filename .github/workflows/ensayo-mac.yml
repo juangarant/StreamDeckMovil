@@ -1,0 +1,22 @@
+name: Ensayo de OBS en Mac
+on:
+  push:
+    paths: [.github/workflows/ensayo-mac.yml]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [macos-latest, macos-15]
+    runs-on: ${{ matrix.n }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: for i in 1 2 3; do brew install --cask blackhole-2ch obs && break; sleep 10; done; sudo killall coreaudiod
+      - run: |
+          curl -sSfLO https://github.com/juangarant/StreamDeckMovil/releases/download/desktop-dev/SDM-mac.zip; ditto -x -k SDM-mac.zip /Applications; sudo ifconfig lo0 alias 127.0.0.2
+          python3 .github/ensayo/obs.py /Applications/SDM.app
