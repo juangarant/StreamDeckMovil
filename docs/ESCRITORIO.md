@@ -80,10 +80,28 @@ a la misma salida. Los que no tocas suenan por su camino de siempre, y si cierra
   sistema*, y activa *SDM*.
 - Si instalaste SDM antes de que existiera esto (compilación 46 o anterior), hay que **descargarlo otra vez** y ponerlo en
   Aplicaciones en lugar del que tienes. La app antigua no puede pedir ese permiso, y no se cambia sola. Solo hace falta una vez.
-- Cambia lo que **oyes tú**. Si OBS recoge el audio del Mac, lo recoge a su volumen de siempre: para el directo está la tecla
-  «Mezclador de volumen». (Si OBS lo recoge por un cable virtual como BlackHole, sí le llega cambiado.)
+- Por sí solo cambia lo que **oyes tú**. Para que cambie también en el directo, mira el apartado siguiente.
 - Si el Mac se atasca un instante (un juego pesado, por ejemplo), macOS a veces deja de darle a SDM el sonido de un programa
   bajado, o se lo da a trozos. SDM se da cuenta y lo recupera solo: se nota un corte, normalmente de dos o tres décimas.
+
+## Mac: cada programa en el directo
+
+OBS recoge el sonido de los programas antes de que SDM los baje. Por eso, si OBS captura el Mac entero, un programa bajado
+sale en el directo a su volumen de siempre (y, muy por debajo, la copia bajada). Se arregla dándole a cada programa su fuente:
+
+1. En el editor: *Ajustes → OBS → Programas en el directo*. Pon a sonar los que uses y actívalos.
+2. SDM crea en OBS una fuente de audio para cada uno, dentro de la escena «🔊 Programas del ordenador (SDM Panel)», y mete esa
+   escena, bloqueada, en las demás. Si tenías una fuente con todo el sonido del Mac, la **silencia** (no la borra).
+
+- Desde ahí, su tecla de volumen cambia las dos cosas a la vez. En cada tecla (o página) se puede elegir: *En los dos*, *Lo que
+  oyes tú* o *El directo*.
+- Los que no elijas no salen en el directo. Si suena uno nuevo, el panel lo avisa arriba: con un toque se añade, o se deja fuera.
+- Si cierras un programa y lo vuelves a abrir, OBS se queda sin su sonido: SDM rehace la fuente sola, con su volumen, sus filtros
+  y sus pistas.
+- *Dejar OBS como estaba* quita todo lo que ha puesto SDM y vuelve a encender lo que silenció.
+- Hace falta OBS 30 o posterior. OBS solo puede recoger programas que tengan una ventana abierta.
+
+En Windows y Linux no hace falta: OBS ya recoge el audio del escritorio con el volumen que tiene cada programa.
 
 ## Pruebas
 

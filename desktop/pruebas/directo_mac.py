@@ -34,16 +34,16 @@ def web():
     except OSError: return None
 def level(p, hz, rate): n = len(p); return math.hypot(sum(x * math.cos(2 * math.pi * hz * i / rate) for i, x in enumerate(p)), sum(x * math.sin(2 * math.pi * hz * i / rate) for i, x in enumerate(p))) * 2 / n / 0.2
 def on_air():  # lo que oiría quien ve el directo: se graba un momento y se mide cada tono
-    w.ask("StartRecord"); time.sleep(3); f = w.ask("StopRecord").get("outputPath"); time.sleep(1.2); out = tmp / "aire.wav"
-    r = sh("afconvert", "-f", "WAVE", "-d", "LEI16@48000", "-c", "1", str(f), str(out))
-    if r.returncode: return ("no se ha podido leer", f, r.stderr[-200:])
-    with wave.open(str(out)) as x: n = x.getnframes(); x.setpos(max(0, n // 2 - 4800)); p = [v / 32768 for v in struct.unpack("<9600h", x.readframes(9600))]
+    w.ask("StartRecord"); time.sleep(3); f = w.ask("StopRecord").get("outputPath"); out = tmp / "aire.wav"; r = None
+    def ready(): nonlocal r; time.sleep(0.8); r = sh("afconvert", "-f", "WAVE", "-d", "LEI16@48000", str(f), str(out)); return not r.returncode  # OBS tarda en cerrar el archivo
+    if not until(ready, 8): return ("no se ha podido leer", f, r.stderr[-200:])
+    with wave.open(str(out)) as x: n, ch = x.getnframes(), x.getnchannels(); x.setpos(max(0, n // 2 - 4800)); p = [v / 32768 for v in struct.unpack(f"<{9600 * ch}h", x.readframes(9600))[::ch]]
     return round(level(p, 440, 48000), 2), round(level(p, 1000, 48000), 2)
 def near(got, want, room=0.08): return len(got) == 2 and all(isinstance(g, float) and abs(g - x) <= room for g, x in zip(got, want))
 def airs(a, b, what): g = on_air(); return check(near(g, (a, b)) or near(g := on_air(), (a, b)), what, g)
 
 for s in ("kTCCServiceScreenCapture", "kTCCServiceAudioCapture", "kTCCServiceMicrophone"): permit(s, OBS)
-permit("kTCCServiceAudioCapture", "org.sdm.escritorio"); permit("kTCCServiceMicrophone", "org.sdm.prueba.oido", A, B)
+permit("kTCCServiceAudioCapture", "org.sdm.escritorio"); permit("kTCCServiceMicrophone", "org.sdm.prueba.oido", A, B, "com.google.Chrome", "com.google.Chrome.helper")  # el altavoz de mentira también es micrófono
 c = HOME / "plugin_config/obs-websocket"; c.mkdir(parents=True, exist_ok=True); (c / "config.json").write_text('{"alerts_enabled":false,"auth_required":false,"first_load":false,"server_enabled":true,"server_password":"x","server_port":4455}')
 for f in ("global.ini", "user.ini"): (HOME / f).write_text("[General]\nFirstRun=true\nMacOSPermissionsDialogLastShown=9\nEnableAutoUpdates=false\nLastVersion=553648128\n")
 sh("sudo", "xattr", "-dr", "com.apple.quarantine", "/Applications/OBS.app")
@@ -67,7 +67,7 @@ try:
     v = w.ask("GetVersion"); print("  · OBS", v.get("obsVersion"), v.get("platformDescription"))
     check(until(lambda: (s := do("ver"))["pc"] and s["obs"], 30), "el móvil está conectado con el ordenador y con OBS", do("ver"))
     first = w.ask("GetCurrentProgramScene")["currentProgramSceneName"]; print("  · crea", w.ask("CreateInput", sceneName=first, inputName="Todo el Mac", inputKind="sck_audio_capture", inputSettings={"type": 0}, sceneItemEnabled=True)); time.sleep(2)
-    airs(1, 1, "de partida, OBS recoge el Mac entero"); before = (w.ask("GetSceneList")["scenes"], [i["inputName"] for i in w.ask("GetInputList")["inputs"]])
+    airs(1, 1, "de partida, OBS recoge el Mac entero"); before = ([s["sceneName"] for s in w.ask("GetSceneList")["scenes"]], [i["inputName"] for i in w.ask("GetInputList")["inputs"]], ["Todo el Mac"])
     r = do("ask", {"action": "add", "id": A}); check(r.get("on") and [x["on"] for x in r["whole"] if x["name"] == "Todo el Mac"] == [False], "se añade un programa y se silencia la que recoge todo", r); do("ask", {"action": "add", "id": B})
     check(until(lambda: w.gets(IN[A]) > 0.9 and w.gets(IN[B]) > 0.9), "a OBS le llega cada uno por su cuenta", (w.gets(IN[A]), w.gets(IN[B]))); airs(1, 1, "en el directo suena cada uno una sola vez")
     r = do("slide", KA, p=0.5); check(sounds(0.25, 1), "un solo gesto lo baja en el ordenador", (r, heard())); airs(0.25, 1, "y en el directo, lo mismo")
@@ -84,7 +84,7 @@ try:
     for i in range(4):
         old = pid(A); sh("pkill", "-f", "tono 440"); until(lambda: w.gets(IN[A]) < 0.05, 4); time.sleep([0.5, 1, 4, 9][i]); musica(); t = time.time(); until(lambda: (heard() or [0])[0] > 0.2, 10); until(lambda: pid(A) not in (old, None) and w.gets(IN[A]) > 0.9, 25); times.append(round(time.time() - t, 1)); print("  · otra vez en", times[-1], "s", pid(A), w.gets(IN[A]))
         if times[-1] > 25: break
-    check(max(times) < 8, "al cerrarlo y volver a abrirlo, OBS recupera su sonido", times); airs(0.25, 1, "con el volumen que tenía, y sin tocar al otro")
+    check(max(times) < 6, "al cerrarlo y volver a abrirlo, OBS recupera su sonido", times); airs(0.25, 1, "con el volumen que tenía, y sin tocar al otro")
     # Si OBS se queda sordo de un programa que sigue abierto, también.
     w.ask("SetInputSettings", inputName=IN[A], inputSettings={"application": "org.nadie"}, overlay=True); until(lambda: w.gets(IN[A]) < 0.05, 4); t = time.time(); ok = until(lambda: w.gets(IN[A]) > 0.9, 30); check(ok, "si OBS deja de recibirlo, SDM lo vuelve a conectar", f"{time.time() - t:.0f} s")
 
@@ -94,10 +94,11 @@ try:
     # Un navegador, que suena desde otro proceso.
     [sh("pkill", "-f", n) for n in ("tono 440", "tono 1000")]; (tmp / "tono.html").write_text("<script>const c = new AudioContext(), o = c.createOscillator(), g = c.createGain(); o.frequency.value = 440; g.gain.value = 0.2; o.connect(g).connect(c.destination); o.start()</script>"); web_ = subprocess.Popen([sys.executable, "-m", "http.server", "4446", "-b", "127.0.0.1", "-d", str(tmp)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     sh("sudo", "xattr", "-dr", "com.apple.quarantine", "/Applications/Google Chrome.app"); sh("open", "-na", "Google Chrome", "--args", f"--user-data-dir={tmp}/chrome", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--autoplay-policy=no-user-gesture-required", "http://127.0.0.1:4446/tono.html"); C = "com.google.chrome"
-    check(until(lambda: do("ver")["missing"] == C, 30), "avisa de que Chrome no sale en el directo", do("ver")); r = do("ask", {"action": "add", "id": C}); do("slide", key(C, "Google Chrome"), p=0.5); check(sounds(0.25, 0), "Chrome, bajado de un gesto", (r.get("error"), heard())); airs(0.25, 0, "y en el directo"); sh("pkill", "-f", "Google Chrome")
+    check(until(lambda: do("ver")["missing"] == C, 30), "avisa de que Chrome no sale en el directo", do("ver")) or photo("chrome"); r = do("ask", {"action": "add", "id": C}); do("slide", key(C, "Google Chrome"), p=0.5); check(sounds(0.25, 0), "Chrome, bajado de un gesto", (r.get("error"), heard())); airs(0.25, 0, "y en el directo"); sh("pkill", "-f", "Google Chrome")
 
-    r = do("ask", {"action": "off"}); [w.ask("RemoveScene", sceneName=s) for s in ("Con otra dentro", "Nueva")]; after = (w.ask("GetSceneList")["scenes"], [i["inputName"] for i in w.ask("GetInputList")["inputs"]])
-    check([s["sceneName"] for s in after[0]] == [s["sceneName"] for s in before[0]] and after[1] == before[1] and w.ask("GetInputMute", inputName="Todo el Mac").get("inputMuted") is False, "al quitarlo, OBS queda como estaba", (r, before, after))
+    r = do("ask", {"action": "off"}); [w.ask("RemoveScene", sceneName=s) for s in ("Con otra dentro", "Nueva")]
+    def has(): return [s["sceneName"] for s in w.ask("GetSceneList")["scenes"]], [i["inputName"] for i in w.ask("GetInputList")["inputs"]], [i["sourceName"] for i in w.ask("GetSceneItemList", sceneName=first)["sceneItems"]]
+    check(until(lambda: has() == before, 5) and w.ask("GetInputMute", inputName="Todo el Mac").get("inputMuted") is False, "al quitarlo, OBS queda como estaba", (r, before, has()))
 except Exception as e: import traceback; check(False, "la prueba ha llegado al final", traceback.format_exc()[-900:])
 finally:
     try: print("  · al final:", do("ver"))

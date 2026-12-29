@@ -59,7 +59,7 @@ object PcData {
     @Synchronized fun apps(now: Long = System.nanoTime() / 1_000_000): List<App> { heard.values.removeAll { it.gone != 0L && now - it.gone > STAY }; return heard.values.sortedBy { it.id == "sonidos-del-sistema" } }
     private fun hear(l: org.json.JSONArray) {
         val now = System.nanoTime() / 1_000_000; val here = HashSet<String>()
-        for (i in 0 until l.length()) { val a = l.optJSONObject(i) ?: continue; val id = a.optString("id"); if (id.isEmpty() || !here.add(id)) continue; heard[id] = App(id, a.optString("name").ifEmpty { id }, level(a), a.optString("bundle"), a.optLong("pid")) }
+        for (i in 0 until l.length()) { val a = l.optJSONObject(i) ?: continue; val id = a.optString("id"); if (id.isEmpty() || !here.add(id)) continue; if (Directo.on && a.optLong("pid") != heard[id]?.takeIf { it.here }?.pid) Directo.poke(); heard[id] = App(id, a.optString("name").ifEmpty { id }, level(a), a.optString("bundle"), a.optLong("pid")) }
         for (a in heard.values) if (a.id !in here && a.gone == 0L) a.gone = now
     }
     private fun level(a: JSONObject): KeyState { val off = a.optBoolean("muted"); return KeyState(false, if (off) "Silenciado" else null, null, off = off, vol = a.optDouble("vol", 0.0).toFloat().coerceAtLeast(0f)) }
