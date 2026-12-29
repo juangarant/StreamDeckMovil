@@ -1,5 +1,5 @@
 // El editor en el navegador: lo que se edita se guarda bien, no se pierde ninguna tecla y no se queda atascado.
-const { N, abre } = require('./navegador');
+const { N, abre, cortada } = require('./navegador');
 const U = 'http://127.0.0.1:7880/'; let bad = 0;
 const ck = (ok, w, x = '') => { console.log((ok ? '  ✓ ' : '  ✗ ') + w + (x !== '' ? '  [' + x + ']' : '')); if (!ok) bad++; };
 const tecla = (pos, action, mas = {}) => ({ pos, label: 'T' + pos, icon: '⭐', color: '#2A2F3A', ...(action ? { action } : {}), ...mas });
@@ -8,7 +8,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
 (async () => {
   const b = await abre();
   const c = await b.newContext({ viewport: { width: 1200, height: 950 } }), p = await c.newPage(); let errs = [];
-  p.on('pageerror', e => errs.push(e.message)); p.on('dialog', d => d.accept());
+  p.on('pageerror', e => cortada(e.message) || errs.push(e.message)); p.on('dialog', d => d.accept());
   const leer = async () => { await p.waitForTimeout(600); return (await p.request.get(U + 'api/config')).json(); };
   const poner = async (pages, mas = {}) => {
     errs = []; await p.goto('about:blank');

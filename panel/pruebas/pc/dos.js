@@ -1,7 +1,7 @@
 // Dos editores a la vez (el del móvil y el del ordenador), o editar con el cable suelto: ninguno pisa al otro.
 // Primero, casos concretos; después, al azar: miles de cambios en los dos lados que hay que juntar, y dos navegadores de
 // verdad con cortes de cable. Al fallar dice la semilla:  SEMILLA=7 SEG=60 CASO=juntar node dos.js
-const { N, dado, abre } = require('./navegador');
+const { N, dado, cortada, abre } = require('./navegador');
 const U = 'http://127.0.0.1:7880/', SEMILLA = +process.env.SEMILLA || 1, SEG = +process.env.SEG || 12; let bad = 0;
 const ck = (ok, w, x = '') => { console.log((ok ? '  ✓ ' : '  ✗ ') + w + (x !== '' && !ok ? '  [' + x + ']' : '')); if (!ok) bad++; };
 const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
@@ -77,7 +77,7 @@ const cable = s => { const f = window.fetch, azar = dado(s * 104729); window.mal
 (async () => {
   const b = await abre(), errs = []; const nuevo = async movil => {
     const c = await b.newContext({ viewport: { width: 1200, height: 950 } }); await c.addInitScript(`window.dado = ${dado}`); if (movil) await c.addInitScript(() => { window.SDM = { close() { window.cerrado = true; }, page() {} }; });
-    const p = await c.newPage(); p.on('pageerror', e => errs.push((e.stack || e.message).split('\n').slice(0, 3).join(' '))); p.on('dialog', d => d.accept()); return p; };
+    const p = await c.newPage(); p.on('pageerror', e => cortada(e.message) || errs.push((e.stack || e.message).split('\n').slice(0, 3).join(' '))); p.on('dialog', d => d.accept()); return p; };
   const p = await nuevo(false), q = await nuevo(true); // p: el ordenador; q: el móvil
   const manda = (data, mas = {}) => p.request.put(U + 'api/config', { headers: { 'X-SDM': '1', ...mas }, data }), leer = async () => (await p.request.get(U + 'api/config')).json();
   const carga = async x => { await x.goto('about:blank'); await x.goto(U + '?movil=1'); await x.waitForFunction(() => loaded && cfg.iconos_lucide); };
@@ -212,8 +212,8 @@ const cable = s => { const f = window.fetch, azar = dado(s * 104729); window.mal
       const nombres = await Promise.all([p, q].map(async e => { const mios = []; for (let i = azar(4); i >= 0; i--) { mios.push(...await e.evaluate(() => { const v = window.vistos = window.vistos || new Map(), l = () => { const m = new Map(cfg.pages.flatMap(p => p.keys).map(k => [k.id, k.label])); for (const [id, x] of m) v.set(id, (v.get(id) || new Set()).add(x)); return m; }, a = l(); T.cambio(); const d = l();
         return [...d].filter(([id, x]) => a.get(id) !== x).concat([...a.keys()].filter(id => !d.has(id)).map(id => ['-' + id, [...v.get(id)]])); })); if (azar(2)) await e.evaluate(() => { flush(); }); if (azar(3) === 0) await e.evaluate(() => { poll(); }); } return mios; }));
       await cortes(0); const g = await calma(); if (!g) { fallo = 'no se ponen de acuerdo'; break; } const hay = new Set(g.pages.flatMap(x => x.keys.map(k => k.id)));
-      // Una tecla nueva o cambiada tiene que seguir, salvo que la quite después quien la cambió, o el otro cuando ya le había llegado así.
-      for (const [mios, suyos] of [nombres, [...nombres].reverse()]) for (const [id, x] of mios) if (!id.startsWith('-') && !hay.has(id) && !mios.some(([i]) => i === '-' + id) && !suyos.some(([i, y]) => i === '-' + id && y.includes(x))) fallo = `se ha perdido «${x}», una tecla nueva o cambiada (${id}): ${JSON.stringify(nombres)}`;
+      // Una tecla nueva o cambiada tiene que seguir (con el último nombre que le haya puesto), salvo que la quite después quien la cambió, o el otro cuando ya le había llegado así.
+      for (const [mios, suyos] of [nombres, [...nombres].reverse()]) for (const [id, x] of new Map(mios)) if (!id.startsWith('-') && !hay.has(id) && !mios.some(([i]) => i === '-' + id) && !suyos.some(([i, y]) => i === '-' + id && y.includes(x))) fallo = `se ha perdido «${x}», una tecla nueva o cambiada (${id}): ${JSON.stringify(nombres)}`;
       for (const e of [p, q]) { const m = await e.evaluate(() => T.revisa()); if (m.length) fallo = m[0]; } if (errs.length) fallo = errs.splice(0)[0];
       if (g.pages.length > 9 || hay.size > 60) { const c = await p.evaluate(() => { cfg = { ...cfg, pages: [{ name: 'I', keys: [] }] }; adopt(cfg); page = 0; save(); return flush(); }); if (!c || !await calma()) fallo = 'no se vacía'; } }
     ck(!fallo, `${n} tandas de cambios en dos navegadores, con cortes de cable: siempre acaban iguales y sin perder nada`, `semilla ${SEMILLA}, tanda ${n}: ${fallo}`);
