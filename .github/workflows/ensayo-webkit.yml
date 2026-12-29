@@ -1,0 +1,21 @@
+name: Ensayo del clic en WebKit
+on:
+  push:
+    paths: [.github/workflows/ensayo-webkit.yml, .github/ensayo/webkit.sh]
+permissions:
+  contents: read
+jobs:
+  webkit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: npm install --no-save --ignore-scripts playwright@1.63.0
+        working-directory: panel/pruebas/pc
+      - run: for i in 1 2 3 4; do sudo env "PATH=$PATH" HOME=/root timeout -k 5 240 npx playwright install --with-deps webkit && exit 0; sudo pkill apt-get || true; sleep 3; done; exit 1
+        working-directory: panel/pruebas/pc
+      - run: |
+          (sed '/^# Dos funciones con el mismo nombre/,$d' panel/pruebas/pc/pruebas.sh; cat .github/ensayo/webkit.sh) > panel/pruebas/pc/base.sh
+          sudo -E env -u XDG_RUNTIME_DIR "PATH=$PATH" HOME=/root NAVEGADORES=webkit SEGUNDOS=300 bash panel/pruebas/pc/base.sh
