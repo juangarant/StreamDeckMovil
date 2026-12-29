@@ -1,69 +1,41 @@
 
-// ---- SOLO PARA EL ENSAYO: provocar que un camino se quede mudo, muchas veces, y ver qué lo causa y qué lo arregla.
-thread_local! { static LIVE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; static DRIFT: std::cell::Cell<u32> = const { std::cell::Cell::new(1) }; }
+// ---- SOLO PARA EL ENSAYO: si un camino se queda mudo, qué se oye por otros sitios y qué lo arregla.
+thread_local! { static LIVE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; }
+fn two() -> bool { static T: OnceLock<bool> = OnceLock::new(); *T.get_or_init(|| std::env::var("SDM_DOS").is_ok_and(|v| v == "1")) }
 fn note(s: &str) {
     use std::io::Write;
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/estres.txt") { let _ = f.write_all(format!("{}.{:03} {s}\n", t / 1000, t % 1000).as_bytes()); }
 }
-fn nap(ms: u64) { std::thread::sleep(Duration::from_millis(ms)); }
-fn make(id: &str, live: bool) -> Option<Route> {
-    for _ in 0..40 {
-        let s = programs().into_iter().find(|s| s.app.id == id && !s.procs.is_empty());
-        let main = get::<u32>(SYSTEM, &sys(b"dOut")).filter(|d| *d != 0);
-        if let Some((s, out)) = s.and_then(|s| { let o = s.device.or(main)?; Some((s, o)) }) {
-            LIVE.with(|l| l.set(Some(live)));
-            match Route::new(&s, out, 0.25) { Ok(r) => return Some(r), Err(e) => note(&format!("{id} ERROR {e}")) }
-        }
-        nap(100);
-    }
-    note(&format!("{id} no está")); None
+/// ¿Llega sonido al final de esos `ms`? (por el camino, y por la segunda escucha)
+fn alive(g: &Gain, ms: u64) -> (bool, String) {
+    let (t, a, mut b, mut last) = (Instant::now(), (g.calls.load(Relaxed), g.loud.load(Relaxed), g.loud2.load(Relaxed)), g.loud.load(Relaxed), 0);
+    while t.elapsed() < Duration::from_millis(ms) { std::thread::sleep(Duration::from_millis(10)); let l = g.loud.load(Relaxed); if l != b { (b, last) = (l, t.elapsed().as_millis() as u64); } }
+    (last + 150 > ms, format!("[en {ms} ms: llamadas {} con sonido {} (el último a los {last}) por la segunda {}]", g.calls.load(Relaxed) - a.0, b - a.1, g.loud2.load(Relaxed) - a.2))
 }
-/// ¿Sigue llegando sonido al cabo de `ms`? Y lo que se ha visto.
-fn alive(r: &Route, ms: u64) -> (bool, String) {
-    let (t, look) = (Instant::now(), || (r.gain.calls.load(Relaxed), r.gain.loud.load(Relaxed))); let (first, mut was, mut last, mut start) = (look(), look(), 0, None);
-    while t.elapsed() < Duration::from_millis(ms) { nap(10); let l = look(); if l.1 != was.1 { last = t.elapsed().as_millis() as u64; start.get_or_insert(last); } was = l; }
+fn examine(id: &str, r: &mut Route) {
+    let (l, now) = (r.gain.loud.load(Relaxed), Instant::now());
+    if l != r.seen.0 { r.seen = (l, now); }
     let on: Vec<_> = r.procs.iter().map(|p| get::<u32>(*p, &sys(b"piro")).unwrap_or(9)).collect();
-    (start.is_some() && ms - last < 150, format!("en {ms} ms: llamadas {} con sonido {} (del {:?} al {last}) suena {on:?}", was.0 - first.0, was.1 - first.1, start))
-}
-fn one(id: &str, v: char, k: usize) -> Option<bool> {
-    let t = Instant::now();
-    if v == 'K' { // otro SDM que se cae con un camino puesto
-        let _ = std::process::Command::new(std::env::current_exe().ok()?).env("SDM_STRESS", format!("hijo:{id}")).status(); nap([0, 100, 300, 600, 900][k % 5]);
-    }
-    DRIFT.with(|d| d.set((v != 'F') as u32));
-    let r = if v == 'D' { make(id, true)? } else {
-        let p = make(id, false)?; let w = Instant::now();
-        while !p.gain.heard.load(Relaxed) && w.elapsed() < Duration::from_millis(1500) { nap(10); }
-        if !p.gain.heard.load(Relaxed) { note(&format!("{id} {v} DE PRUEBA SIN SONIDO {}", alive(&p, 500).1)); }
-        nap((k as u64 * 7) % 50);
-        if v == 'B' { let r = make(id, true)?; drop(p); r } else { drop(p); if v == 'C' { nap(300); } make(id, true)? }
-    };
-    let made = t.elapsed().as_millis(); let (ok, seen) = alive(&r, 700);
-    if ok { drop(r); nap(40 + (k as u64 * 13) % 90); return Some(true); }
-    note(&format!("{id} {v} MUDO (vez {k}, hecho en {made} ms) {seen}")); let mut r = r;
-    for (i, w) in [["parar y arrancar", "otro y soltar este", "soltar este y otro", "otra vez"], ["otro y soltar este", "parar y arrancar", "soltar este y otro", "otra vez"], ["esperar", "otro y soltar este", "soltar este y otro", "otra vez"]][k % 3].iter().enumerate() {
-        match *w {
-            "esperar" => {}
-            "parar y arrancar" => unsafe { AudioDeviceStop(r.device, r.run); AudioDeviceStart(r.device, r.run); },
-            "otro y soltar este" => { let n = make(id, true)?; drop(std::mem::replace(&mut r, n)); }
-            _ => { drop(r); nap(300); r = make(id, true)?; }
+    if r.examined || !on.contains(&1) || now - r.seen.1 < Duration::from_millis(400) { return; }
+    r.examined = true;
+    let (ok, a) = alive(&r.gain, 150);
+    note(&format!("MUDO {id}: hecho hace {} ms, callado hace {} ms. En total llamadas {} con sonido {} por la segunda {} · {a} {}", r.born.elapsed().as_millis(), r.seen.1.elapsed().as_millis(), r.gain.calls.load(Relaxed), l, r.gain.loud2.load(Relaxed), if ok { "YA SUENA" } else { "" }));
+    let s = Sound { app: App { id: id.into(), name: id.into(), vol: 1.0, muted: false }, procs: r.procs.clone(), device: Some(r.out) };
+    let out = r.out; let new = |live: bool| { LIVE.with(|l| l.set(Some(live))); let n = Route::new(&s, out, 0.25); LIVE.with(|l| l.set(None)); n };
+    match new(false) { Ok(o) => note(&format!("  otro que solo escucha, con el mudo puesto: {:?} · el mudo: {:?}", alive(&o.gain, 500), alive(&r.gain, 100))), Err(e) => note(&e) }
+    let way = std::process::id() % 2;
+    for w in [["parar y arrancar", "otro en su sitio", "soltar, esperar y otro"], ["otro en su sitio", "parar y arrancar", "soltar, esperar y otro"]][way as usize] {
+        match w {
+            "parar y arrancar" => unsafe { let e = (AudioDeviceStop(r.device, r.run), AudioDeviceStart(r.device, r.run)); if e != (0, 0) { note(&format!("{e:?}")); } },
+            "otro en su sitio" => match new(true) { Ok(mut n) => { n.examined = true; drop(std::mem::replace(r, n)) } Err(e) => note(&e) },
+            _ => {
+                let gain = Gain { want: AtomicU32::new(0), now: AtomicU32::new(0), heard: AtomicBool::new(false), calls: AtomicU32::new(0), loud: AtomicU32::new(0), loud2: AtomicU32::new(0), live: true, left: 0, right: 1 };
+                let none = Route { tap: 0, device: 0, run: None, gain: Arc::new(gain), procs: s.procs.clone(), out, rate: 0.0, born: Instant::now(), quiet: None, resting: false, seen: (0, Instant::now()), examined: true, tap2: 0 };
+                drop(std::mem::replace(r, none)); std::thread::sleep(Duration::from_millis(300)); match new(true) { Ok(mut n) => { n.examined = true; *r = n; } Err(e) => note(&e) }
+            }
         }
-        let (ok, seen) = alive(&r, 700); note(&format!("{id} {v} arreglo {i} «{w}»: {} {seen}", if ok { "SÍ" } else { "no" }));
-        if ok { break; }
+        let (ok, a) = alive(&r.gain, 500); note(&format!("  arreglo «{w}»: {} {a}", if ok { "SÍ" } else { "no" })); if ok { break; }
     }
-    Some(false)
-}
-pub fn stress(mode: &str) {
-    if let Some(id) = mode.strip_prefix("hijo:") { let r = make(id, true); nap(300); if r.is_some() { unsafe { libc::raise(libc::SIGKILL); } } return; }
-    // segundos:variantes:programa,programa
-    let p: Vec<&str> = mode.split(':').collect(); let (secs, vars) = (p[0].parse::<u64>().unwrap(), p[1].to_string());
-    note(&format!("empieza {mode} permiso {}", permit() == Permit::Yes));
-    let all: Vec<_> = p[2].split(',').map(|id| { let (id, vars) = (id.to_string(), vars.clone()); std::thread::spawn(move || {
-        let (t, mut n, v) = (Instant::now(), std::collections::BTreeMap::<char, (u32, u32)>::new(), vars.chars().collect::<Vec<_>>());
-        for k in 0.. { if t.elapsed() > Duration::from_secs(secs) { break; } let c = v[k % v.len()]; match one(&id, c, k / v.len()) { Some(ok) => { let e = n.entry(c).or_default(); e.0 += 1; e.1 += !ok as u32; } None => nap(500) } }
-        note(&format!("RESUMEN {id} {n:?}"));
-    }) }).collect();
-    for t in all { let _ = t.join(); }
-    note("FIN");
+    note("FIN DEL EXAMEN");
 }
