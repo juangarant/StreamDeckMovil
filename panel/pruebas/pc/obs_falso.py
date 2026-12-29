@@ -18,12 +18,14 @@ def mundo(q,a):
         E[a["sceneName"]]=[]; return {}
     if q=="RemoveScene": del E[a["sceneName"]]; quita(a["sceneName"]); return {}
     if q=="CreateSceneItem": return pon(a["sceneName"],n)
+    if q=="GetSceneItemId":
+        l=[i["sceneItemId"] for i in E.get(a["sceneName"],[]) if i["sourceName"]==n]; return {"sceneItemId":l[0]} if l else None
     if q=="SetSceneItemEnabled": it()["sceneItemEnabled"]=a["sceneItemEnabled"]; return {}
     if q in("SetSceneItemLocked",): it()["lock"]=True; return {}
     if q=="SetSceneItemIndex": e=E[a["sceneName"]]; i=it(); e.remove(i); e.insert(a["sceneItemIndex"],i); return {}
     if q=="GetPersistentData": return {"slotValue":X["slot"]}
     if q=="SetPersistentData": X["slot"]=a["slotValue"]; return {}
-    if q=="CreateInput" and a["inputKind"]=="sck_audio_capture":
+    if q=="CreateInput" and a["inputKind"] in("sck_audio_capture","ffmpeg_source"):
         if n in A: return None
         A[n]={"kind":a["inputKind"],"set":a["inputSettings"],"mute":False,"vol":1.0,"filtros":[]}; return pon(a["sceneName"],n)
     if n not in A: return None
@@ -36,6 +38,7 @@ def mundo(q,a):
             for i in s:
                 if i["sourceName"]==n: i["sourceName"]=a["newInputName"]
         return {}
+    if q=="TriggerMediaInputAction": f["orden"]=a["mediaAction"]; return {}
     if q=="GetSourceFilterList": return {"filters":f["filtros"]}
     if q=="CreateSourceFilter": f["filtros"].append({"filterName":a["filterName"],"filterKind":a["filterKind"],"filterSettings":a["filterSettings"],"filterEnabled":True,"filterIndex":len(f["filtros"])}); return {}
     if q=="SetSourceFilterEnabled": next(x for x in f["filtros"] if x["filterName"]==a["filterName"])["filterEnabled"]=a["filterEnabled"]; return {}

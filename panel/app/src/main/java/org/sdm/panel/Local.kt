@@ -356,6 +356,10 @@ class Local(private val ctx: Context) {
         val name = f.substringAfterLast('/').substringAfterLast('\\')
         val file = File(ctx.filesDir, "sonidos/$name")
         if (!file.exists()) throw IllegalStateException("no encuentro el sonido «$name» en el móvil: vuelve a elegirlo en el editor")
+        // Si cada programa sale en el directo por su cuenta, a OBS ya no le llega lo que suena por SDM Escritorio: lo toca OBS, que lo
+        // emite y lo pone en los auriculares.
+        val live = Directo.on && HidOut.netUp
+        if (live) try { return Obs.playSound(cfg, name, a.optDouble("volume", 1.0)) } catch (e: Exception) { Diag.log("Sonido por OBS: ${e.message}; pruebo por SDM Escritorio") }
         // Con SDM Escritorio: por la salida de audio del ordenador (tus auriculares). Si no, por OBS.
         if (AgentLink.connected) {
             val r = AgentLink.request(JSONObject().put("t", "sound").put("file", name).put("size", file.length())

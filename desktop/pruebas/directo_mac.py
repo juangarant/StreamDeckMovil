@@ -96,6 +96,11 @@ try:
     sh("sudo", "xattr", "-dr", "com.apple.quarantine", "/Applications/Google Chrome.app"); sh("open", "-na", "Google Chrome", "--args", f"--user-data-dir={tmp}/chrome", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--autoplay-policy=no-user-gesture-required", "http://127.0.0.1:4446/tono.html"); C = "com.google.chrome"
     check(until(lambda: do("ver")["missing"] == C, 30), "avisa de que Chrome no sale en el directo", do("ver")) or photo("chrome"); r = do("ask", {"action": "add", "id": C}); do("slide", key(C, "Google Chrome"), p=0.5); check(sounds(0.25, 0), "Chrome, bajado de un gesto", (r.get("error"), heard())); airs(0.25, 0, "y en el directo"); sh("pkill", "-f", "Google Chrome")
 
+    # El sonido de una tecla: se oye en el ordenador y en el directo.
+    d = Path(do("dir")["dir"]) / "sonidos"; d.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(d / "pitido.wav"), "wb") as x: x.setnchannels(2); x.setsampwidth(2); x.setframerate(48000); x.writeframes(b"".join(struct.pack("<hh", *[int(6553 * math.sin(2 * math.pi * 1000 * i / 48000))] * 2) for i in range(48000 * 15)))
+    r = do("tap", {"type": "sound", "file": "sonidos/pitido.wav"}); check(sounds(0, 1), "el sonido de una tecla se oye", (r, heard())); airs(0, 1, "y sale en el directo"); do("tap", {"type": "sound", "stop": True}); w.ask("RemoveInput", inputName="🔊 Sonidos del móvil (SDM Panel)")
+
     r = do("ask", {"action": "off"}); [w.ask("RemoveScene", sceneName=s) for s in ("Con otra dentro", "Nueva")]
     def has(): return [s["sceneName"] for s in w.ask("GetSceneList")["scenes"]], [i["inputName"] for i in w.ask("GetInputList")["inputs"]], [i["sourceName"] for i in w.ask("GetSceneItemList", sceneName=first)["sceneItems"]]
     check(until(lambda: has() == before, 5) and w.ask("GetInputMute", inputName="Todo el Mac").get("inputMuted") is False, "al quitarlo, OBS queda como estaba", (r, before, has()))

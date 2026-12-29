@@ -95,6 +95,7 @@ sale en el directo a su volumen de siempre (y, muy por debajo, la copia bajada).
 
 - Desde ahí, su tecla de volumen cambia las dos cosas a la vez. En cada tecla (o página) se puede elegir: *En los dos*, *Lo que
   oyes tú* o *El directo*.
+- Los sonidos de las teclas los toca OBS mientras esto está puesto: se oyen en los auriculares y en el directo.
 - Los que no elijas no salen en el directo. Si suena uno nuevo, el panel lo avisa arriba: con un toque se añade, o se deja fuera.
 - Si cierras un programa y lo vuelves a abrir, OBS se queda sin su sonido: SDM rehace la fuente sola, con su volumen, sus filtros
   y sus pistas.
