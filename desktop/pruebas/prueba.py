@@ -130,6 +130,12 @@ def marco():
     return f"{quien(h)} {c.value} «{t.value}»" + (f" · dentro, {quien(d)}" if d else "")
 
 
+def startfile(what):
+    """Abre algo en Windows como lo abriría una persona. Solo puede ponerlo delante quien acaba de usar el teclado o el ratón: se mueve cero píxeles."""
+    import ctypes
+    ctypes.windll.user32.mouse_event(1, 0, 0, 0, 0); ctypes.windll.user32.AllowSetForegroundWindow(-1); os.startfile(what)
+
+
 def type_key():
     """Pulsa una «x», como la persona que está escribiendo en otra ventana."""
     import ctypes as C
@@ -255,10 +261,10 @@ if SYS != "linux":
             if at is None: lost.append((i, n, since(t)))
         check(not lost, "24 cambios seguidos de una app a otra: avisa de todos", lost)
     if SYS == "windows":  # las de la Tienda salen dentro de un marco, que al principio está vacío
-        t = time.perf_counter(); os.startfile("ms-settings:"); at, m = ph.wait_active(t, lambda m: m["app"] == "systemsettings", 25)
+        t = time.perf_counter(); startfile("ms-settings:"); at, m = ph.wait_active(t, lambda m: m["app"] == "systemsettings", 25)
         if at is None and "SystemSettings" not in marco():  # hay máquinas en las que «Configuración» no llega a abrirse: vale cualquier otra de la Tienda
             print("  · «Configuración» no se ha abierto aquí:", marco(), "·", sh("tasklist", "/FI", "IMAGENAME eq SystemSettings.exe", "/NH").strip()); sh("taskkill", "/F", "/IM", "CalculatorApp.exe"); time.sleep(1.5)
-            t = time.perf_counter(); os.startfile("calculator:"); at, m = ph.wait_active(t, lambda m: m["app"] == "calculatorapp", 25)
+            t = time.perf_counter(); startfile("calculator:"); at, m = ph.wait_active(t, lambda m: m["app"] == "calculatorapp", 25)
         check(at is not None, "avisa de las apps de la Tienda, que aparecen después que su marco (ms)", f"{(at - t) * 1000:.0f} · {m['name']}" if at else (since(t), marco()))
         sh("taskkill", "/F", "/IM", "SystemSettings.exe"); time.sleep(1)
     # Lo normal es estar escribiendo en otra ventana. Entonces Windows deja detrás lo que abre un programa que está en segundo plano.

@@ -12,10 +12,11 @@ reg add HKCU\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement /v 
 reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Privacy /v PrivacyConsentStatus /t REG_DWORD /d 1 /f | Out-Null
 # Al minuto de empezar la sesión, Windows abre los programas de arranque: SDM, si se acaba de instalar, se abriría otra vez en mitad de la prueba. Que lo haga ya.
 foreach ($n in 'StartupDelayInMSec', 'WaitForIdleState') { reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize /v $n /t REG_DWORD /d 0 /f | Out-Null }
-# Dos ventanas que estas máquinas abren solas, y se llevan el teclado en mitad de una prueba: la de actualizar WSL (cada vez que arranca el
-# Explorador: que en su lugar no se abra nada) y la del archivo de paginación.
+# Ventanas que estas máquinas abren solas, y se llevan el teclado en mitad de una prueba: la de actualizar WSL (cada vez que arranca el
+# Explorador: que en su lugar no se abra nada), la del archivo de paginación y la de OneDrive, que se instala solo la primera vez.
 reg add 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe' /v Debugger /t REG_SZ /d "$env:windir\System32\systray.exe" /f | Out-Null
-foreach ($n in 'WWAHost', 'UserOOBEBroker', 'CloudExperienceHost', 'CloudExperienceHostBroker', 'WebExperienceHostApp', 'msoobe', 'FirstLogonAnim', 'oobenetworkconnectionflow', 'wsl', 'SystemPropertiesPerformance') { Stop-Process -Name $n -Force -ErrorAction Ignore }
+reg delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v OneDriveSetup /f 2>&1 | Out-Null
+foreach ($n in 'WWAHost', 'UserOOBEBroker', 'CloudExperienceHost', 'CloudExperienceHostBroker', 'WebExperienceHostApp', 'msoobe', 'FirstLogonAnim', 'oobenetworkconnectionflow', 'wsl', 'SystemPropertiesPerformance', 'OneDriveSetup', 'OneDrive') { Stop-Process -Name $n -Force -ErrorAction Ignore }
 Start-Sleep 2; if (-not (barra)) { Stop-Process -Name explorer -Force -ErrorAction Ignore; Start-Sleep 3; if (-not (Get-Process explorer -ErrorAction Ignore)) { Start-Process explorer } }
 for ($i = 0; $i -lt 40 -and -not (barra); $i++) { Start-Sleep 0.5 }; Start-Sleep 3
 "después: barra de tareas $(barra); $(mios)"
