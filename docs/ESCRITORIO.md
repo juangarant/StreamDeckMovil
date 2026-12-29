@@ -76,7 +76,8 @@ a la misma salida. Los que no tocas suenan por su camino de siempre, y si cierra
 
 - Hace falta **macOS 14.2 o posterior**. La primera vez, el Mac pregunta si SDM puede **grabar el audio del sistema**: pulsa
   *Permitir*. No se graba ni se guarda nada; macOS llama así a recoger el sonido de otro programa.
-- Si pulsaste «No permitir»: *Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y audio del sistema*, y activa *SDM*.
+- Si pulsaste «No permitir»: *Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y del audio del
+  sistema*, y activa *SDM*.
 - Si instalaste SDM antes de que existiera esto (compilación 46 o anterior), hay que **descargarlo otra vez** y ponerlo en
   Aplicaciones en lugar del que tienes. La app antigua no puede pedir ese permiso, y no se cambia sola. Solo hace falta una vez.
 - Cambia lo que **oyes tú**. Si OBS recoge el audio del Mac, lo recoge a su volumen de siempre: para el directo está la tecla

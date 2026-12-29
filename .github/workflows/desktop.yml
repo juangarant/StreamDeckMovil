@@ -184,6 +184,23 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pulseaudio pulseaudio-utils libasound2-dev && chmod +x ${{ matrix.out }}
       - run: python desktop/pruebas/volumen.py ${{ matrix.out }}
 
+  # En Mac no lo hace el sistema, sino SDM: aquí se oye lo que sale, con dos apps tocando un tono, Chrome y Safari.
+  volumen_mac:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: SDM-mac.zip
+      - run: for i in 1 2 3; do brew install --cask blackhole-2ch && break; sleep 10; done; sudo killall coreaudiod
+      - run: |
+          ditto -x -k SDM-mac.zip /Applications; sudo ifconfig lo0 alias 127.0.0.2
+          python3 desktop/pruebas/volumen_mac.py /Applications/SDM.app
+
   # El último Ubuntu, con su escritorio de verdad: la extensión de GNOME, y que lo abierto desde el móvil salga delante.
   gnome:
     runs-on: ubuntu-latest
@@ -213,7 +230,7 @@ jobs:
         working-directory: desktop
 
   publish:
-    needs: [build, volumen, gnome, bibliotecas]
+    needs: [build, volumen, volumen_mac, gnome, bibliotecas]
     if: ${{ !contains(github.event.head_commit.message, '[sin publicar]') }} # para probar en las máquinas de verdad sin publicar
     runs-on: ubuntu-latest
     timeout-minutes: 10

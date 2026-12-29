@@ -235,7 +235,7 @@ pub fn uninstall(quiet: bool) {
     let dir = data_dir();
     let clean = || {
         let _ = fs::remove_dir_all(dir.join("sonidos"));
-        for f in ["sdm.log", "sdm.log.1", "bienvenida"] {
+        for f in ["sdm.log", "sdm.log.1", "bienvenida", "volumenes.json"] {
             let _ = fs::remove_file(dir.join(f));
         }
         let _ = fs::remove_dir(&dir);
