@@ -1,26 +1,10 @@
-// Para probar el volumen en Mac (volumen_mac.py). Según cómo se abra: toca un tono, escucha cuánto suena cada uno, o elige la salida.
+// Para volumen_mac.py. Según cómo se abra: toca un tono, escucha cuánto suena cada uno, o elige la salida.
 import AVFoundation
 import CoreAudio
 import AppKit
-import ScreenCaptureKit
 
 let args = CommandLine.arguments
-func SDMlevel(_ p: [Float], _ hz: Double, _ rate: Double) -> Double { var s = 0.0, c = 0.0; for (i, v) in p.enumerated() { let w = 2 * .pi * hz * Double(i) / rate; s += Double(v) * sin(w); c += Double(v) * cos(w) }; return 2 * (s * s + c * c).squareRoot() / Double(max(p.count, 1)) / 0.2 }
-/// Lo que recogería OBS, que en Mac lo hace con ScreenCaptureKit.
-final class Obs: NSObject, SCStreamOutput, SCStreamDelegate {
-    let out: URL; var got: [Float] = [], s: SCStream?
-    init(_ f: String) { out = URL(fileURLWithPath: f) }
-    func start(_ f: SCContentFilter) async throws {
-        let c = SCStreamConfiguration(); c.capturesAudio = true; c.excludesCurrentProcessAudio = true; c.sampleRate = 48000; c.channelCount = 2; c.width = 2; c.height = 2; c.minimumFrameInterval = CMTime(value: 1, timescale: 1)
-        s = SCStream(filter: f, configuration: c, delegate: self); try s!.addStreamOutput(self, type: .audio, sampleHandlerQueue: .main); try await s!.startCapture()
-    }
-    func stream(_ s: SCStream, didStopWithError e: Error) { print("OBS parado", e); fflush(stdout) }
-    func stream(_ s: SCStream, didOutputSampleBuffer b: CMSampleBuffer, of t: SCStreamOutputType) {
-        guard t == .audio else { return }
-        try? b.withAudioBufferList { l, _ in if let d = l[0].mData { got += UnsafeBufferPointer(start: d.assumingMemoryBound(to: Float.self), count: Int(l[0].mDataByteSize) / 4) } }
-        if got.count >= 9600 { try? String(format: "%.3f %.3f %.3f", Date().timeIntervalSince1970, SDMlevel(got, 440, 48000), SDMlevel(got, 1000, 48000)).write(to: out, atomically: true, encoding: .utf8); got = [] }
-    }
-}
+func level(_ p: [Float], _ hz: Double, _ rate: Double) -> Double { var s = 0.0, c = 0.0; for (i, v) in p.enumerated() { let w = 2 * .pi * hz * Double(i) / rate; s += Double(v) * sin(w); c += Double(v) * cos(w) }; return 2 * (s * s + c * c).squareRoot() / Double(max(p.count, 1)) / 0.2 } // 0.2: lo fuerte que lo tocan
 func prop<T>(_ id: AudioObjectID, _ s: AudioObjectPropertySelector, _ v: inout T) { var a = AudioObjectPropertyAddress(mSelector: s, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0), n = UInt32(MemoryLayout<T>.size); AudioObjectGetPropertyData(id, &a, 0, nil, &n, &v) }
 switch args[1] {
 case "salida": // deja el BlackHole de salida y de entrada: lo que suena se puede volver a oír
@@ -57,23 +41,10 @@ case "oido": // apunta cada poco cuánto se oye de cada tono (1 = como lo tocan)
     let app = NSApplication.shared; app.setActivationPolicy(.accessory)
     let engine = AVAudioEngine(), f = engine.inputNode.outputFormat(forBus: 0), out = URL(fileURLWithPath: args[2])
     engine.inputNode.installTap(onBus: 0, bufferSize: 9600, format: f) { b, _ in
-        let n = Int(b.frameLength), p = b.floatChannelData![0], now = Date().timeIntervalSince1970
-        for i in stride(from: 0, to: n - 959, by: 960) { let q = Array(UnsafeBufferPointer(start: p + i, count: 960)); print(String(format: "H %.3f %.3f %.3f", now - Double(n - i) / f.sampleRate, SDMlevel(q, 440, f.sampleRate), SDMlevel(q, 1000, f.sampleRate))) }; fflush(stdout)
-        func level(_ hz: Double) -> Double { var s = 0.0, c = 0.0; for i in 0..<n { let w = 2 * .pi * hz * Double(i) / f.sampleRate; s += Double(p[i]) * sin(w); c += Double(p[i]) * cos(w) }; return 2 * (s * s + c * c).squareRoot() / Double(n) / 0.2 }
-        try? String(format: "%.3f %.3f %.3f", Date().timeIntervalSince1970, level(440), level(1000)).write(to: out, atomically: true, encoding: .utf8)
+        let p = Array(UnsafeBufferPointer(start: b.floatChannelData![0], count: Int(b.frameLength))), now = Date().timeIntervalSince1970
+        for i in stride(from: 0, to: p.count - 959, by: 960) { let q = Array(p[i..<i + 960]); print(String(format: "H %.3f %.3f %.3f", now - Double(p.count - i) / f.sampleRate, level(q, 440, f.sampleRate), level(q, 1000, f.sampleRate))) } // cada 20 ms
+        fflush(stdout); try? String(format: "%.3f %.3f %.3f", now, level(p, 440, f.sampleRate), level(p, 1000, f.sampleRate)).write(to: out, atomically: true, encoding: .utf8)
     }
     try! engine.start(); print("escuchando", f); fflush(stdout); app.run()
-case "obs": // apunta lo que se recoge de todo el escritorio y lo que se recoge de un solo programa
-    let app = NSApplication.shared; app.setActivationPolicy(.accessory); let all = Obs(args[2]), one = Obs(args[3])
-    Task {
-        do {
-            let c = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false), d = c.displays[0]; print("programas", c.applications.map { $0.bundleIdentifier })
-            try await all.start(SCContentFilter(display: d, excludingApplications: [], exceptingWindows: []))
-            let a = c.applications.filter { $0.bundleIdentifier == args[4] }; print("elegido", a.map { $0.applicationName }); fflush(stdout)
-            try await one.start(SCContentFilter(display: d, including: a, exceptingWindows: []))
-        } catch { print("OBS no puede", error) }
-        fflush(stdout)
-    }
-    app.run()
 default: break
 }

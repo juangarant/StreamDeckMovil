@@ -1,7 +1,7 @@
 name: Ensayo del volumen en Mac
 on:
   push:
-    paths: [.github/workflows/ensayo-mac.yml, .github/ensayo/volumen_mac.py, .github/ensayo/sonido.swift]
+    paths: [.github/workflows/ensayo-mac.yml, desktop/pruebas/volumen_mac.py, desktop/pruebas/sonido_mac.swift]
 permissions:
   contents: read
 jobs:
@@ -26,4 +26,4 @@ jobs:
             curl -fsSLO https://github.com/$GITHUB_REPOSITORY/releases/download/desktop-dev/SDM-mac.zip; ditto -x -k SDM-mac.zip /Applications; grep -A1 "NSAudioCapture\|CFBundleVersion" /Applications/SDM.app/Contents/Info.plist
             V="$HOME/Library/Application Support/SDM/versiones/900"; mkdir -p "$V"; cp $P "$V/SDM"; codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - "$V/SDM"
           fi
-          sudo ifconfig lo0 alias 127.0.0.2; cd ..; python3 .github/ensayo/volumen_mac.py /Applications/SDM.app ${{ matrix.app }}
+          sudo ifconfig lo0 alias 127.0.0.2; cd ..; python3 desktop/pruebas/volumen_mac.py /Applications/SDM.app
