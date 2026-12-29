@@ -23,14 +23,14 @@ def app(name, *args):  # una app de verdad, con su nombre y su icono en el Dock
     (b / "Contents/Info.plist").write_text(f'<plist version="1.0"><dict><key>CFBundleName</key><string>{name}</string><key>CFBundleIdentifier</key><string>org.sdm.prueba.{name.lower()}</string><key>CFBundleExecutable</key><string>sonido</string><key>CFBundlePackageType</key><string>APPL</string><key>NSMicrophoneUsageDescription</key><string>Prueba</string></dict></plist>')
     sh("codesign", "--force", "-s", "-", str(b)); out = str(tmp / (name + ".txt")); return lambda: sh("open", "-n", "--stdout", out, "--stderr", out, str(b), "--args", *args)
 def photo(name): sh("screencapture", "-x", f"{tmp}/f.png"); sh("sips", "-Z", "1000", "-s", "format", "jpeg", "-s", "formatOptions", "40", f"{tmp}/f.png", "--out", f"{tmp}/f.jpg"); print(f"F:{name}:" + base64.b64encode((tmp / "f.jpg").read_bytes()).decode())
-def permit(service, client):
-    q = f"INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier,flags,last_modified) VALUES ('{service}','{client}',0,2,4,1,'UNUSED',0,{int(time.time())});"
+def permit(service, *clients):
+    q = "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier,flags,last_modified) VALUES " + ",".join(f"('{service}','{c}',0,2,4,1,'UNUSED',0,{int(time.time())})" for c in clients) + ";"
     for db in (Path.home(), Path("/")): sh("sudo", "sqlite3", str(db / "Library/Application Support/com.apple.TCC/TCC.db"), q)
     sh("sudo", "killall", "tccd"); time.sleep(1)
 
 print(sh("swiftc", "-O", str(Path(__file__).with_name("sonido_mac.swift")), "-o", TOOL).stderr[-2000:], end="")
 if not check("elegida 0" in sh(TOOL, "salida", "BlackHole").stdout, "hay por dónde sonar"): sys.exit(1)
-for n in ("org.sdm.prueba.oido", A, B, "com.google.Chrome", "com.google.Chrome.helper", "com.apple.Safari", "com.apple.WebKit.GPU"): permit("kTCCServiceMicrophone", n)  # el altavoz de mentira también es micrófono
+permit("kTCCServiceMicrophone", "org.sdm.prueba.oido", A, B, "com.google.Chrome", "com.google.Chrome.helper", "com.apple.Safari", "com.apple.WebKit.GPU")  # el altavoz de mentira también es micrófono
 level = tmp / "nivel.txt"; app("Oido", "oido", str(level))(); musica = app("Musica", "tono", "440"); juego = app("Juego", "tono", "1000"); musica(); juego()
 def heard():
     try: t, a, b = map(float, level.read_text().split()); return (a, b) if time.time() - t < 1 else None
@@ -90,6 +90,7 @@ try:
     def browser(name, id):
         ok = until(lambda: id in m.now(), 30) and sounds(1, 0, 8) and m.now().get(id, {}).get("name") == name
         if not check(ok, f"{name}: sale con su nombre", (heard(), m.now())): print(sh(TOOL, "procesos").stdout, sh("bash", "-c", "ps -Ao pid,ppid,etime,pcpu,args | grep -i 'chrome\\|safari' | cut -c1-230").stdout); photo(name.split()[-1].lower())
+        print(sh(TOOL, "procesos").stdout)
         r = m.volume(id, 0.5); check(r.get("ok") and sounds(0.25, 0), "y se baja", (r, heard())); m.volume(id, 1)
     sh("sudo", "xattr", "-dr", "com.apple.quarantine", "/Applications/Google Chrome.app"); t = time.time()
     sh("open", "-na", "Google Chrome", "--args", f"--user-data-dir={tmp}/chrome", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--autoplay-policy=no-user-gesture-required", "http://127.0.0.1:4446/tono.html?ya")

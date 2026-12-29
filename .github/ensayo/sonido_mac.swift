@@ -6,6 +6,7 @@ import AppKit
 let args = CommandLine.arguments
 func level(_ p: [Float], _ hz: Double, _ rate: Double) -> Double { var s = 0.0, c = 0.0; for (i, v) in p.enumerated() { let w = 2 * .pi * hz * Double(i) / rate; s += Double(v) * sin(w); c += Double(v) * cos(w) }; return 2 * (s * s + c * c).squareRoot() / Double(max(p.count, 1)) / 0.2 } // 0.2: lo fuerte que lo tocan
 func prop<T>(_ id: AudioObjectID, _ s: AudioObjectPropertySelector, _ v: inout T) { var a = AudioObjectPropertyAddress(mSelector: s, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0), n = UInt32(MemoryLayout<T>.size); AudioObjectGetPropertyData(id, &a, 0, nil, &n, &v) }
+func responsible(_ pid: pid_t) -> pid_t { typealias F = @convention(c) (pid_t) -> pid_t; guard let p = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid") else { return -1 }; return unsafeBitCast(p, to: F.self)(pid) }
 switch args[1] {
 case "salida": // deja el BlackHole de salida y de entrada: lo que suena se puede volver a oír
     var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0), n: UInt32 = 0
@@ -24,7 +25,7 @@ case "procesos": // qué procesos ve CoreAudio, y cuáles suenan
     AudioObjectGetPropertyDataSize(1, &a, 0, nil, &n); var ids = [AudioObjectID](repeating: 0, count: Int(n) / 4); AudioObjectGetPropertyData(1, &a, 0, nil, &n, &ids)
     for id in ids {
         var pid: pid_t = 0, o: UInt32 = 0, i: UInt32 = 0, b: Unmanaged<CFString>?; prop(id, kAudioProcessPropertyPID, &pid); prop(id, kAudioProcessPropertyIsRunningOutput, &o); prop(id, kAudioProcessPropertyIsRunningInput, &i); prop(id, kAudioProcessPropertyBundleID, &b)
-        let app = NSRunningApplication(processIdentifier: pid); print("   ", id, pid, b.map { $0.takeRetainedValue() as String } ?? "-", "suena", o, "escucha", i, app?.localizedName ?? "sin nombre", app?.bundleIdentifier ?? "-")
+        let app = NSRunningApplication(processIdentifier: pid), boss = responsible(pid); print("   ", id, pid, b.map { $0.takeRetainedValue() as String } ?? "-", "suena", o, "escucha", i, app?.localizedName ?? "sin nombre", "en el Dock:", app?.activationPolicy == .regular, "· trabaja para", boss, NSRunningApplication(processIdentifier: boss)?.localizedName ?? "nadie")
     }
 case "tono":
     let app = NSApplication.shared; app.setActivationPolicy(.accessory)

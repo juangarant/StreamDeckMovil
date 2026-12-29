@@ -13,15 +13,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: for i in 1 2 3; do brew install --cask blackhole-2ch && break; sleep 10; done; sudo killall coreaudiod
+      - run: (cd desktop && SDM_BUILD=900 cargo build --release --target aarch64-apple-darwin) & (for i in 1 2 3; do brew install --cask blackhole-2ch && break; sleep 10; done; sudo killall coreaudiod) & wait
       - run: |
-          for f in /System/Library/ExtensionKit/Extensions/SecurityPrivacyExtension.appex/Contents/Resources/*.loctable; do plutil -convert json -o - "$f" | python3 -c "
-          import json, sys
-          d = json.load(sys.stdin); en = d.get('en', {}); es = d.get('es', {})
-          for k, v in en.items():
-              if isinstance(v, str) and 'udio Recording' in v: print('NOMBRE', k, '|', v, '|', es.get(k), '|', d.get('es_419', {}).get(k))"; done || true
-          gh run download 52501648359 -R $GITHUB_REPOSITORY -n SDM-mac.zip; ditto -x -k SDM-mac.zip /Applications; sudo ifconfig lo0 alias 127.0.0.2
-          python3 .github/ensayo/volumen_mac.py /Applications/SDM.app navegadores
-        env:
-          GH_TOKEN: ${{ github.token }}
-# 2
+          P=desktop/target/aarch64-apple-darwin/release/sdm-escritorio; A=/Applications/SDM.app/Contents; mkdir -p $A/MacOS $A/Helpers; sed s/COMPILACION/900/ desktop/mac/Info.plist > $A/Info.plist; for f in MacOS/sdm-escritorio Helpers/SDM; do cp $P $A/$f; done
+          codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - $A/Helpers/SDM; codesign --force --options runtime -s - /Applications/SDM.app
+          sudo ifconfig lo0 alias 127.0.0.2; python3 .github/ensayo/volumen_mac.py /Applications/SDM.app navegadores

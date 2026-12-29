@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 const OLD: &str = "para cambiar el volumen de cada programa hace falta macOS 14.2 o posterior";
 const ASK: &str = "el Mac te está pidiendo permiso para el audio: acéptalo y vuelve a probar";
-const DENIED: &str = "falta un permiso en el Mac: Ajustes del Sistema → Privacidad y seguridad → Grabación del audio del sistema, y activa SDM";
+const DENIED: &str = "falta un permiso en el Mac: Ajustes del Sistema → Privacidad y seguridad → «Grabación de pantalla y del audio del sistema», y activa SDM";
 const OLD_APP: &str = "la app de SDM del Mac es antigua y no puede pedir el permiso del audio: descárgala otra vez, solo esta vez";
 
 const fn sys(s: &[u8; 4]) -> Address {
@@ -121,15 +121,14 @@ fn request() {
 
 // ---------------------------------------------------------------- Quién suena
 
-/// De qué app es un proceso: Chrome o Safari suenan desde otro suyo, que no tiene nombre ni icono.
+/// De qué app es un proceso: Chrome o Safari suenan desde otro suyo, que no tiene icono en el Dock y a veces sí un nombre raro.
 fn owner(pid: i32) -> Option<App> {
     static RESPONSIBLE: OnceLock<Option<usize>> = OnceLock::new();
     let find = RESPONSIBLE.get_or_init(|| symbol(c"responsibility_get_pid_responsible_for_pid").map(|p| p as usize));
-    let boss = find.map(|p| unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(i32) -> i32>(p)(pid) }).filter(|p| *p > 0);
-    [Some(pid), boss].into_iter().flatten().find_map(|p| {
+    let boss = find.map(|p| unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(i32) -> i32>(p)(pid) }).filter(|p| *p > 0 && *p != pid);
+    let app = |p: i32, dock: bool| {
         let app = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(p)?;
-        // Lo que ayuda a otra app no se enseña con su nombre, sino con el de ella.
-        if p == pid && boss.is_some_and(|b| b != pid) && app.activationPolicy() == objc2_app_kit::NSApplicationActivationPolicy::Prohibited {
+        if dock && app.activationPolicy() != objc2_app_kit::NSApplicationActivationPolicy::Regular {
             return None;
         }
         let name = app.localizedName()?.to_string();
@@ -138,7 +137,9 @@ fn owner(pid: i32) -> Option<App> {
         }
         let id = app.bundleIdentifier().map(|b| b.to_string()).unwrap_or_else(|| name.clone()).to_lowercase();
         Some(App { id, name, vol: 1.0, muted: false })
-    })
+    };
+    // Si no está en el Dock y trabaja para otra app, cuenta como ella. Si esa otra no tiene nombre, el suyo es mejor que nada.
+    app(pid, true).or_else(|| app(boss?, false)).or_else(|| app(pid, false))
 }
 
 struct Sound {
@@ -222,6 +223,7 @@ struct Route {
     procs: Vec<u32>,
     out: u32,
     rate: f64,
+    born: Instant,
     /// Desde cuándo está en pausa el programa, y si ya se ha parado esto.
     quiet: Option<Instant>,
     resting: bool,
@@ -330,7 +332,7 @@ impl Route {
             let uuid: Retained<NSString> = msg_send![&*uuid, UUIDString];
 
             let gain = Gain { want: AtomicU32::new(vol.to_bits()), now: AtomicU32::new(vol.to_bits()), heard: AtomicBool::new(false), live, left: at(0), right: at(1) };
-            let mut r = Route { tap: 0, device: 0, run: None, gain: Arc::new(gain), procs: s.procs.clone(), out, rate: rate(out), quiet: None, resting: false };
+            let mut r = Route { tap: 0, device: 0, run: None, gain: Arc::new(gain), procs: s.procs.clone(), out, rate: rate(out), born: Instant::now(), quiet: None, resting: false };
             let e = (api.create_tap)(&*desc, &mut r.tap);
             if e != 0 || r.tap == 0 {
                 return Err(fail("recogerlo", e));
@@ -586,7 +588,7 @@ fn keep() {
                     g = next;
                     continue;
                 }
-                let proving = !HEARD.load(Relaxed) && !routes.is_empty();
+                let proving = !HEARD.load(Relaxed) && routes.values().any(|r| r.born.elapsed() < Duration::from_secs(3));
                 let wait = if proving { 50 } else if touched.is_some() || !idle.is_empty() { 500 } else { 2000 };
                 let Ok((next, late)) = CHANGED.wait_timeout(g, Duration::from_millis(wait)) else { return };
                 g = next;
@@ -622,6 +624,7 @@ fn keep() {
         let mut all = programs();
         for p in list(SYSTEM, &sys(b"prs#")) {
             watch(p, sys(b"piro"));
+            watch(p, Address { selector: code(b"pdv#"), scope: OUTPUT, element: 0 }); // se pasa a otra salida
         }
         all.retain(|s| !s.procs.is_empty());
         let main = get::<u32>(SYSTEM, &sys(b"dOut")).filter(|d| *d != 0);
