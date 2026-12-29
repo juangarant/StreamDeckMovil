@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -177,10 +178,14 @@ impl Pulse {
         let s = socket().iter().find_map(|p| UnixStream::connect(p).ok()).ok_or("el sonido del ordenador no está en marcha")?;
         let limit = Some(Duration::from_secs(2));
         s.set_read_timeout(limit).and_then(|_| s.set_write_timeout(limit)).map_err(|e| e.to_string())?;
+        // PulseAudio mira de quién es la conexión. Pidiéndolo también aquí, Linux lo dice siempre; si no, a veces no llega a tiempo.
+        let on: libc::c_int = 1;
+        unsafe { libc::setsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PASSCRED, (&on as *const libc::c_int).cast(), size_of_val(&on) as libc::socklen_t) };
         let mut p = Pulse { s, tag: 0 };
-        // PulseAudio reconoce a la misma persona por la conexión; la clave solo hace falta en casos raros.
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-        let mut key = [".config/pulse/cookie", ".pulse-cookie"].iter().find_map(|f| std::fs::read(home.join(f)).ok()).unwrap_or_default();
+        let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
+        let home = var("HOME").unwrap_or_default();
+        let config = var("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+        let mut key = [config.join("pulse/cookie"), home.join(".pulse-cookie")].iter().find_map(|f| std::fs::read(f).ok()).unwrap_or_default();
         key.resize(256, 0);
         p.ask(AUTH, &[Val::Num(VERSION as u64), Val::Blob(key)])?;
         p.ask(NAME, &[Val::Props(HashMap::from([("application.name".into(), "SDM".into()), ("application.process.id".into(), std::process::id().to_string())]))])?;
