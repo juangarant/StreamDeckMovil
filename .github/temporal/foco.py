@@ -43,4 +43,10 @@ T = T.replace(a, '''        time.sleep(ESPERA)
         di("PULSO Firefox"); t = time.perf_counter(); r, ms = ph.ask(t="open", app=FF); at, m = ph.wait_active(t, lambda m: m["app"] == "org.mozilla.firefox", 8); di(f"   => {r} {(at - t) * 1000 if at else None}"); time.sleep(1)
     os._exit(0)
     r, _ = ph.ask(t="open", app=D + "org.gnome.Characters.desktop"''')
-exec(compile(T, P, "exec"))
+import subprocess, traceback
+def fin():
+    di("— registro de la app"); print("\n".join((HOME / "sdm.log").read_text(encoding="utf-8", errors="replace").splitlines()[-45:]))
+    print(subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Process sdm-escritorio -ErrorAction Ignore | Format-Table Id, StartTime, CPU; Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-6)} -ErrorAction Ignore | Where-Object { $_.LevelDisplayName -in 'Error', 'Warning' -or $_.ProviderName -match 'Error Reporting' } | Select-Object -First 8 | ForEach-Object { '{0:HH:mm:ss} {1}: {2}' -f $_.TimeCreated, $_.ProviderName, ($_.Message -replace '\\s+', ' ').Substring(0, [Math]::Min(300, ($_.Message -replace '\\s+', ' ').Length)) }; Get-MpThreatDetection -ErrorAction Ignore | Format-List ProcessName, Resources, ThreatID"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout, flush=True); os._exit(0)
+T = T.replace("    os._exit(0)\n    r, _ = ph.ask", "    fin()\n    r, _ = ph.ask")
+try: exec(compile(T, P, "exec"))
+except BaseException: traceback.print_exc(); fin()

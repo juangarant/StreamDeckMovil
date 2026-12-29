@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        espera: [1, 1.01, 10]
+        espera: [1, 1.01, 10, 10.01]
     runs-on: windows-11-arm
     timeout-minutes: 10
     steps:
