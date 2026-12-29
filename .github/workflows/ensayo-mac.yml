@@ -1,0 +1,23 @@
+name: Ensayo del volumen en Mac
+on:
+  push:
+    paths: [.github/workflows/ensayo-mac.yml]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4]
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: python3 .github/ensayo/parche.py; (cd desktop && SDM_BUILD=900 cargo build --release --target aarch64-apple-darwin) & (for i in 1 2 3; do brew install --cask blackhole-2ch && break; sleep 10; done; sudo killall coreaudiod) & wait
+      - run: |
+          P=desktop/target/aarch64-apple-darwin/release/sdm-escritorio; A=/Applications/SDM.app/Contents; mkdir -p $A/MacOS $A/Helpers; sed s/COMPILACION/900/ desktop/mac/Info.plist > $A/Info.plist; for f in MacOS/sdm-escritorio Helpers/SDM; do cp $P $A/$f; done
+          codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - $A/Helpers/SDM; codesign --force --options runtime -s - /Applications/SDM.app
+          sudo ifconfig lo0 alias 127.0.0.2; python3 .github/ensayo/muchas.py /Applications/SDM.app 270
