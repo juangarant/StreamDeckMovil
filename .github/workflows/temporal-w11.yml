@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cual: [con vista 1, con vista 2, sin vista 1, sin vista 2]
+        cual: [sin vista 1, sin vista 2, sin vista 3, sin vista 4, sin vista 5]
     runs-on: windows-11-arm
     timeout-minutes: 15
     steps:

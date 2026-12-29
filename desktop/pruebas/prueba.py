@@ -360,17 +360,18 @@ if SYS == "windows":  # un reproductor de verdad, con sus mandos de Windows
         def log_message(self, *a): pass
         def do_GET(self): self.send_response(200); self.send_header("Content-Type", "image/png"); self.send_header("Content-Length", str(len(PNG))); self.end_headers(); self.wfile.write(PNG)
     pic = ThreadingHTTPServer(("127.0.0.1", 0), Pic); threading.Thread(target=pic.serve_forever, daemon=True).start()
-    ps = HOME.parent / "sdm-suena.ps1"; ps.write_text("""$ErrorActionPreference = 'Stop'
+    seen = HOME.parent / "sdm-suena.visto"; ps = HOME.parent / "sdm-suena.ps1"; ps.write_text("""$ErrorActionPreference = 'Stop'
 [Windows.Media.Playback.MediaPlayer,Windows.Media.Playback,ContentType=WindowsRuntime] | Out-Null
 [Windows.Storage.Streams.RandomAccessStreamReference,Windows.Storage.Streams,ContentType=WindowsRuntime] | Out-Null
 $p = [Windows.Media.Playback.MediaPlayer]::new(); $p.CommandManager.IsEnabled = $false
 $s = $p.SystemMediaTransportControls; $s.IsEnabled = $true; $s.IsPlayEnabled = $true; $s.IsPauseEnabled = $true
 $u = $s.DisplayUpdater; $u.Type = 'Music'; $u.MusicProperties.Title = 'Never Gonna'; $u.MusicProperties.Artist = 'Rick Astley'
 $u.Thumbnail = [Windows.Storage.Streams.RandomAccessStreamReference]::CreateFromUri([Uri]'http://127.0.0.1:%d/c.png')
-$u.Update(); $s.PlaybackStatus = 'Playing'; 'suena'; Start-Sleep 9; $s.PlaybackStatus = 'Paused'; 'pausa'; Start-Sleep 4
-""" % pic.server_port, encoding="utf-8-sig")
+$u.Update(); $s.PlaybackStatus = 'Playing'; 'suena'; for ($i = 0; $i -lt 400 -and -not (Test-Path '%s'); $i++) { Start-Sleep -Milliseconds 100 }; $s.PlaybackStatus = 'Paused'; 'pausa'; Start-Sleep 4
+""" % (pic.server_port, seen), encoding="utf-8-sig")
     pl = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-    m = song("Never Gonna", True, timeout=20); c = m and ph.wait_data("cover", lambda x: x["id"] == m["id"], 6); paused = song("Never Gonna", False, timeout=15); out = pl.communicate(timeout=30)[0]; ps.unlink()
+    # Suena hasta que se ve: la primera vez, Windows puede tardar más de 9 segundos en apuntar a un reproductor.
+    t = time.perf_counter(); m = song("Never Gonna", True, timeout=35); measure("de abrir el reproductor a verse en el móvil (ms)", f"{(time.perf_counter() - t) * 1000:.0f}"); c = m and ph.wait_data("cover", lambda x: x["id"] == m["id"], 6); seen.touch(); paused = song("Never Gonna", False, timeout=15); out = pl.communicate(timeout=60)[0]; ps.unlink(); seen.unlink()
     check(m is not None, "lo que suena en cualquier programa", out.strip()[-900:]); check(c is not None, "con su carátula", c and len(c["data"])); check(paused is not None, "y al pausar")
 ph.send(t="follow"); time.sleep(1.5); ph.data.clear(); time.sleep(3); check(not ph.data, "sin esas teclas, deja de mandar", ph.data[:3])
 
