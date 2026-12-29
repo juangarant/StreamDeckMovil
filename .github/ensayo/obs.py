@@ -4,6 +4,18 @@ import sys, re
 from pathlib import Path
 V = Path("desktop/pruebas/volumen_mac.py").resolve(); __file__ = str(V)
 exec(V.read_text().split("extra = []\n")[0])
+photo_ = photo
+def photo(n):
+    try: photo_(n)
+    except OSError as e: print("sin foto", e)
+def crash():
+    time.sleep(6)
+    for f in sorted((Path.home() / "Library/Logs/DiagnosticReports").glob("OBS*.ips"))[-1:]:
+        j = json.loads(f.read_text().split("\n", 1)[1]); im = j["usedImages"]; print("CAÍDA de OBS", j.get("exception"), j.get("asi"), j.get("lastExceptionBacktrace") is not None)
+        for t in j["threads"]:
+            if t.get("triggered"): print("  hilo", t.get("name"), t.get("queue")); [print("   ", im[x["imageIndex"]].get("name"), x.get("symbol"), x.get("symbolLocation")) for x in t["frames"][:22]]
+        f.unlink()
+    logs = sorted((HOME / "logs").glob("*")); print("REGISTRO", logs[-1].read_text()[-3000:] if logs else "sin registro", flush=True)
 OBS, HOME = "com.obsproject.obs-studio", Path.home() / "Library/Application Support/obs-studio"
 class Web:
     def __init__(s, events=0):
@@ -26,7 +38,10 @@ class Web:
                 elif m["op"] == 7: s.q.put(m["d"])
         except Exception as e: print("  · conexión de OBS cerrada", repr(e))
     def ask(s, t, **d):
-        s.n += 1; s.put({"op": 6, "d": {"requestType": t, "requestId": str(s.n), "requestData": d}}); r = s.q.get(timeout=20); return r.get("responseData") or {} if r["requestStatus"]["result"] else {"error": r["requestStatus"]}
+        s.n += 1; s.put({"op": 6, "d": {"requestType": t, "requestId": str(s.n), "requestData": d}}); 
+        try: r = s.q.get(timeout=12)
+        except queue.Empty: print("RESUMEN OBS no contesta a", t, d); crash(); sys.stdout.flush(); os._exit(1)
+        return r.get("responseData") or {} if r["requestStatus"]["result"] else {"error": r["requestStatus"]}
     def now(s): return {k: v[1] for k, v in s.levels.items() if time.time() - v[0] < 1}
 def show(w, what, wait=2.5): time.sleep(wait); print(f"RESUMEN {what}: yo oigo {heard()} · OBS (tras su volumen, antes) {w.now()}", flush=True)
 
@@ -43,8 +58,7 @@ w = until(link, 60); time.sleep(6); photo("obs")
 print("versión", {k: v for k, v in w.ask("GetVersion").items() if k in ("obsVersion", "obsWebSocketVersion", "platformDescription")}); print("clases", w.ask("GetInputKindList")); print("tiene", w.ask("GetInputList"), w.ask("GetSpecialInputs"))
 scene = w.ask("GetCurrentProgramScene")["currentProgramSceneName"]
 def make(name, kind="sck_audio_capture", **st): r = w.ask("CreateInput", sceneName=scene, inputName=name, inputKind=kind, inputSettings=st, sceneItemEnabled=True); print("crea", name, r, flush=True)
-make("fuente musica", type=1, application=A); make("fuente juego", type=1, application=B)
-apps = w.ask("GetInputPropertiesListPropertyItems", inputName="fuente musica", propertyName="application"); print("ofrece", [(i["itemName"], i["itemValue"]) for i in apps.get("propertyItems", [])], apps.get("error"))
+make("fuente musica", type=1, application=A); print(w.ask("GetVersion").get("obsVersion")); show(w, "una fuente", 3); make("fuente juego", type=1, application=B)
 print("ajustes", w.ask("GetInputSettings", inputName="fuente musica")); show(w, "dos fuentes, nadie bajado", 4)
 m = Movil(); until(lambda: A in m.now() and B in m.now())
 print(m.volume(A, 0.5)); show(w, "SDM baja la música"); print(m.mute(A)); show(w, "SDM silencia la música"); m.mute(A); w.ask("SetInputVolume", inputName="fuente musica", inputVolumeMul=0.3); show(w, "música bajada en los dos (0.25 y 0.3)")
@@ -69,4 +83,5 @@ try:
     sid = "/" + wd("", {"capabilities": {}})["sessionId"]; wd(sid + "/url", {"url": "http://127.0.0.1:4446/tono.html"}); e = wd(sid + "/element", {"using": "css selector", "value": "button"}); wd(sid + "/element/" + list(e.values())[0] + "/click", {"id": "1"})
     until(lambda: "com.apple.safari" in m.now(), 15); show(w, "Safari, fuente hecha antes", 3); make("fuente safari 2", type=1, application="com.apple.Safari"); show(w, "Safari, fuente hecha después", 3); print(m.volume("com.apple.safari", 0.5)); show(w, "Safari bajado")
 except Exception as x: print("Safari", repr(x), getattr(x, "read", bytes)()[:300])
+apps = w.ask("GetInputPropertiesListPropertyItems", inputName="fuente musica", propertyName="application"); print("RESUMEN ofrece", [(i["itemName"], i["itemValue"]) for i in apps.get("propertyItems", [])], apps.get("error"))
 photo("fin"); logs = sorted((HOME / "logs").glob("*")); print(logs[-1].read_text()[-6000:] if logs else "sin registro"); print("FIN DEL ENSAYO", flush=True); os._exit(0)
