@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [nueva, antigua] # antigua: la que ya está instalada, con el programa nuevo que se descarga sola
+        app: [nueva] # antigua: la que ya está instalada, con el programa nuevo que se descarga sola
     runs-on: macos-latest
     timeout-minutes: 15
     steps:

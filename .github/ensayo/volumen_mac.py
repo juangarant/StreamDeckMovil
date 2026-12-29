@@ -3,7 +3,7 @@
 
 Hace falta el BlackHole (una salida que se puede volver a oír) y poder dar los permisos a mano: solo en las máquinas de prueba.
 """
-import base64, json, os, queue, shutil, socket, subprocess, sys, tempfile, threading, time
+import base64, json, os, queue, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
 from pathlib import Path
 
 SDM = Path(sys.argv[1]).resolve(); old = sys.argv[2:] == ["antigua"]; here = Path(__file__).parent; tmp = Path(tempfile.mkdtemp()); bad = 0
@@ -82,11 +82,20 @@ try:
     awake = lambda: [l.strip() for l in sh("pmset", "-g", "assertions").stdout.splitlines() if "sdm" in l.lower() or "SDM" in l]
     cpu("uno bajado y otro en silencio"); print("  · despierto:", awake())
     pause(); check(sounds(0, 0), "en pausa", heard()); time.sleep(1); t = time.time(); pause(); check(sounds(0.25, 0), "sigue tras una pausa corta", heard()); p = peak(t); check(p < 0.35, "sin oírse de golpe", p)
-    pause(); time.sleep(7); check(A in now(), "en pausa, sigue en la lista"); check(not awake(), "y el Mac se puede dormir", awake()); cpu("en pausa"); t = time.time(); pause(); check(sounds(0.25, 0), "sigue tras una pausa larga", heard()); p = peak(t); check(p < 0.35, "sin oírse de golpe", p)
-    m.ask(t="volume", app=B, name="", vol=1); check(sounds(0.25, 1), "el otro vuelve a sonar", heard()); time.sleep(1.5); sh("pkill", "-9", "-x", "SDM"); check(sounds(1, 1, 3), "si SDM se cae, se oye como siempre", heard()); obs("sin SDM"); m.close()
+    m.ask(t="volume", app=B, name="", vol=1); pause(); time.sleep(7); check(A in now(), "en pausa, sigue en la lista"); check(not awake(), "y el Mac se puede dormir", awake()); cpu("en pausa"); t = time.time(); pause(); check(sounds(0.25, 1), "sigue tras una pausa larga", heard()); p = peak(t); check(p < 0.35, "sin oírse de golpe", p); time.sleep(1.5); sh("pkill", "-9", "-x", "SDM"); check(sounds(1, 1, 3), "si SDM se cae, se oye como siempre", heard()); obs("sin SDM"); m.close()
     m = Movil(); check(sounds(0.25, 1, 6), "al abrirlo otra vez, sigue bajo", heard()); m.ask(t="volume", app=A, name="", vol=0.8); check(sounds(0.64, 1), "y se puede cambiar", heard())
     time.sleep(1.5); m.close(); check(sounds(1, 1), "si SDM se cierra, vuelven a su sitio", heard()); m = Movil()
     for n in ("tono 440", "tono 1000"): sh("pkill", "-f", n)
+    # Los navegadores suenan desde un proceso suyo que no tiene nombre ni icono: tienen que salir con el suyo.
+    (tmp / "tono.html").write_text("<button onclick='suena()' style='width:300px;height:200px'>Suena</button><script>function suena() { const c = new AudioContext(), o = c.createOscillator(), g = c.createGain(); o.frequency.value = 440; g.gain.value = 0.2; o.connect(g).connect(c.destination); o.start(); document.title = c.state; } if (location.search) suena();</script>")
+    def browser(name, id):
+        l = until(lambda: (x := now()) and id in x and x, 20) or now(); print("  · suena:", heard(), list(l.values())); check(id in l and l[id]["name"] == name, f"{name}: sale con su nombre", list(l)); r = m.ask(t="volume", app=id, name=name, vol=0.5); check(r.get("ok") and sounds(0.25, 0, 8), f"{name}: se baja", (r, heard())); m.ask(t="volume", app=id, name=name, vol=1)
+    sh("open", "-na", "Google Chrome", "--args", f"--user-data-dir={tmp}/chrome", "--no-first-run", "--autoplay-policy=no-user-gesture-required", f"file://{tmp}/tono.html?ya"); browser("Google Chrome", "com.google.chrome"); sh("pkill", "-f", "Google Chrome"); time.sleep(1)
+    sh("sudo", "safaridriver", "--enable"); driver = subprocess.Popen(["safaridriver", "-p", "4445"]); srv2 = subprocess.Popen([sys.executable, "-m", "http.server", "4446", "-d", str(tmp)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(2)
+    def wd(path, body={}): return json.load(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:4445/session" + path, json.dumps(body).encode(), {"Content-Type": "application/json"}), timeout=60))["value"]
+    try: sid = "/" + wd("", {"capabilities": {}})["sessionId"]; wd(sid + "/url", {"url": "http://127.0.0.1:4446/tono.html"}); e = wd(sid + "/element", {"using": "css selector", "value": "button"}); wd(sid + "/element/" + list(e.values())[0] + "/click"); browser("Safari", "com.apple.safari")
+    except Exception as x: check(False, "Safari", repr(x)); print(getattr(x, "read", lambda: b"")())
+    driver.kill(); srv2.kill(); sh("pkill", "-x", "Safari"); time.sleep(1)
     multi = subprocess.Popen([str(tmp / "sonido"), "multi"], stdout=subprocess.PIPE, text=True); print("  ·", multi.stdout.readline().strip(), multi.stdout.readline().strip()); time.sleep(1); musica(); juego(); check(sounds(0.64, 1, 10), "con una salida múltiple, también", heard())
     r = m.ask(t="volume", app=B, name="", vol=0.5); check(sounds(0.64, 0.25), "los dos", (r, heard())); sh("pkill", "-f", "Oido.app"); sh("pkill", "-f", "Obs.app"); time.sleep(2); foto("indicador"); multi.kill(); m.close()
 except Exception as e: check(False, "la prueba ha llegado al final", repr(e))
