@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [m, "m 2", c, r, q]
+        n: [m, c, n, g, q]
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
