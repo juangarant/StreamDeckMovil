@@ -1,42 +1,53 @@
 
-// ---- SOLO PARA EL ENSAYO: si un camino se queda mudo, qué se oye por otros sitios y qué lo arregla.
-thread_local! { static LIVE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; }
-fn two() -> bool { static T: OnceLock<bool> = OnceLock::new(); *T.get_or_init(|| std::env::var("SDM_DOS").is_ok_and(|v| v == "1")) }
+// ---- SOLO PARA EL ENSAYO: varios caminos distintos a la vez sobre el mismo programa, con empujones; cuáles se quedan mudos y cuándo.
+thread_local! { static OPT: std::cell::Cell<Opt> = const { std::cell::Cell::new(Opt { live: true, drift: 1, auto: 1, two: false }) }; }
+#[derive(Clone, Copy)]
+struct Opt { live: bool, drift: u32, auto: u32, two: bool }
+fn opt() -> Opt { OPT.with(|o| o.get()) }
+fn stamp() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as f64 / 1e6 }
 fn note(s: &str) {
     use std::io::Write;
-    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/estres.txt") { let _ = f.write_all(format!("{}.{:03} {s}\n", t / 1000, t % 1000).as_bytes()); }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/estres.txt") { let _ = f.write_all(format!("{:.3} {s}\n", stamp()).as_bytes()); }
 }
-/// ¿Llega sonido al final de esos `ms`? (por el camino, y por la segunda escucha)
-fn alive(g: &Gain, ms: u64) -> (bool, String) {
-    let (t, a, mut b, mut last) = (Instant::now(), (g.calls.load(Relaxed), g.loud.load(Relaxed), g.loud2.load(Relaxed)), g.loud.load(Relaxed), 0);
-    while t.elapsed() < Duration::from_millis(ms) { std::thread::sleep(Duration::from_millis(10)); let l = g.loud.load(Relaxed); if l != b { (b, last) = (l, t.elapsed().as_millis() as u64); } }
-    (last + 150 > ms, format!("[en {ms} ms: llamadas {} con sonido {} (el último a los {last}) por la segunda {}]", g.calls.load(Relaxed) - a.0, b - a.1, g.loud2.load(Relaxed) - a.2))
+fn nap(ms: u64) { std::thread::sleep(Duration::from_millis(ms)); }
+struct One { name: &'static str, o: Opt, r: Option<Route>, loud: u32, loud2: u32, at: f64, at2: f64, born: f64, dead: bool, deaths: u32, life: f64 }
+fn make(id: &str, o: Opt) -> Option<Route> {
+    let s = programs().into_iter().find(|s| s.app.id == id && !s.procs.is_empty())?;
+    let out = s.device.or(get::<u32>(SYSTEM, &sys(b"dOut")).filter(|d| *d != 0))?;
+    OPT.with(|c| c.set(o));
+    match Route::new(&s, out, 0.1) { Ok(r) => Some(r), Err(e) => { note(&format!("ERROR {e}")); None } }
 }
-fn examine(id: &str, r: &mut Route) {
-    let (l, now) = (r.gain.loud.load(Relaxed), Instant::now());
-    if l != r.seen.0 { r.seen = (l, now); }
-    let on: Vec<_> = r.procs.iter().map(|p| get::<u32>(*p, &sys(b"piro")).unwrap_or(9)).collect();
-    if !on.contains(&1) { r.seen.1 = now; }
-    if r.examined || now - r.seen.1 < Duration::from_millis(500) { return; }
-    r.examined = true;
-    let (ok, a) = alive(&r.gain, 150);
-    note(&format!("MUDO {id}: hecho hace {} ms, callado hace {} ms. En total llamadas {} con sonido {} por la segunda {} · {a} {}", r.born.elapsed().as_millis(), r.seen.1.elapsed().as_millis(), r.gain.calls.load(Relaxed), l, r.gain.loud2.load(Relaxed), if ok { "YA SUENA" } else { "" }));
-    let s = Sound { app: App { id: id.into(), name: id.into(), vol: 1.0, muted: false }, procs: r.procs.clone(), device: Some(r.out) };
-    let out = r.out; let new = |live: bool| { LIVE.with(|l| l.set(Some(live))); let n = Route::new(&s, out, 0.25); LIVE.with(|l| l.set(None)); n };
-    match new(false) { Ok(o) => note(&format!("  otro que solo escucha, con el mudo puesto: {:?} · el mudo: {:?}", alive(&o.gain, 500), alive(&r.gain, 100))), Err(e) => note(&e) }
-    let way = std::process::id() % 2;
-    for w in [["parar y arrancar", "otro en su sitio", "soltar, esperar y otro"], ["otro en su sitio", "parar y arrancar", "soltar, esperar y otro"]][way as usize] {
-        match w {
-            "parar y arrancar" => unsafe { let e = (AudioDeviceStop(r.device, r.run), AudioDeviceStart(r.device, r.run)); if e != (0, 0) { note(&format!("{e:?}")); } },
-            "otro en su sitio" => match new(true) { Ok(mut n) => { n.examined = true; drop(std::mem::replace(r, n)) } Err(e) => note(&e) },
-            _ => {
-                let gain = Gain { want: AtomicU32::new(0), now: AtomicU32::new(0), heard: AtomicBool::new(false), calls: AtomicU32::new(0), loud: AtomicU32::new(0), loud2: AtomicU32::new(0), live: true, left: 0, right: 1 };
-                let none = Route { tap: 0, device: 0, run: None, gain: Arc::new(gain), procs: s.procs.clone(), out, rate: 0.0, born: Instant::now(), quiet: None, resting: false, seen: (0, Instant::now()), examined: true, tap2: 0 };
-                drop(std::mem::replace(r, none)); std::thread::sleep(Duration::from_millis(300)); match new(true) { Ok(mut n) => { n.examined = true; *r = n; } Err(e) => note(&e) }
+pub fn stress(mode: &str) {
+    let p: Vec<&str> = mode.split(':').collect(); let (secs, push, id) = (p[0].parse::<u64>().unwrap(), p[1].to_string(), p[2].to_string());
+    note(&format!("empieza {mode} permiso {}", permit() == Permit::Yes));
+    let of = |live, drift, auto, two| Opt { live, drift, auto, two };
+    let mut all: Vec<One> = [("como ahora", of(true, 1, 1, false)), ("sin ajuste de reloj", of(true, 0, 1, false)), ("sin esperar", of(true, 1, 0, false)), ("con dos escuchas", of(true, 1, 1, true)), ("solo escucha", of(false, 1, 1, false)), ("solo escucha, sin ajuste ni espera", of(false, 0, 0, false))]
+        .into_iter().map(|(name, o)| One { name, o, r: None, loud: 0, loud2: 0, at: 0.0, at2: 0.0, born: 0.0, dead: false, deaths: 0, life: 0.0 }).collect();
+    let (t, mut pushed, mut k, mut last) = (Instant::now(), Instant::now(), 0u64, String::from("nada"));
+    while t.elapsed() < Duration::from_secs(secs) {
+        let states = |all: &Vec<One>| all.iter().map(|x| format!("{}{}", if x.dead { "MUDO " } else { "" }, x.name)).collect::<Vec<_>>().join(" · ");
+        for i in 0..all.len() {
+            let now = stamp();
+            if all[i].r.is_none() { let (r, x) = (make(&id, all[i].o), &mut all[i]); (x.r, x.loud, x.loud2, x.at, x.at2, x.born, x.dead) = (r, 0, 0, stamp() + 0.4, stamp() + 0.4, stamp(), false); continue; }
+            let x = &mut all[i]; let g = x.r.as_ref().unwrap().gain.clone(); let (l, l2) = (g.loud.load(Relaxed), g.loud2.load(Relaxed));
+            if l != x.loud { if x.dead { note(&format!("REVIVE {} a los {:.0} ms", x.name, (now - x.at) * 1000.0)); x.dead = false; } (x.loud, x.at) = (l, now.max(x.at)); }
+            if l2 != x.loud2 { (x.loud2, x.at2) = (l2, now.max(x.at2)); }
+            if x.o.two && !x.dead && now - x.at2 > 0.3 && now - x.at2 < 0.33 { note(&format!("la segunda escucha se queda muda (la primera hace {:.0} ms)", (now - x.at) * 1000.0)); }
+            if !x.dead && now - x.at > 0.25 {
+                (x.dead, x.deaths) = (true, x.deaths + 1); x.life += x.at - x.born; let c = g.calls.load(Relaxed);
+                let (a, b) = (format!("MUERE {} ÚLTIMO {:.3} vivió {:.2} s, llamadas {c} con sonido {l} · la segunda hace {:.0} ms · último empujón {last} hace {} ms", x.name, x.at, x.at - x.born, (now - x.at2) * 1000.0, pushed.elapsed().as_millis()), states(&all)); note(&format!("{a} · {b}"));
+            } else if x.dead && now - x.at > 1.6 { let n = make(&id, x.o); drop(std::mem::replace(&mut x.r, n)); (x.loud, x.loud2, x.at, x.at2, x.born, x.dead) = (0, 0, stamp() + 0.4, stamp() + 0.4, stamp(), false); }
+        }
+        if push != "n" && pushed.elapsed() > Duration::from_millis(2500) && all.iter().all(|x| !x.dead) {
+            k += 1; let ms = [15u64, 40, 90, 160, 300, 700][k as usize % 6]; pushed = Instant::now(); last = format!("{push} {ms} ms");
+            match push.as_str() {
+                "s" => for x in &all { if let Some(r) = &x.r { r.gain.stall.store(ms as u32, Relaxed); } }, // el hilo del sonido de SDM se para
+                "m" => if let Some(pid) = all[0].r.as_ref().and_then(|r| get::<i32>(r.procs[0], &sys(b"ppid"))) { unsafe { libc::kill(pid, libc::SIGSTOP); } nap(ms); unsafe { libc::kill(pid, libc::SIGCONT); } for x in &mut all { x.at = x.at.max(stamp()); x.at2 = x.at2.max(stamp()); } }, // el programa se para
+                _ => {}
             }
         }
-        let (ok, a) = alive(&r.gain, 500); note(&format!("  arreglo «{w}»: {} {a}", if ok { "SÍ" } else { "no" })); if ok { break; }
+        nap(10);
     }
-    note("FIN DEL EXAMEN");
+    for x in &all { note(&format!("RESUMEN {}: {} veces mudo · {:.0} s oyendo", x.name, x.deaths, x.life + if x.dead { 0.0 } else { stamp() - x.born })); }
+    note("FIN");
 }
