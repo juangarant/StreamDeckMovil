@@ -2099,7 +2099,7 @@ function themeView() {
 function backView() {
   const root = cfg.pages[rootOf(page)], many = cfg.pages.filter(p => !p.folder).length > 1, here = many && (onlyHere ?? !!root.fondo), now = (here || root.fondo ? root.fondo : (cfg.aspecto || {}).fondo) || null, fotos = cfg.fotos || {};
   const moving = !!now && now.mueve === true, walk = (f, on) => { const { mueve, ...r } = f; return on && canMove(r) ? { ...r, mueve: true } : r; };
-  const put = (f, tag, on = moving) => dress(a => { const g = f && clone(walk(f, on)); if (here) { if (g) root.fondo = g; else delete root.fondo; } else { for (const p of cfg.pages) delete p.fondo; a.fondo = g || ""; } }, tag);
+  const put = (f, tag, on = moving) => dress(a => { const g = f && tidyBack(clone(walk(f, on)), cfg.fotos); /* igual que quedará al volver a leerlo */ if (here) { if (g) root.fondo = g; else delete root.fondo; } else { for (const p of cfg.pages) delete p.fondo; a.fondo = g || ""; } }, tag);
   const sw = (f, on, name) => h("button", { class: on ? "sel" : "", title: name, "aria-label": "Fondo " + name, "data-fondo": f.id || f.obra || f.foto, style: `background:${backCss(f, true)}`, onclick: () => put(f.id === "liso" && !here ? null : f) });
   const file = h("input", { type: "file", id: "f-foto", accept: "image/*", "aria-label": "Elegir una foto", onchange: e => { const f = e.target.files[0]; if (f) untilPainted(readImage(f).then(img => { if (!img) return toast("Ese archivo no es una imagen que se pueda usar"); raw = { img, id: "", at: img.width / img.height > 851 / 393 ? .5 : .35 }; cropPhoto(put); })); } });
   const flat = { id: "liso", c: [BG], b: BG }, own = now && now.id === "color", liso = here ? !!now && now.id === "liso" : !now;
