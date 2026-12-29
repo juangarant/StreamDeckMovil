@@ -19,7 +19,7 @@ open class Ctx(val d: File) : android.content.ContextWrapper(null) {
 }
 fun setProp(o: Any, n: String, v: Any?) { val f = o.javaClass.getDeclaredField(n); f.isAccessible = true; f.set(o, v) }
 fun main(args: Array<String>) {
-    when (args[0]) { "dhcp" -> dhcp(); "editor" -> editor(args[1].toInt()); "obs" -> obs(); "directo" -> directo(); "programas" -> programas(args[1]); "mando" -> mando(); "twitch" -> twitch(); "teclas" -> teclas(); "reposo" -> reposo(); "junto" -> junto(); "wifi" -> wifi(args[1]) }
+    when (args[0]) { "dhcp" -> dhcp(); "editor" -> editor(args[1].toInt()); "obs" -> obs(); "directo" -> directo(); "programas" -> programas(args[1]); "mando" -> mando(args.getOrNull(1)); "twitch" -> twitch(); "teclas" -> teclas(); "reposo" -> reposo(); "junto" -> junto(); "wifi" -> wifi(args[1]) }
     System.exit(0)
 }
 var bad = 0

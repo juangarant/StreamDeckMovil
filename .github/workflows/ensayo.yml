@@ -1,0 +1,105 @@
+name: Ensayo (Windows 11, OBS y vistas)
+on:
+  push:
+    paths: [".github/workflows/ensayo.yml", "desktop/pruebas/vista_*", "desktop/pruebas/obs_*"]
+permissions: { contents: read }
+concurrency: { group: ensayo, cancel-in-progress: true }
+jobs:
+  movil:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - run: bash panel/pruebas/pc/clases.sh clases
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: clases-del-movil, path: clases }
+  obs_windows:
+    needs: movil
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, windows-11-arm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: clases-del-movil, path: clases }
+      - if: matrix.os == 'windows-latest'
+        continue-on-error: true
+        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
+      - if: matrix.os == 'windows-11-arm'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption; $env:PROCESSOR_ARCHITECTURE
+          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip -OutFile vb.zip; Expand-Archive vb.zip vb; Get-ChildItem vb | Format-Table Name, Length
+          $s = Get-ChildItem vb\*.sys | Where-Object Name -like '*arm*' | Select-Object -First 1; if ($s) { $c = (Get-AuthenticodeSignature $s.FullName).SignerCertificate; $c | Format-List Subject, Issuer; $st = New-Object Security.Cryptography.X509Certificates.X509Store 'TrustedPublisher', 'LocalMachine'; $st.Open('ReadWrite'); $st.Add($c); $st.Close() }
+          Start-Service audiosrv; Start-Process -Wait -FilePath "$PWD\vb\VBCABLE_Setup_x64.exe" -ArgumentList '-i', '-h' -WorkingDirectory "$PWD\vb"; Start-Sleep 5
+          Get-CimInstance Win32_SoundDevice | Format-Table Name, Status; Get-PnpDevice -Class AudioEndpoint -ErrorAction Ignore | Format-Table FriendlyName, Status
+      - shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download desktop-dev -R $env:GITHUB_REPOSITORY -p sdm-escritorio-windows.exe
+          choco install obs-studio ffmpeg -y --no-progress | Select-Object -Last 12
+          if (-not (Test-Path "$env:ProgramFiles\obs-studio\bin\64bit")) { winget install --id OBSProject.OBSStudio -e --accept-source-agreements --accept-package-agreements --silent; winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements --silent }
+          Get-ChildItem "$env:ProgramFiles\obs-studio\bin"
+          foreach ($i in 1, 2) { netsh interface ipv4 add address "Loopback Pseudo-Interface 1" 192.168.77.$i 255.255.255.0 }; Start-Sleep 3
+      - shell: pwsh
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:Path
+          python desktop/pruebas/obs_pc.py sdm-escritorio-windows.exe clases
+  obs_ubuntu:
+    needs: movil
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: clases-del-movil, path: clases }
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends obs-studio ffmpeg xvfb pulseaudio-utils pipewire pipewire-pulse pipewire-alsa wireplumber dbus-daemon && for i in 1 2; do sudo ip addr add 192.168.77.$i/24 dev lo; done
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release download desktop-dev -R $GITHUB_REPOSITORY -p sdm-escritorio-linux && chmod +x sdm-escritorio-linux && python3 desktop/pruebas/obs_pc.py sdm-escritorio-linux clases
+  windows11:
+    strategy: { fail-fast: false, matrix: { os: [windows-11-arm, windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release download desktop-dev -R $env:GITHUB_REPOSITORY -p sdm-escritorio-windows.exe; python --version
+      - run: python desktop/pruebas/vista_windows.py sdm-escritorio-windows.exe
+        continue-on-error: true
+      - if: matrix.os == 'windows-11-arm' && !cancelled()
+        shell: pwsh
+        run: |
+          reg add HKLM\SOFTWARE\Policies\Microsoft\Edge /v HideFirstRunExperience /t REG_DWORD /d 1 /f
+          python desktop/pruebas/prueba.py sdm-escritorio-windows.exe
+      - if: matrix.os == 'windows-11-arm' && !cancelled()
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File desktop/pruebas/cable.ps1 sdm-escritorio-windows.exe
+      - if: matrix.os == 'windows-11-arm' && !cancelled()
+        run: python desktop/pruebas/desenchufar.py sdm-escritorio-windows.exe
+  vista_ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gnome-shell gnome-shell-extension-appindicator yaru-theme-gnome-shell yaru-theme-icon yaru-theme-gtk fonts-ubuntu libnotify-bin ffmpeg python3-gi dconf-service dconf-gsettings-backend libglib2.0-bin xdg-utils adwaita-icon-theme gsettings-desktop-schemas
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release download desktop-dev -R $GITHUB_REPOSITORY -p sdm-escritorio-linux && chmod +x sdm-escritorio-linux && sed 's#/gnome.py#/vista_ubuntu.py#' desktop/pruebas/gnome.sh > desktop/pruebas/vista.sh && bash desktop/pruebas/vista.sh "$PWD/sdm-escritorio-linux"
+      - if: always()
+        run: tail -30 gnome-shell.log
+  vista_mac:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download desktop-dev -R $GITHUB_REPOSITORY -p SDM-mac.zip; ditto -x -k SDM-mac.zip /Applications; sudo ifconfig lo0 alias 192.168.77.1; defaults write -g AppleLanguages -array es-ES en
+          bash desktop/pruebas/vista_mac.sh /Applications/SDM.app

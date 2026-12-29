@@ -70,10 +70,10 @@ fun programas(host: String) {
     if (bad > 0) System.exit(1); System.exit(0)
 }
 
-/** El móvil, manejado línea a línea desde otra prueba (desktop/pruebas/directo_mac.py): con SDM Escritorio y OBS de verdad. */
-fun mando() {
+/** El móvil, manejado línea a línea desde otra prueba (desktop/pruebas/directo_mac.py y obs_pc.py): con SDM Escritorio y OBS de verdad. [archivo]: su configuración. */
+fun mando(archivo: String?) {
     setProp(HidOut, "netUp", true); val ctx = Ctx(java.io.File.createTempFile("sdm-man", "").apply { delete(); mkdirs() }); Diag.init(ctx)
-    val cfg = JSONObject("""{"obs":{"host":"localhost","port":4455},"barra":true,"pages":[]}"""); val local = Local(ctx)
+    val cfg = JSONObject(archivo?.let { java.io.File(it).readText() } ?: """{"obs":{"host":"localhost","port":4455},"barra":true,"pages":[]}"""); val local = Local(ctx)
     EditorServer(ctx, object : EditorServer.Api { override fun config() = cfg.toString(); override fun saved() = 0L; override fun saveConfig(json: JSONObject): String? = null; override fun status() = JSONObject(); override fun test(a: JSONObject): String? = null; override fun obs() = JSONObject(); override fun setCounter(id: String, value: Int) {}; override fun update(json: JSONObject) {}; override fun pc(what: String) = JSONObject(); override fun wifi() = JSONObject() }).start()
     Directo.onChange = { AgentLink.setFollow(emptySet(), emptyList(), Directo.on) }; AgentLink.start(); Obs.deckCfg = cfg; Obs.startPolling()
     while (true) {
@@ -81,6 +81,9 @@ fun mando() {
         val out = try {
             when (m.optString("t")) {
                 "dir" -> JSONObject().put("dir", ctx.filesDir.path)
+                "teclas" -> JSONObject(Obs.states.mapValues { (_, s) -> JSONObject().put("on", s.on).put("off", s.off).put("label", s.label ?: "").put("vol", s.vol.toDouble()) }.toMap()).also { o -> Obs.timers.forEach { (k, v) -> o.optJSONObject(k)?.put("label", v.label(android.os.SystemClock.elapsedRealtime())) } }
+                "barra" -> Obs.bar?.let { JSONObject().put("live", it.live != null).put("rec", it.rec != null).put("fps", it.fps).put("cpu", it.cpu).put("dropped", it.dropped).put("kbps", it.kbps) } ?: JSONObject()
+                "listas" -> Obs.lists(cfg)
                 "ask" -> Directo.ask(cfg, a)
                 "slide" -> { var bad: String? = null; for (i in 1..40) { local.slide(cfg, a, (m.getDouble("p") * i / 40).toFloat()) { bad = it }; Thread.sleep(8) }; Thread.sleep(400); JSONObject().put("error", bad ?: JSONObject.NULL) }
                 "tap" -> { val q = java.util.concurrent.ArrayBlockingQueue<String>(1); local.run(a, cfg, "down", "0:0") { q.offer(it ?: "") }; JSONObject().put("error", q.poll(8, java.util.concurrent.TimeUnit.SECONDS) ?: "no acaba") }

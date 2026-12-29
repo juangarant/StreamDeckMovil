@@ -5,41 +5,21 @@
 Se comprueba lo que oye quien está en el ordenador y lo que sale en el directo, que se graba con OBS y se mide."""
 import sys, wave, struct, math, re
 from pathlib import Path
+from obs_web import Web, level, near
 V = Path(__file__).with_name("volumen_mac.py").resolve(); CLASES = Path(sys.argv[2]).resolve(); __file__ = str(V)
 exec(V.read_text().split('permit("kTCCServiceMicrophone"')[0])  # lo mismo que allí: los tonos, el oído y los permisos
 exec("def heard" + V.read_text().split("\ndef heard")[1].split("\nsrv = ")[0].split("\ndef every20ms")[0])
 OBS, HOME = "com.obsproject.obs-studio", Path.home() / "Library/Application Support/obs-studio"
-class Web:  # una conexión con OBS para mirar y para hacer lo que haría a mano quien lo usa
-    def __init__(s):
-        s.s = socket.create_connection(("127.0.0.1", 4455), 5); s.s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\nSec-WebSocket-Version: 13\r\n\r\n"); s.f = s.s.makefile("rb")
-        while s.f.readline().strip(): pass
-        s.levels, s.n, s.q = {}, 0, queue.Queue(); s.get(); s.put({"op": 1, "d": {"rpcVersion": 1, "eventSubscriptions": 1 << 16}}); s.get(); s.s.settimeout(None); threading.Thread(target=s.loop, daemon=True).start()
-    def put(s, m): b = json.dumps(m).encode(); n = len(b); s.s.sendall(bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else bytes([0xFE]) + n.to_bytes(2, "big")) + b"\0\0\0\0" + b)
-    def get(s):
-        while True:
-            h = s.f.read(2); n = h[1] & 127; n = int.from_bytes(s.f.read(2), "big") if n == 126 else int.from_bytes(s.f.read(8), "big") if n == 127 else n; b = s.f.read(n)
-            if h[0] & 15 == 1: return json.loads(b)
-    def loop(s):
-        try:
-            while True:
-                m = s.get()
-                if m["op"] == 5: [s.levels.update({i["inputName"]: (time.time(), max((c[2] for c in i["inputLevelsMul"]), default=0) / 0.2)}) for i in m["d"]["eventData"].get("inputs", [])]
-                elif m["op"] == 7: s.q.put(m["d"])
-        except Exception: pass
-    def ask(s, t, **d): s.n += 1; s.put({"op": 6, "d": {"requestType": t, "requestId": str(s.n), "requestData": d}}); r = s.q.get(timeout=15); return r.get("responseData") or {} if r["requestStatus"]["result"] else {"error": r["requestStatus"]}
-    def gets(s, name): t, v = s.levels.get(name, (0, 0)); return v if time.time() - t < 1 else 0
 def obs(): sh("open", "/Applications/OBS.app", "--args", "--multi", "--disable-shutdown-check", "--disable-updater"); return until(lambda: web(), 60)
 def web():
     try: return Web()
     except OSError: return None
-def level(p, hz, rate): n = len(p); return math.hypot(sum(x * math.cos(2 * math.pi * hz * i / rate) for i, x in enumerate(p)), sum(x * math.sin(2 * math.pi * hz * i / rate) for i, x in enumerate(p))) * 2 / n / 0.2
 def on_air():  # lo que oiría quien ve el directo: se graba un momento y se mide cada tono
     w.ask("StartRecord"); time.sleep(3); f = w.ask("StopRecord").get("outputPath"); out = tmp / "aire.wav"; r = None
     def ready(): nonlocal r; time.sleep(0.8); r = sh("afconvert", "-f", "WAVE", "-d", "LEI16@48000", str(f), str(out)); return not r.returncode  # OBS tarda en cerrar el archivo
     if not until(ready, 8): return ("no se ha podido leer", f, r.stderr[-200:])
     with wave.open(str(out)) as x: n, ch = x.getnframes(), x.getnchannels(); x.setpos(max(0, n // 2 - 4800)); p = [v / 32768 for v in struct.unpack(f"<{9600 * ch}h", x.readframes(9600))[::ch]]
     return round(level(p, 440, 48000), 2), round(level(p, 1000, 48000), 2)
-def near(got, want, room=0.08): return len(got) == 2 and all(isinstance(g, float) and abs(g - x) <= room for g, x in zip(got, want))
 def airs(a, b, what): g = on_air(); return check(near(g, (a, b)) or near(g := on_air(), (a, b)), what, g)
 
 for s in ("kTCCServiceScreenCapture", "kTCCServiceAudioCapture", "kTCCServiceMicrophone"): permit(s, OBS)
