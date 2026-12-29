@@ -49,7 +49,7 @@ class DeckView(ctx: Context) : View(ctx) {
             field = v
             looks.clear(); used.clear(); tabsReady = false; behind = null; inside = null
             wear(v.skin)
-            for ((pi, pg) in v.pages.withIndex()) for (k in pg.keys) { looks[k] = Look("$pi:${k.pos}", k, v, baseOf(pi)); k.motion?.let { it.callback = this; if (still) return@let; (it as? android.graphics.drawable.Animatable)?.start() } }
+            for ((pi, pg) in v.pages.withIndex()) for (k in pg.keys.flatMap { listOfNotNull(it, it.other) }) { looks[k] = Look("$pi:${k.pos}", k, v, baseOf(pi)); k.motion?.let { it.callback = this; if (still) return@let; (it as? android.graphics.drawable.Animatable)?.start() } }
             // Las teclas que se estén pulsando siguen pulsadas: al levantar el dedo se avisa de que se sueltan.
             if (page !in v.pages.indices || v.pages[page].isFolder) page = mainPages().firstOrNull() ?: 0
             history.removeAll { it !in v.pages.indices || v.pages[it].isFolder }
@@ -820,7 +820,9 @@ class DeckView(ctx: Context) : View(ctx) {
             canvas.save()
             canvas.translate(r.left, r.top)
             r.offsetTo(0f, 0f) // desde aquí, la esquina de la tecla es el (0, 0)
-            drawKey(canvas, k, look, now)
+            // La que alterna, después del primer toque, se ve con su otro aspecto.
+            val f = k.other?.takeIf { states[look.id]?.alt == true }; val fl = f?.let { looks[it] }
+            if (f != null && fl != null) drawKey(canvas, f, fl, now) else drawKey(canvas, k, look, now)
             canvas.restore()
         }
         if (keys.isEmpty()) drawTip(canvas, if (deck.pages[p].isFolder) "Carpeta vacía" else "Página vacía")

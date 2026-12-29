@@ -291,6 +291,17 @@ fun teclas() {
     val ts = (1..8).map { Thread { repeat(200) { local.run(JSONObject("""{"type":"counter","id":"z"}"""), cfg, "down", "0:0"); local.setCounter("y", it); local.counter("z") } }.apply { start() } }; ts.forEach { it.join() }; run("""{"type":"counter","id":"fin"}""")
     check(local.counter("z") == 1600 && Local(Ctx(dir)).counter("z") == 1600, "1600 pulsaciones a la vez: ninguna se pierde", local.counter("z"))
     check(Local.logic(JSONObject("""{"type":"hotkey","doble":{},"mantener":{}}""")) == 3 && Local.logic(JSONObject("""{"type":"timer"}""")) == 2 && Local.logic(JSONObject("""{"type":"hotkey","hold":true,"doble":{}}""")) == 0, "doble toque y mantener; no en las que ya se mantienen")
+    // Alternar: cada toque, lo suyo; se recuerda al reiniciar, se ve encendida con su otro aspecto y, si algo falla, no cambia.
+    val al = """{"type":"alterna","id":"al","delay_ms":1,"actions":[{"type":"hotkey","keys":"a"},{"type":"hotkey","keys":"b"}],"otras":[{"type":"hotkey","keys":"c"}]}"""; got()
+    val dal = deck("""{"pos":2,"label":"Uno","color":"#112233","action":$al,"otra":{"label":"Dos","color":"#445566"}}""", """{"pos":3,"label":"No","action":{"type":"clock"},"otra":{"label":"x"}}""")
+    fun alt() = local.states(dal)["0:2"]?.let { it.on && it.alt } == true
+    val a0 = alt(); run(al); val v1 = got(); val a1 = alt(); val vive = Local(Ctx(dir)).states(dal)["0:2"]?.alt; run(al); val v2 = got(); val a2 = alt()
+    check(!a0 && v1 == "00+04 00+ 00+05 00+" && a1 && vive == true && v2 == "00+06 00+" && !a2, "«Alternar»: un toque hace una cosa y el siguiente, la otra", listOf(a0, v1, a1, vive, v2, a2))
+    val o2 = dal.pages[0].keys[0].other; check(o2?.label == "Dos" && o2.color == 0xFF445566.toInt() && o2.pos == 2 && dal.pages[0].keys[1].other == null, "con su otro aspecto; las demás, no", o2?.label)
+    val mal = al.replace("\"b\"", "\"\""); val err = run(mal); got(); check("atajo" in err.orEmpty() && !alt(), "si algo falla, se queda como estaba", err)
+    val vs = (1..2).map { val q = java.util.concurrent.CountDownLatch(1); local.run(JSONObject(al), cfg, "down", "0:2") { q.countDown() }; q }; vs.forEach { it.await(5, java.util.concurrent.TimeUnit.SECONDS) }; val v3 = got()
+    check(v3 == "00+04 00+ 00+05 00+ 00+06 00+" && !alt(), "dos toques seguidos: uno detrás de otro", v3)
+    check(Local.uses(JSONObject("""{"pages":[{"keys":[{"action":{"type":"alterna","otras":[{"type":"sound"}]}}]}]}""")) { it.optString("type") == "sound" } && Local.logic(JSONObject("""{"type":"alterna","doble":{}}""")) == 0, "sus dos listas cuentan como las demás")
     val f = Deck.parse("""{"pages":[{"name":"C","folder":true,"keys":[{"pos":0,"action":{"type":"folder","page":1}}]}]}"""); check(f.pages.size == 2 && f.pages[0].isFolder && !f.pages[1].isFolder, "si solo hay carpetas, la página «Inicio» va al final")
     if (bad > 0) System.exit(1)
 }

@@ -22,5 +22,5 @@ public class Canvas { public boolean isHardwareAccelerated() { return false; }
     public static int paths; public void drawPath(Path p, Paint q) { paths++; }
     public boolean clipPath(Path p) { return true; }
     public void drawBitmap(Bitmap b, Rect s, RectF d, Paint p) {}
-    public void drawText(String s, float x, float y, Paint p) {}
+    public static final java.util.ArrayList<String> texts = new java.util.ArrayList<>(); public void drawText(String s, float x, float y, Paint p) { if (texts.size() < 1000) texts.add(s); }
 }

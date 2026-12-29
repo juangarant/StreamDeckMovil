@@ -191,7 +191,7 @@ main { flex: 1; min-height: 0; position: relative; }
 .stage::before { content: ""; position: absolute; left: 50%; top: 50%; width: 340px; height: 300px; transform: translate(-50%, -50%); background: radial-gradient(closest-side, var(--c), transparent); opacity: .5; }
 .stage .key { cursor: default; } .stage.back::before { opacity: 0; }
 .rail-tools { display: flex; gap: 8px; flex: none; }
-.rail-tools .btn { flex: 1; padding: 0 8px; }
+.rail-tools .btn { flex: 1; padding: 0 8px; } .rail-tools .only { flex: 0 0 40px; padding: 0; } .btn.paste { width: 100%; margin-bottom: 12px; }
 /* Página: su panel en miniatura */
 .stage .thumb { position: relative; width: 84%; display: grid; gap: 4%; border-radius: 6px; }
 .thumb i { border-radius: 14%; background: #171d2c; } .thumb i.k { background: radial-gradient(75% 85% at 50% 42%, rgba(255,255,255,.2), rgba(255,255,255,0) 62%), var(--c); }
@@ -495,7 +495,7 @@ async function migrateIcons() {
   if (cfg.iconos_lucide === 2) return;
   let n = 0;
   // Las que ya llevaban un icono de la biblioteca, con el dibujo nuevo (se guardan ya dibujados).
-  for (const p of cfg.pages) for (const k of p.keys) if (k.svg && ICONS[k.svg] && k.image) { const png = await iconPng(k.svg, k.text_color || "#FFFFFF"); if (png && png !== k.image) { k.image = png; n++; } }
+  for (const p of cfg.pages) for (const k of p.keys.flatMap(k => k.otra ? [k, k.otra] : [k])) if (k.svg && ICONS[k.svg] && k.image) { const png = await iconPng(k.svg, k.text_color || "#FFFFFF"); if (png && png !== k.image) { k.image = png; n++; } }
   for (const p of cfg.pages) for (const k of p.keys) {
     const name = !k.image && EMOJI2ICON[k.icon];
     if (!name || !ICONS[name]) continue;
@@ -568,6 +568,7 @@ const ACTS = [
   { g: "Twitch", id: "twitch:clear", n: "Borrar el chat", d: "Quita todos los mensajes. Hay que mantenerla pulsada un momento.", s: "Borrar chat", ic: "trash-2", c: "#8E4EC6", w: "limpiar moderar" },
   { g: "Twitch", id: "summary", n: "Resumen del directo", d: "Cuánto ha durado, cuánta gente ha habido y quién ha llegado.", s: "Resumen", ic: "clipboard", c: "#8E4EC6", main: true, w: "estadísticas final espectadores" },
   { g: "Panel", id: "folder", n: "Carpeta de teclas", d: "Se abre encima del panel, con más teclas dentro.", s: "Carpeta", ic: "folder-open", c: "#3E63DD", own: true, main: true, w: "grupo" },
+  { g: "Panel", id: "alterna", n: "Alternar entre dos cosas", d: "Un toque hace una y el siguiente, la otra. La tecla cambia de aspecto.", s: "Alternar", ic: "repeat", c: "#12A594", ask: true, main: true, w: "interruptor encender apagar dos estados poner quitar" },
   { g: "Panel", id: "multi", n: "Varias acciones seguidas", d: "Una lista de pasos que se hacen en orden, con un toque.", s: "Varias", ic: "layers", c: "#D6409F", ask: true, main: true, w: "macro secuencia pasos múltiples" },
   { g: "Panel", id: "page", n: "Ir a otra página", d: "Cambia de página en el propio móvil.", s: "Página", ic: "arrow-right", c: "#4A5160", ask: true, nostep: true },
   { g: "Panel", id: "page:back", n: "Volver a la página anterior", d: "La que estabas viendo antes.", s: "Atrás", ic: "arrow-left", c: "#4A5160", nostep: true },
@@ -595,7 +596,7 @@ function newAction(id) {
   if (type === "timer") return { type, mode: what, seconds: 300, id: newId() };
   if (type === "page") { const other = cfg.pages.findIndex((p, i) => !p.folder && i !== page); return { type, to: what ? "back" : (other < 0 ? firstMain() : other) + 1 }; }
   return { hotkey: { type, keys: "" }, text: { type, text: "" }, url: { type, url: "" }, command: { type, command: "" }, app: { type, app: "", name: "" },
-    multi: { type, actions: [], delay_ms: 50 }, counter: { type, step: 1, id: newId() }, chat: { type, channel: (cfg.twitch || {}).channel || "" } }[type] || { type };
+    multi: { type, actions: [], delay_ms: 50 }, alterna: { type, id: newId(), actions: [], otras: [], delay_ms: 50 }, counter: { type, step: 1, id: newId() }, chat: { type, channel: (cfg.twitch || {}).channel || "" } }[type] || { type };
 }
 // Qué le falta a una acción para servir de algo («» si está completa).
 function missing(a) {
@@ -608,7 +609,8 @@ function missing(a) {
   if (a.type === "twitch") { const say = x => (x || "").trim(), two = (a.choices || []).filter(say).length > 1; return { title: say(a.title) || a.game ? "" : "Falta el título o la categoría", say: say(a.text) ? "" : "Falta el mensaje", mode: CHAT_MODES[a.mode] ? "" : "Falta elegir el modo",
     poll: !say(a.title) ? "Falta la pregunta" : two ? "" : "Faltan las respuestas", prediction: !say(a.title) ? "Falta la pregunta" : two ? "" : "Faltan los resultados" }[a.op] || ""; }
   return { app: a.app ? "" : "Falta elegir la aplicación", url: a.url ? "" : "Falta la dirección", hotkey: a.keys ? "" : "Falta la combinación", text: a.text ? "" : "Falta el texto",
-    command: a.command ? "" : "Falta el nombre", chat: a.channel ? "" : "Falta el canal", multi: (a.actions || []).length ? "" : "Faltan los pasos" }[a.type] || "";
+    command: a.command ? "" : "Falta el nombre", chat: a.channel ? "" : "Falta el canal", multi: (a.actions || []).length ? "" : "Faltan los pasos",
+    alterna: !(a.actions || []).length ? "Falta qué hace el primer toque" : !(a.otras || []).length ? "Falta qué hace el segundo toque" : "" }[a.type] || "";
 }
 
 // Sin red con el ordenador, cada acción de OBS se hace con un atajo que hay que asignar una vez en OBS.
@@ -700,8 +702,18 @@ function tidyAction(a, second) {
   for (const s of Object.keys(a.en || {})) if (isObj(a.en[s])) tidy(a.en[s], { text: ["app", "name"] }); else delete a.en[s];
   for (const n of ["doble", "mantener", "fin"]) if (a[n] && !tidyAction(a[n], true)) delete a[n];
   if ("choices" in a) a.choices = Array.isArray(a.choices) ? a.choices.filter(x => typeof x === "string").slice(0, 10) : [];
-  if ("actions" in a) a.actions = Array.isArray(a.actions) ? a.actions.filter(x => tidyAction(x, true)) : [];
+  for (const n of ["actions", "otras"]) if (n in a) a[n] = Array.isArray(a[n]) ? a[n].filter(x => tidyAction(x, true)) : [];
   return true;
+}
+const OWN_ID = ["counter", "timer", "alterna"]; // las que recuerdan algo suyo (el número, por dónde van)
+// Una tecla que alterna lleva en «otra» cómo se ve después del primer toque. Las demás, no.
+const LOOK = ["label", "icon", "color", "text_color", "image", "svg", "lleno"];
+const lookOnly = k => Object.fromEntries(LOOK.filter(n => n in k).map(n => [n, k[n]]));
+function tidyOther(k) {
+  if (!k.action || k.action.type !== "alterna") { delete k.otra; return; }
+  if (!isObj(k.otra)) { k.otra = lookOnly(k); return; }
+  for (const n of Object.keys(k.otra)) if (!LOOK.includes(n)) delete k.otra[n];
+  tidy(k.otra, { text: LOOK.slice(0, 6) }); if (k.otra.lleno !== true) delete k.otra.lleno;
 }
 // Deja la configuración como la espera el editor, venga de donde venga (una copia antigua, un archivo tocado a mano…):
 // el editor tiene que abrirse siempre. Lo que está bien no se toca.
@@ -728,12 +740,13 @@ function normalize(c) {
       tidy(k, { text: ["id", "label", "icon", "color", "text_color", "image", "svg"], num: ["pos", "w", "h", "orig_r", "orig_c", "orig_w", "orig_h"] });
       if ("action" in k && !tidyAction(k.action)) delete k.action;
       if ("lleno" in k && k.lleno !== true) delete k.lleno;
+      tidyOther(k);
       const int = (n, min) => Number.isInteger(k[n]) && k[n] >= min;
       if (!int("pos", 0)) k.pos = c.cols * c.rows; // fuera: adopt() le busca sitio
       for (const n of ["w", "h", "orig_w", "orig_h"]) if (!int(n, 1)) delete k[n];
       if (!int("orig_r", 0) || !int("orig_c", 0)) for (const n of ["orig_r", "orig_c", "orig_w", "orig_h"]) delete k[n];
       // Contadores y temporizadores llevan un nombre propio: así conservan su número al mover la tecla. El de los de antes es su sitio.
-      if (k.action && ["counter", "timer"].includes(k.action.type) && !k.action.id) k.action.id = `${i}:${k.pos}`;
+      if (k.action && OWN_ID.includes(k.action.type) && !k.action.id) k.action.id = `${i}:${k.pos}`;
     }
   });
   naming(c);
@@ -766,7 +779,10 @@ function adopt(c) {
     if (k) { k.action = { type: "folder", page: i + 1 }; seen.add(i); } else delete p.folder;
     walk(i);
   });
-  // Teclas fuera de la cuadrícula o una encima de otra: a un hueco libre o, si no lo hay, a una página extra.
+  settle();
+}
+// Teclas fuera de la cuadrícula o una encima de otra: a un hueco libre o, si no lo hay, a una página extra.
+function settle() {
   const C = cols(), R = rows();
   if (cfg.pages.some(p => { const occ = new Set(); return p.keys.some(k => { const w = k.w || 1, hh = k.h || 1;
     if (k.pos % C + w > C || Math.floor(k.pos / C) + hh > R) return true;
@@ -1013,7 +1029,7 @@ function eachAction(k, fn) {
   const walk = (a, drop) => {
     if (!a) return;
     walk(a.doble, () => delete a.doble); walk(a.mantener, () => delete a.mantener); walk(a.fin, () => delete a.fin);
-    for (const st of [...(a.actions || [])]) walk(st, () => a.actions.splice(a.actions.indexOf(st), 1));
+    for (const l of [a.actions, a.otras]) for (const st of [...(l || [])]) walk(st, () => l.splice(l.indexOf(st), 1));
     fn(a, drop);
   };
   walk(k.action, () => delete k.action);
@@ -1416,7 +1432,7 @@ function linesOf(label, room, font) { // «room»: lo que cabe a lo ancho, en ta
   return best;
 }
 function keyEl(k) {
-  const el = face(k, ...keySize(k), geo.u), lack = missing(k.action);
+  const el = face(seen(k), ...keySize(k), geo.u), lack = missing(k.action);
   el.dataset.pos = k.pos; el.tabIndex = 0; el.setAttribute("role", "button"); el.setAttribute("aria-label", (k.label || "Tecla sin nombre") + (lack ? ". " + lack : ""));
   el.style.gridColumn = `${k.pos % cols() + 1} / span ${k.w || 1}`;
   el.style.gridRow = `${Math.floor(k.pos / cols()) + 1} / span ${k.h || 1}`;
@@ -1689,6 +1705,7 @@ function place(k, target) {
 const isOpen = () => $("#sheet").classList.contains("open");
 const covers = () => isOpen() && !wide.matches && sheetMode !== "look"; // tapa el panel
 let tab = "what", gesture = "", trail = []; // pestaña de la tecla; toque que se edita («», doble, mantener); pantallas de dentro (elegir, un paso)
+let side = 0; // en una tecla que alterna, el toque que se edita: 0, el primero; 1, el segundo
 let editingStep = null; // { parent, proxy, st, logic, sync }: el paso, o la acción de un doble toque, que se está cambiando
 let sheetOpenedAt = 0;
 function openSheetUI(mode) {
@@ -1720,7 +1737,7 @@ function morph(moves, go) {
 function shut(silent) {
   const f = document.activeElement; if (f && $("#sheet").contains(f)) f.blur(); // si no, lo que se teclee después seguiría cambiando la tecla
   if (sheetMode === "key" && dropBlank(editing) && !silent) save();
-  editing = null; sheetMode = null; editingStep = null; gesture = ""; trail = [];
+  editing = null; sheetMode = null; editingStep = null; gesture = ""; side = 0; trail = [];
   $("#sheet").classList.remove("open"); moods();
 }
 $("#sheetDone").onclick = () => closeSheet();
@@ -1731,6 +1748,9 @@ function goBack() {
   if (editing) drawKeySheet();
 }
 
+// Lo que se viste al editar: la tecla o, en el segundo toque de una que alterna, su otro aspecto.
+const dressing = k => side && k.otra ? k.otra : k;
+const seen = k => side && k === editing && k.otra ? { ...k, image: "", svg: "", lleno: false, ...k.otra } : k;
 function newKey(pos) {
   if (editing) shut(true);
   const k = { id: newId(), pos, label: "", icon: "", color: BLANK };
@@ -1740,7 +1760,7 @@ function newKey(pos) {
 function openKey(k) {
   if (editing === k && isOpen()) return;
   if (editing || sheetMode) shut(true);
-  editing = k; tab = "what"; findText = "";
+  editing = k; tab = "what"; side = 0; findText = "";
   openSheetUI("key"); drawKeySheet();
   if (wide.matches && !k.action) $("#f-find").focus({ preventScroll: true });
 }
@@ -1773,7 +1793,7 @@ function typed(fn, tag) {
   if (mac) mac.replaceChildren(...caps(macKeys(k.action)));
 }
 const SHOWS_ONLY = ["cpu", "mem", "temp"]; // teclas del ordenador que solo enseñan algo
-const TESTS = ["obs", "media", "hotkey", "text", "url", "app", "system", "sound", "multi", "command", "twitch"];
+const TESTS = ["obs", "media", "hotkey", "text", "url", "app", "system", "sound", "multi", "alterna", "command", "twitch"];
 // La tecla que se edita, encendida, con su nombre. Se queda donde está mientras cambia todo lo demás.
 function drawRail() {
   const k = editing, rail = $("#rail");
@@ -1781,24 +1801,61 @@ function drawRail() {
     rail.dataset.of = "k" + k.id;
     rail.replaceChildren(
       h("input", { id: "f-label", class: "name", type: "text", placeholder: "Nombre de la tecla", "aria-label": "Nombre de la tecla", value: k.label || "", maxlength: 40, autocomplete: "off",
-        oninput: e => { const k = editing; if (k) typed(() => { k.label = e.target.value; const fp = folderOf(k); if (fp) fp.name = e.target.value || "Carpeta"; }, "label"); } }),
+        oninput: e => { const k = editing; if (k) typed(() => { dressing(k).label = e.target.value; const fp = folderOf(k); if (fp) fp.name = e.target.value || "Carpeta"; }, "label"); } }),
       h("div", { class: "stage", id: "stage" }),
-      h("div", { class: "rail-tools" }, button("Probar", () => testAction((editingStep ? editingStep.proxy : editing).action), { ic: "play", id: "tryBtn" }),
-        button("Eliminar", removeKey, { ic: "trash-2", id: "delBtn", cls: "btn danger" })));
+      h("div", { class: "rail-tools" }, button("Probar", () => { const a = (editingStep ? editingStep.proxy : editing).action; testAction(a.type === "alterna" ? { type: "multi", actions: a[side ? "otras" : "actions"], delay_ms: a.delay_ms } : a); }, { ic: "play", id: "tryBtn" }),
+        h("button", { class: "btn only", id: "copyBtn", title: "Copiar la tecla", "aria-label": "Copiar la tecla", onclick: () => copyKey(editing) }, icon("copy")),
+        h("button", { class: "btn danger only", id: "delBtn", title: "Eliminar la tecla", "aria-label": "Eliminar la tecla", onclick: removeKey }, icon("trash-2"))));
   }
   const st = $("#stage"), name = $("#f-label"), a = (editingStep ? editingStep.proxy : k).action, [w, hh] = keySize(k);
-  const z = Math.min((st.clientWidth - 30) / w, (st.clientHeight - 34) / hh, 1.7) || 1, el = face(k, w * z, hh * z, geo.u * z);
+  const z = Math.min((st.clientWidth - 30) / w, (st.clientHeight - 34) / hh, 1.7) || 1, el = face(seen(k), w * z, hh * z, geo.u * z), label = dressing(k).label || "";
   st.style.setProperty("--c", el.style.getPropertyValue("--c")); el.style.removeProperty("--c"); // hereda el de la mesa: así se enciende poco a poco
   const f = backdropOf(rootOf(page)); st.classList.toggle("back", !!f); st.style.background = f ? backCss(f) : "";
   el.style.width = w * z + "px"; el.style.height = hh * z + "px";
   st.replaceChildren(el); fitText(st);
-  if (name !== document.activeElement && name.value !== (k.label || "")) name.value = k.label || "";
-  $("#tryBtn").disabled = !a || !TESTS.includes(a.type) || SHOWS_ONLY.includes(a.op) || a.op === "clear" || !!missing(a);
+  if (name !== document.activeElement && name.value !== label) name.value = label;
+  $("#tryBtn").disabled = !a || !TESTS.includes(a.type) || SHOWS_ONLY.includes(a.op) || a.op === "clear" || (a.type === "alterna" ? !a[side ? "otras" : "actions"].length : !!missing(a));
 }
 function removeKey() {
   const k = editing; if (!k) return;
   if (isBlank(k)) return closeSheet();
   shut(true); dropKey(k);
+}
+// ---- Copiar y pegar. Lo copiado se queda hasta copiar otra cosa: se puede pegar varias veces, y en otras páginas.
+let clip = null; // { key, pages: las carpetas de dentro, por su número de entonces, ids: el nombre propio de cada página entonces }
+const nameOf = k => (k.label || "").replace(/\n/g, " ").trim();
+function copyKey(k) {
+  if (!k || isBlank(k)) return toast("Esta tecla todavía no tiene nada que copiar");
+  const pages = {}, take = x => { const n = x.action && x.action.type === "folder" ? x.action.page : 0, p = cfg.pages[n - 1]; if (p && !pages[n]) { pages[n] = clone(p); p.keys.forEach(take); } };
+  take(k); clip = { key: clone(k), pages, ids: cfg.pages.map(p => p.id), cols: cols() };
+  toast("Copiada. Toca un hueco, en esta página o en otra, para pegarla", ["Duplicar aquí", () => pasteKey(roomFor(k.pos))]);
+  if (editing && !editingStep) drawKeySheet(true);
+}
+// El primer hueco donde cabe, a partir de su sitio; si no cabe entera, uno cualquiera. -1: la página está llena.
+function roomFor(from = 0) {
+  const n = cols() * rows(), { w = 1, h: hh = 1 } = clip.key, all = [...Array(n).keys()].map(i => (from + 1 + i) % n), occ = occupied();
+  const fits = all.find(p => p % cols() + w <= cols() && Math.floor(p / cols()) + hh <= rows() && !hitKeys(p, w, hh).length);
+  return fits ?? all.find(p => !occ.has(p)) ?? -1;
+}
+function pasteKey(pos, over) { // «over»: la tecla recién creada en ese hueco, que deja su sitio
+  if (!clip) return; if (pos < 0) return toast("No queda sitio en esta página. Ve a otra y toca un hueco para pegarla");
+  shut(true);
+  change(() => {
+    if (over) cfg.pages[page].keys = keys().filter(x => x !== over);
+    const made = {}, to = n => { // a dónde lleva ahora lo que llevaba a la página «n»
+      if (made[n]) return made[n]; const i = cfg.pages.findIndex(p => p.id === clip.ids[n - 1] && !p.folder); return i < 0 ? undefined : i + 1; };
+    const fresh = k => { delete k.id; eachAction(k, (a, drop) => {
+      if (OWN_ID.includes(a.type)) a.id = newId();
+      if (a.type === "folder") { const p = clone(clip.pages[a.page] || { name: k.label, folder: true, keys: [] }), old = a.page; delete p.id; p.folder = true; cfg.pages.push(p); a.page = made[old] = cfg.pages.length;
+        for (const x of p.keys) { const c = x.pos % clip.cols, r = Math.floor(x.pos / clip.cols); x.pos = c < cols() && r < rows() ? r * cols() + c : cols() * rows(); fresh(x); } } // por si la cuadrícula ha cambiado
+      else if (pageField(a)) { const n = to(a.to); if (n) a.to = n; else drop(); }
+    }); return k; };
+    const k = fresh(clone(clip.key)), w = k.w || 1, hh = k.h || 1; k.pos = pos;
+    if (pos % cols() + w > cols() || Math.floor(pos / cols()) + hh > rows() || hitKeys(pos, w, hh).length) { delete k.w; delete k.h; }
+    for (const n of ["orig_r", "orig_c", "orig_w", "orig_h"]) delete k[n];
+    keys().push(k); settle();
+  });
+  toast("Tecla pegada", ["Deshacer", undo]);
 }
 function dropKey(k) {
   const fp = folderOf(k), n = fp ? fp.keys.length : 0; deleteKey(k);
@@ -1824,13 +1881,14 @@ function drawBar(title, back, list = KEY_TABS, now = tab, go = id => { tab = id;
 }
 function drawKeySheet(keep) {
   const k = editing; if (!k) return;
+  if (side && !(k.action && k.action.type === "alterna")) side = 0;
   if (gesture && (!hasLogic(k.action) || (gesture === "mantener" && k.action.type === "timer"))) { gesture = ""; editingStep = null; trail = []; }
   if (gesture && !editingStep && k.action[gesture]) editingStep = stepOf(k, k.action[gesture], true);
   const now = trail[trail.length - 1], es = editingStep;
   drawRail();
   if (now && now.kind === "pick") { drawBar(now.title, true); paint(keep, chooser(now)); }
   else if (now) {
-    drawBar(`Paso ${(k.action.actions || []).indexOf(es.st) + 1}`, true);
+    drawBar(`Paso ${(k.action[side ? "otras" : "actions"] || []).indexOf(es.st) + 1}`, true);
     paint(keep, nowCard(es.proxy.action, () => ask("Cambiar el paso", { now: actId(es.proxy.action), allow: inStep, pick: it => { trail.pop(); give(es.proxy, it); } })), actionDetail(es.proxy));
     es.sync(); // al dibujarlo se le puede haber dado su atajo de reserva para OBS
   } else { drawBar("", false); paint(keep, tab === "look" ? lookView(k) : whatView(k)); if (editingStep) editingStep.sync(); }
@@ -1841,8 +1899,8 @@ const inStep = x => !x.main && !x.nostep, inGesture = x => !x.main;
 function ask(title, more) { findText = ""; trail.push({ kind: "pick", title, ...more }); drawKeySheet(); if (wide.matches) $("#f-find").focus({ preventScroll: true }); }
 function whatView(k) {
   const a = k.action && k.action.type !== "none" ? k.action : null;
-  if (!a) return chooser({ pick: it => give(k, it) });
-  const top = hasLogic(a) ? gestures(k) : null;
+  if (!a) return [clip && isBlank(k) ? h("button", { class: "btn paste", id: "pasteBtn", onclick: () => pasteKey(k.pos, k) }, icon("clipboard"), nameOf(clip.key) ? `Pegar «${nameOf(clip.key)}»` : "Pegar la tecla copiada") : null, ...chooser({ pick: it => give(k, it) })];
+  const top = hasLogic(a) ? gestures(k) : a.type === "alterna" ? turns(k) : null;
   if (!gesture) return [top, nowCard(a, () => ask("Cambiar lo que hace", { now: actId(a), pick: it => { trail.pop(); give(k, it); }, none: () => { trail.pop(); give(k, null); } })), actionDetail(k)];
   const g = gesture;
   if (!a[g]) return [top, ...chooser({ allow: inGesture, pick: it => upd(() => { a[g] = newAction(it.id); }) })];
@@ -1856,6 +1914,12 @@ function gestures(k) {
   return h("div", { class: "gest", role: "tablist", "aria-label": "Cómo se toca" }, [["", "Un toque"], ["doble", "Doble toque"], ...(a.type === "timer" ? [] : [["mantener", "Mantener"]])].map(([g, n]) =>
     h("button", { class: gesture === g ? "sel" : "", role: "tab", "aria-selected": String(gesture === g), onclick: () => { if (gesture === g) return; gesture = g; editingStep = null; findText = ""; drawKeySheet(); } },
       h("b", {}, n), h("small", {}, g && !a[g] ? "Nada" : describeAction(g ? a[g] : a)))));
+}
+// Una tecla que alterna: qué hace y cómo se ve en cada toque.
+function turns(k) {
+  const a = k.action, sum = l => l.length ? describeAction(l[0]) + (l.length > 1 ? ` y ${l.length - 1} más` : "") : "Nada";
+  return h("div", { class: "gest", role: "tablist", "aria-label": "Qué toque" }, [["Primer toque", a.actions], ["Segundo toque", a.otras]].map(([n, l], i) =>
+    h("button", { class: side === i ? "sel" : "", role: "tab", "aria-selected": String(side === i), "data-side": i, onclick: () => { if (side === i) return; side = i; trail = []; editingStep = null; render(); drawKeySheet(); } }, h("b", {}, n), h("small", {}, sum(l)))));
 }
 function nowCard(a, change, remove) {
   const it = actOf(a), lack = missing(a);
@@ -1893,17 +1957,20 @@ function give(k, it) {
   const fp = main && folderOf(k), inside = fp ? fp.keys.length : 0;
   upd(() => {
     if (fp) removePage(cfg.pages.indexOf(fp));
-    if (!it) { delete k.action; if (main && k.color === (was || {}).c) k.color = BLANK, delete k.text_color; return; }
-    k.action = newAction(it.id);
+    if (!it) { delete k.action; delete k.otra; if (main && k.color === (was || {}).c) k.color = BLANK, delete k.text_color; return; }
+    k.action = newAction(it.id); if (main) delete k.otra;
     if (!main) return;
     keepLogic(k.action, old);
-    if (AUTO.has(k.label || "") || k.label === ownName(old)) k.label = it.s;
-    if ((k.color || BLANK) === (was ? was.c : BLANK)) { k.color = it.c; k.text_color = textColorFor(it.c); }
+    // Una tecla que ya hacía algo sigue haciéndolo en el primer toque, con su nombre y su aspecto: solo hay que decir el segundo.
+    const kept = it.id === "alterna" && was && inStep(was) && !missing(old); if (kept) { const { doble, mantener, ...st } = old; k.action.actions = [st]; }
+    else if (AUTO.has(k.label || "") || k.label === ownName(old)) k.label = it.s;
+    if (!kept && (k.color || BLANK) === (was ? was.c : BLANK)) { k.color = it.c; k.text_color = textColorFor(it.c); }
     // Un mezclador se maneja mejor alto: si debajo hay sitio, ocupa dos huecos.
     if (it.id === "obs:VolumeSlider" && (k.w || 1) === 1 && (k.h || 1) === 1 && Math.floor(k.pos / cols()) + 2 <= rows() && !hitKeys(k.pos, 1, 2, k).length) k.h = 2;
     if (it.id === "folder") { cfg.pages.push({ name: k.label || "Carpeta", folder: true, keys: [] }); k.action.page = cfg.pages.length; }
-    if (k.image ? was && k.svg === was.ic : !k.icon || EMOJI2ICON[k.icon]) { delete k.svg; delete k.image; k.icon = ""; if (!it.own) setIcon(k, it.ic, tag); }
+    if (!kept) if (k.image ? was && k.svg === was.ic : !k.icon || EMOJI2ICON[k.icon]) { delete k.svg; delete k.image; k.icon = ""; if (!it.own) setIcon(k, it.ic, tag); }
     else retint(k, tag);
+    if (it.id === "alterna") { k.otra = lookOnly(k); Object.assign(k.otra, { color: "#F76B15", text_color: textColorFor("#F76B15") }); if (k.svg || (!k.image && !k.icon)) { delete k.otra.image; k.otra.icon = ""; setIcon(k.otra, k.svg || it.ic, tag); } }
   }, tag);
   if (inside) toast(`La carpeta tenía ${inside} tecla${inside === 1 ? "" : "s"} dentro`, ["Deshacer", undo]);
 }
@@ -1920,15 +1987,16 @@ function ownName(a) {
 
 // ------------------------------------------------------------------ Aspecto
 let iconTab = "", iconQuery = "", lookOf = null;
-function lookView(k) {
-  if (lookOf !== k.id) { lookOf = k.id; iconQuery = ""; iconTab = k.image && !k.svg ? "mine" : k.icon ? "emoji" : "lib"; }
+function lookView(key) {
+  const k = dressing(key), of = key.id + side;
+  if (lookOf !== of) { lookOf = of; iconQuery = ""; iconTab = k.image && !k.svg ? "mine" : k.icon ? "emoji" : "lib"; }
   const paintIt = c => { const tag = "color" + ++gives; upd(() => { k.color = c; k.text_color = textColorFor(c); }, tag); retint(k, tag); };
   const sw = COLORS.map(c => { const b = h("button", { class: (k.color || BLANK).toUpperCase() === c ? "sel" : "", "aria-label": "Color " + c, onclick: () => paintIt(c) }); b.style.setProperty("--c", c); return b; });
   const other = !COLORS.includes((k.color || BLANK).toUpperCase()), one = looks("colores") === "uno";
-  return [h("div", { class: "two" },
+  return [key.otra ? turns(key) : null, key.otra ? note(side ? "Así se ve después del primer toque." : "Así se ve al principio, y después del segundo toque.", "margin-bottom:10px") : null, h("div", { class: "two" },
     h("div", {}, h("h3", {}, "Color"), h("div", { class: "colors" }, sw, h("label", { class: other ? "sel" : "", title: "Cualquier otro color" }, h("input", { type: "color", "aria-label": "Cualquier otro color", value: /^#[0-9a-f]{6}$/i.test(k.color || "") ? k.color : BLANK, onchange: e => paintIt(e.target.value.toUpperCase()) }))),
       one ? note("Ahora todas las teclas llevan el mismo color. Se cambia en «Personalizar», en Teclas.") : null),
-    h("div", {}, h("h3", {}, "Tamaño"), sizeMap(k))),
+    h("div", {}, h("h3", {}, "Tamaño"), sizeMap(key))),
     h("h3", {}, "Icono"), iconPicker(k)];
 }
 // El tamaño, sobre un plano del panel: se toca hasta dónde llega la tecla.
@@ -2095,7 +2163,7 @@ $("#lookBtn").onclick = openLook;
 const newId = () => Math.random().toString(36).slice(2, 12);
 // ¿Puede tener la acción doble toque y mantener pulsado? Las que ya se mantienen (hablar, confirmar…), no. Igual que en el móvil (Local.logic).
 function hasLogic(a) {
-  return !!a && !["folder", "none", "multi"].includes(a.type) && !a.ptt && !a.hold && !a.confirm &&
+  return !!a && !["folder", "none", "multi", "alterna"].includes(a.type) && !a.ptt && !a.hold && !a.confirm &&
     !(a.type === "obs" && ["ToggleStream", "StopStream", "ToggleRecord", "StopRecord", "VolumeSlider"].includes(a.request)); // ya se confirman manteniendo
 }
 function keepLogic(a, old) {
@@ -2110,7 +2178,7 @@ const toggle = (label, note, on, set, off) => h("label", { class: "row", style: 
   h("input", { type: "checkbox", class: "toggle", checked: on, disabled: off, onchange: e => set(e.target.checked) }));
 const stepper = (n, less, more, text = String(n)) => h("div", { class: "stepper" }, h("button", { "aria-label": "Menos", disabled: !less, onclick: less }, icon("minus")), h("b", {}, text), h("button", { "aria-label": "Más", disabled: !more, onclick: more }, icon("plus")));
 const chips = (items, isSel, onPick) => h("div", { class: "chips" }, items.map(x => h("button", { class: "chip" + (isSel(x) ? " sel" : "") + (x.gone ? " gone" : ""), onclick: () => onPick(x) }, x.ic ? icon(x.ic) : null, x.n)));
-const note = text => h("p", { class: "note" }, text);
+const note = (text, style) => h("p", { class: "note", style }, text);
 const warn = (...text) => h("div", { class: "warn" }, icon("triangle-alert"), h("span", {}, ...text));
 
 async function loadPc(what) {
@@ -2385,6 +2453,7 @@ function actionDetail(k) {
   if (a.type === "sound") return a.stop ? null : soundDetail(k, a);
   if (a.type === "app") return appDetail(k, a);
   if (a.type === "multi") return multiDetail(k);
+  if (a.type === "alterna") return multiDetail(k, side ? "otras" : "actions");
   if (a.type === "text") return field("Texto", h("textarea", { id: "f-text", class: "field", placeholder: "Un saludo,\nJuan", oninput: e => typed(() => { k.action.text = e.target.value; }, "text") }, a.text || ""));
   if (a.type === "url") return h("div", {}, field("Dirección", text("f-url", { type: "url", placeholder: "twitch.tv/tu_canal" }, v => { v = v.trim(); k.action.url = v && !/^[a-z]+:/i.test(v) ? "https://" + v : v; }, a.url)), agentOn ? null : pcNeeded());
   if (a.type === "twitch") return h("div", {}, twitchDetail(k, a, text), twitch.login && !twitch.old ? null : warn(twitch.login ? "Esta tecla necesita un permiso nuevo de Twitch. " : "Falta conectar tu cuenta de Twitch. ",
@@ -2447,19 +2516,19 @@ function twitchDetail(k, a, text) {
 }
 
 // Varias acciones: una lista de pasos que se hacen en orden.
-function multiDetail(k) {
-  const a = k.action; a.actions = a.actions || [];
+function multiDetail(k, of = "actions") {
+  const a = k.action, l = a[of] = a[of] || [], put = st => l.push(st);
   const open = st => { trail = [{ kind: "step" }]; editingStep = stepOf(k, st, false); drawKeySheet(); };
-  const list = h("div", { class: "steps" }, a.actions.map((st, i) => h("div", { class: "row" }, h("span", { class: "n" }, String(i + 1)),
+  const list = h("div", { class: "steps" }, l.map((st, i) => h("div", { class: "row" }, h("span", { class: "n" }, String(i + 1)),
     h("span", { class: "grow" }, describeAction(st), st.type !== "wait" && missing(st) ? h("small", { style: "color:var(--amber)" }, missing(st)) : null),
     st.type === "wait" ? stepper(st.ms, (st.ms || 500) > 100 && (() => upd(() => { st.ms = Math.max(100, (st.ms || 500) - 250); })), () => upd(() => { st.ms = (st.ms || 500) + 250; }), ((st.ms || 500) / 1000).toLocaleString("es") + " s")
       : h("button", { class: "mini", onclick: () => open(st) }, "Editar"),
-    h("button", { class: "mini", title: "Subir", "aria-label": "Subir este paso", disabled: i === 0, onclick: () => upd(() => { a.actions.splice(i - 1, 0, a.actions.splice(i, 1)[0]); }) }, icon("arrow-up")),
-    h("button", { class: "mini danger", title: "Quitar", "aria-label": "Quitar este paso", onclick: () => upd(() => { a.actions.splice(i, 1); }) }, icon("x")))));
-  if (!a.actions.length) list.append(note("Por ejemplo: cambiar a la escena «Pausa», silenciar el micro y poner música, todo con un toque."));
-  return h("div", {}, h("h3", {}, "Pasos"), list, h("div", { class: "btns" },
-    button("Añadir un paso", () => ask("Añadir un paso", { allow: inStep, pick: it => { const st = newAction(it.id); trail = []; upd(() => a.actions.push(st)); if (it.field || it.ask) open(st); } }), { ic: "plus", cls: "btn primary" }),
-    button("Añadir una espera", () => upd(() => a.actions.push({ type: "wait", ms: 500 })), { ic: "hourglass" })));
+    h("button", { class: "mini", title: "Subir", "aria-label": "Subir este paso", disabled: i === 0, onclick: () => upd(() => { l.splice(i - 1, 0, l.splice(i, 1)[0]); }) }, icon("arrow-up")),
+    h("button", { class: "mini danger", title: "Quitar", "aria-label": "Quitar este paso", onclick: () => upd(() => { l.splice(i, 1); }) }, icon("x")))));
+  if (!l.length) list.append(note(of === "otras" ? "Por ejemplo, lo contrario del primero: volver a la escena «Juego» y abrir el micro." : "Por ejemplo: cambiar a la escena «Pausa», silenciar el micro y poner música, todo con un toque."));
+  return h("div", {}, h("h3", {}, a.type === "alterna" ? (of === "otras" ? "Qué hace el segundo toque" : "Qué hace el primer toque") : "Pasos"), list, h("div", { class: "btns" },
+    button("Añadir un paso", () => ask("Añadir un paso", { allow: inStep, pick: it => { const st = newAction(it.id); trail = []; upd(() => put(st)); if (it.field || it.ask) open(st); } }), { ic: "plus", cls: "btn primary" }),
+    button("Añadir una espera", () => upd(() => put({ type: "wait", ms: 500 })), { ic: "hourglass" })));
 }
 let testing = 0;
 async function testAction(a) {
@@ -2953,6 +3022,12 @@ document.addEventListener("keydown", e => {
   if (typing) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !APP && (!isOpen() || sheetMode === "key")) {
+    const at = e.target.closest && e.target.closest("#grid .key, #grid .slot"), of = at && at.matches(".key") ? keys().find(k => k.pos === +at.dataset.pos) : editing, c = e.key.toLowerCase();
+    if (c === "c" && of && !String(getSelection())) { e.preventDefault(); copyKey(of); }
+    if (c === "d" && of && !isBlank(of)) { e.preventDefault(); copyKey(of); pasteKey(roomFor(of.pos)); }
+    if (c === "v" && clip) { e.preventDefault(); const blank = editing && isBlank(editing) ? editing.pos : undefined; pasteKey(blank ?? roomFor(of ? of.pos : -1)); }
+  }
   if ((e.key === "Delete" || e.key === "Backspace") && editing) removeKey();
 });
 // «act»: [texto, función] de un botón; casi siempre, «Deshacer».

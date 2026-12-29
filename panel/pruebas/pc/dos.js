@@ -11,14 +11,15 @@ const tecla = (pos, mas = {}) => ({ pos, label: 'T' + pos, icon: '⭐', color: '
 const taller = () => {
   let d = dado(1), n = 0; const azar = m => d(m), uno = l => l[azar(l.length)], nuevo = () => 'n' + (++n);
   const copia = o => JSON.parse(JSON.stringify(o)), en = f => { const p = cfg.pages.findIndex(f); return p < 0 ? firstMain() : p; };
-  const accion = d => uno([() => ({ type: 'media', key: nuevo() }), () => ({ type: 'hotkey', keys: nuevo() }), () => ({ type: 'page', to: azar(4) ? 1 + uno([...cfg.pages.keys()].filter(i => !cfg.pages[i].folder)) : 'back' }), () => d ? { type: 'clock' } : { type: 'multi', actions: [accion(1), accion(1)] }, () => d ? { type: 'clock' } : { ...media(), doble: accion(1) }])();
+  const accion = d => uno([() => ({ type: 'media', key: nuevo() }), () => ({ type: 'hotkey', keys: nuevo() }), () => ({ type: 'page', to: azar(4) ? 1 + uno([...cfg.pages.keys()].filter(i => !cfg.pages[i].folder)) : 'back' }), () => d ? { type: 'clock' } : { type: 'multi', actions: [accion(1), accion(1)] }, () => d ? { type: 'clock' } : { ...media(), doble: accion(1) }, () => d ? { type: 'clock' } : { type: 'alterna', id: newId(), actions: [accion(1)], otras: [accion(1)] }])();
+  const pone = k => { if (k.action.type === 'alterna') k.otra = { label: nuevo(), color: '#112233' }; else delete k.otra; return k; };
   const media = () => ({ type: 'media', key: 'next' }), libres = () => { const o = occupied(); return [...Array(cols() * rows()).keys()].filter(i => !o.has(i)); };
   const cambio = () => {
     page = azar(cfg.pages.length); editing = null; const k = uno(keys()), q = azar(100), l = libres();
-    if (q < 14 && l.length) return change(() => keys().push({ id: newId(), pos: uno(l), label: nuevo(), icon: '⭐', action: accion(0) }));
+    if (q < 14 && l.length) return change(() => keys().push(pone({ id: newId(), pos: uno(l), label: nuevo(), icon: '⭐', action: accion(0) })));
     if (q < 26 && k) return change(() => { k.label = nuevo(); });
     if (q < 32 && k) return change(() => { k.color = nuevo(); });
-    if (q < 40 && k && !folderOf(k)) return change(() => { k.action = accion(0); });
+    if (q < 40 && k && !folderOf(k)) return change(() => { k.action = accion(0); pone(k); });
     if (q < 52 && k) { const t = azar(cols() * rows()); return t % cols() + (k.w || 1) <= cols() && Math.floor(t / cols()) + (k.h || 1) <= rows() && canPlace(k, t) && t !== k.pos ? place(k, t) : undefined; }
     if (q < 58 && k) { const d = azar(cfg.pages.length); return d !== page && !(folderOf(k) && k.action.page - 1 === d) && !dentro(k, d) ? moveToPage(k, d) : undefined; }
     if (q < 62 && k) { const w = 1 + azar(3), h = 1 + azar(2); return k.pos % cols() + w <= cols() && Math.floor(k.pos / cols()) + h <= rows() && !hitKeys(k.pos, w, h, k).length ? change(() => { k.w = w; k.h = h; }) : undefined; }

@@ -6,6 +6,8 @@ Qué hace el Stream Deck de Elgato (software 7.x y su plugin de OBS) y cómo lo 
 |---|---|---|
 | Atajos de teclado, texto, multimedia y volumen | ✅ | El móvil es un teclado USB (escritor con root, sin retraso) |
 | Varias acciones (Multi Action) | ✅ | Tecla «Varias», con pausas |
+| Teclas con dos estados (Multi Action Switch) | ✅ | Tecla «Alternar entre dos cosas»: cada toque, con sus acciones y su aspecto |
+| Copiar y pegar teclas | ✅ | El botón de copiar de cada tecla; en el ordenador, también Ctrl+C, Ctrl+V y Ctrl+D |
 | Key Logic: tocar / doble toque / mantener | ✅ | «Más acciones en esta tecla» |
 | Carpetas y páginas | ✅ | Carpetas tipo iOS, pestañas con el nombre de cada página |
 | OBS: escenas, grabar, directo, pausa, repetición, cámara virtual | ✅ | OBS WebSocket por la red del cable |

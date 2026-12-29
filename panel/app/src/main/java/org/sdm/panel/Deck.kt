@@ -33,12 +33,14 @@ class Key(
     val full: Boolean = false,
     /** Su imagen se mueve (un GIF). null: no, o este Android no sabe moverla y se ve quieta. */
     val motion: android.graphics.drawable.Drawable? = null,
+    /** Una tecla que alterna: cómo se ve después del primer toque (su nombre, su icono y su color; lo demás es igual). */
+    val other: Key? = null,
 ) {
     companion object { const val BACK = -2 }
 }
 
 /** Estado en vivo de una tecla (p. ej. «grabando»): si está encendida, lo que dice en lugar de su nombre, el número que enseña en lugar de su icono y si va tachada (un audio silenciado). */
-data class KeyState(val on: Boolean, val label: String?, val icon: String?, val off: Boolean = false, /** Mezclador: dónde está el volumen (0..1; algo más si en OBS pasa de 0 dB). -1 = no es un mezclador. */ val vol: Float = -1f)
+data class KeyState @JvmOverloads constructor(val on: Boolean, val label: String?, val icon: String?, val off: Boolean = false, /** Mezclador: dónde está el volumen (0..1; algo más si en OBS pasa de 0 dB). -1 = no es un mezclador. */ val vol: Float = -1f, /** Una tecla que alterna, después del primer toque. */ val alt: Boolean = false)
 
 /** [id]: el nombre propio que le da el editor. Así se la reconoce aunque cambie de sitio o de nombre. [backdrop]: su fondo, si no es el de todas. */
 class Page(val name: String, val keys: List<Key>, val isFolder: Boolean, val id: String = "", val backdrop: Backdrop? = null)
@@ -68,29 +70,32 @@ class Deck(val cols: Int, val rows: Int, val pages: List<Page>, val raw: String,
                     val pos = k.optInt("pos", j)
                     if (pos < 0 || pos >= cols * rows) continue
                     val action = k.optJSONObject("action")
-                    val src = k.optString("image", "")
-                    val image = image(src)
                     val goto = if (action != null && action.optString("type") == "page") {
                         if (action.optString("to") == "back") Key.BACK else action.optInt("to", 1) - 1
                     } else null
-                    keys.add(
-                        Key(
+                    // «f»: de dónde salen el nombre, el icono y el color.
+                    fun face(f: JSONObject, other: Key?): Key {
+                        val src = f.optString("image", "")
+                        val image = image(src)
+                        return Key(
                             pos = pos,
                             w = k.optInt("w", 1).coerceIn(1, cols - pos % cols),
                             h = k.optInt("h", 1).coerceIn(1, rows - pos / cols),
-                            label = k.optString("label", ""),
-                            icon = k.optString("icon", ""),
-                            color = Skin.color(k.optString("color", ""), 0xFF2A2F3A.toInt()),
-                            textColor = Skin.color(k.optString("text_color", ""), Color.WHITE),
+                            label = f.optString("label", ""),
+                            icon = f.optString("icon", ""),
+                            color = Skin.color(f.optString("color", ""), 0xFF2A2F3A.toInt()),
+                            textColor = Skin.color(f.optString("text_color", ""), Color.WHITE),
                             gotoPage = goto,
                             image = image,
                             folderPage = if (action != null && action.optString("type") == "folder") action.optInt("page", 0) - 1 else null,
                             action = action,
-                            tintable = k.optString("svg").isNotEmpty(),
-                            full = image != null && k.optBoolean("lleno"),
+                            tintable = f.optString("svg").isNotEmpty(),
+                            full = image != null && f.optBoolean("lleno"),
                             motion = if (image != null && src.startsWith("data:image/gif")) motion(src) else null,
+                            other = other,
                         )
-                    )
+                    }
+                    keys.add(face(k, if (action?.optString("type") == "alterna") k.optJSONObject("otra")?.let { face(it, null) } else null))
                 }
                 pages.add(Page(p.optString("name", "Página ${i + 1}"), keys, p.optBoolean("folder", false), p.optString("id"), Backdrop.of(p.optJSONObject("fondo"), o.optJSONObject("fotos"))))
             }

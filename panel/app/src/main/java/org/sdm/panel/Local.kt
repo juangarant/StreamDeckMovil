@@ -16,13 +16,13 @@ import java.util.concurrent.Executors
  */
 class Local(private val ctx: Context) {
     companion object {
-        /** Recorre todas las acciones de las teclas: también las de doble toque, mantener pulsado y «Varias». */
+        /** Recorre todas las acciones de las teclas: también las de doble toque, mantener pulsado, «Varias» y «Alternar». */
         private fun eachAction(cfg: JSONObject, see: (JSONObject) -> Unit) {
             fun look(a: JSONObject?) {
                 if (a == null) return
                 see(a)
                 look(a.optJSONObject("doble")); look(a.optJSONObject("mantener"))
-                a.optJSONArray("actions")?.let { l -> for (i in 0 until l.length()) look(l.optJSONObject(i)) }
+                for (n in listOf("actions", "otras")) a.optJSONArray(n)?.let { l -> for (i in 0 until l.length()) look(l.optJSONObject(i)) }
             }
             val pages = cfg.optJSONArray("pages") ?: return
             for (p in 0 until pages.length()) {
@@ -42,7 +42,7 @@ class Local(private val ctx: Context) {
          * Las que ya se mantienen (hablar, confirmar…) no pueden. Igual que en el editor (hasLogic).
          */
         fun logic(a: JSONObject?): Int {
-            if (a == null || a.optString("type") in setOf("", "none", "folder", "multi")) return 0
+            if (a == null || a.optString("type") in setOf("", "none", "folder", "multi", "alterna")) return 0
             if (a.optBoolean("hold") || a.optBoolean("ptt") || a.optBoolean("confirm")) return 0
             if (a.optString("type") == "obs" && (a.optString("request") in DELICATE || a.optString("request") == "VolumeSlider")) return 0
             return (if (a.optJSONObject("doble") != null) 1 else 0) or
@@ -78,7 +78,7 @@ class Local(private val ctx: Context) {
         "app", "url" -> computer
         "twitch" -> twitch
         "system" -> if (a.optString("op") == "lock") keyboard else computer
-        "multi" -> multi
+        "multi", "alterna" -> multi
         else -> keyboard
     }
     private val countersFile = File(ctx.filesDir, "contadores.json")
@@ -204,6 +204,7 @@ class Local(private val ctx: Context) {
     /** Para el registro: qué acción es, sin el texto que escribe (puede ser una contraseña). */
     private fun describe(a: JSONObject): String = when (a.optString("type")) {
         "text" -> "texto (${a.optString("text").length} caracteres)"
+        "alterna" -> "alternar: " + listOf("actions", "otras").joinToString(" / ") { n -> a.optJSONArray(n)?.let { l -> (0 until l.length()).joinToString(", ") { i -> l.optJSONObject(i)?.let(::describe).orEmpty() } }.orEmpty() }
         "multi" -> a.optJSONArray("actions")?.let { l -> "varias: " + (0 until l.length()).joinToString(", ") { i -> l.optJSONObject(i)?.let(::describe).orEmpty() } }.orEmpty()
         else -> JSONObject(a.toString()).apply { for (k in listOf("doble", "mantener")) optJSONObject(k)?.let { put(k, describe(it)) } }.toString()
     }
@@ -223,6 +224,17 @@ class Local(private val ctx: Context) {
     private fun lift(cfg: JSONObject, keyId: String) {
         val mic = talking.remove(keyId)
         try { HidOut.letGo(keyId) } finally { if (mic != null) hush(cfg, mic) }
+    }
+
+    private val turns = ConcurrentHashMap<String, Any>()
+    private fun steps(a: JSONObject, which: String, cfg: JSONObject, keyId: String) {
+        val steps = a.optJSONArray(which) ?: return
+        for (i in 0 until steps.length()) {
+            val st = steps.optJSONObject(i) ?: continue
+            if (st.optString("type") == "wait") { Thread.sleep(st.optLong("ms", 500)); continue }
+            exec(tap(st), cfg, "down", keyId)
+            Thread.sleep(a.optLong("delay_ms", 50))
+        }
     }
 
     private fun exec(a: JSONObject, cfg: JSONObject, phase: String, keyId: String) {
@@ -258,14 +270,14 @@ class Local(private val ctx: Context) {
             "timer" -> { timerToggle(idOf(a, keyId)); pokeScreen() }
             "timer_reset" -> { tms.remove(idOf(a, keyId)); pokeScreen() }
             "multi" -> {
-                val steps = a.optJSONArray("actions") ?: return
-                for (i in 0 until steps.length()) {
-                    val st = steps.optJSONObject(i) ?: continue
-                    if (st.optString("type") == "wait") { Thread.sleep(st.optLong("ms", 500)); continue }
-                    exec(tap(st), cfg, "down", keyId)
-                    Thread.sleep(a.optLong("delay_ms", 50))
-                }
+                steps(a, "actions", cfg, keyId)
             }
+            // Un toque hace «actions» y el siguiente, «otras». La tecla cambia de aspecto al momento; si algo falla, vuelve a estar como
+            // antes, y al tocarla otra vez se repite. Dos toques seguidos: el segundo espera a que acabe el primero.
+            "alterna" -> { val id = idOf(a, keyId); synchronized(turns.getOrPut(id) { Any() }) {
+                val was = counter(id); setCounter(id, if (was == 1) 0 else 1)
+                try { steps(a, if (was == 1) "otras" else "actions", cfg, keyId) } catch (e: Throwable) { setCounter(id, was); throw e }
+            } }
             "clock", "folder", "page", "chat", "" -> {}
             // Con SDM Escritorio (la app opcional del ordenador): al instante y sin que se vea nada.
             // La tecla vale para cualquier ordenador: la app busca la misma aplicación en el suyo (con el nombre
@@ -374,6 +386,7 @@ class Local(private val ctx: Context) {
                 val a = k.action ?: continue
                 when (a.optString("type")) {
                     "counter" -> out[id] = KeyState(false, null, counter(idOf(a, id)).toString())
+                    "alterna" -> if (counter(idOf(a, id)) == 1) out[id] = KeyState(true, null, null, alt = true)
                     "clock" -> out[id] = KeyState(false, null, hhmm)
                     "twitch" -> Twitch.state(a)?.let { out[id] = it }
                     "system" -> PcData.opOf(a)?.let { PcData.state(it) }?.let { out[id] = it }

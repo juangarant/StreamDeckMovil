@@ -123,6 +123,7 @@ Un fondo es una foto, `{"foto": "una", "velo": 0.25, "b": "#173047"}`, con su no
 | `timer` | `mode`, `seconds`, `id`, `obs_text`, `obs_antes`, `fin` | `countdown` (cuenta atrás) o `stopwatch`. Tocar: empezar o pausar. Mantener: a cero |
 | `clock` | | Enseña la hora |
 | `chat` | `channel` | Abre el chat de Twitch a pantalla completa |
+| `alterna` | `actions`, `otras`, `id` | Un toque hace las acciones de `actions` y el siguiente, las de `otras`. Cómo se ve después del primer toque va en la tecla, en `otra`: `{"label", "icon", "color", "text_color", "image", "svg", "lleno"}` |
 | `multi` | `actions`, `delay_ms` | Varias acciones seguidas. Una pausa: `{"type": "wait", "ms": 500}` |
 
 ▲ Necesita [SDM Escritorio](ESCRITORIO.md).
