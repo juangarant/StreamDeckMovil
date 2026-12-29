@@ -4,7 +4,6 @@
 use std::path::Path;
 use std::path::{Component, PathBuf, Prefix};
 use std::process::Command;
-#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 pub const OS: &str = if cfg!(windows) {
@@ -195,16 +194,29 @@ pub fn shell_open(target: &str) -> Result<(), String> {
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY, SW_SHOWNORMAL};
     let _com = Com::new();
-    let r = unsafe {
+    let go = || unsafe {
         // Si acabas de escribir en otra ventana, Windows no deja que un programa en segundo plano ponga nada delante: lo que
         // se abría desde el móvil salía detrás (medido: 10 de 10). Solo puede el último que haya usado el teclado o el ratón;
         // por eso se mueve antes el ratón cero píxeles. Y se cede el permiso, para las apps que ya estaban abiertas.
         SendInput(&[INPUT::default()], std::mem::size_of::<INPUT>() as i32);
         let _ = AllowSetForegroundWindow(ASFW_ANY);
-        ShellExecuteW(None, w!("open"), &HSTRING::from(target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
+        ShellExecuteW(None, w!("open"), &HSTRING::from(target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL).0 as isize
     };
-    // ShellExecute devuelve un valor > 32 si ha ido bien.
-    if r.0 as isize > 32 { Ok(()) } else { Err("Windows no ha podido abrirlo".into()) }
+    // ShellExecute devuelve un valor > 32 si ha ido bien. Recién encendido el ordenador, a veces falla en el acto y a la
+    // siguiente va. Si ha tardado en fallar no se insiste: es que alguien ha dicho que no (el permiso de administrador).
+    for left in (0..3).rev() {
+        let t = Instant::now();
+        let r = go();
+        if r > 32 {
+            return Ok(());
+        }
+        crate::log::line(&format!("Windows no ha podido abrirlo: código {r}, a los {} ms", t.elapsed().as_millis()));
+        if left == 0 || t.elapsed() > Duration::from_millis(400) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Err("Windows no ha podido abrirlo".into())
 }
 
 /// Silencia o activa el micrófono del ordenador. Devuelve si queda silenciado.
