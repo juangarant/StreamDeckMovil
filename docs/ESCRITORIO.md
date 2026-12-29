@@ -7,7 +7,8 @@ El móvil funciona solo, sin instalar nada. **SDM Escritorio** añade lo que el 
 - **Sonidos por tus auriculares** (la salida de audio por defecto), como la Soundboard de Elgato. Sin la app, suenan por OBS.
 - **Perfiles automáticos**: una página se muestra sola cuando tienes delante una app (un juego, Photoshop…).
 - **Micrófono del ordenador**: silenciar/activar con una tecla.
-- **Volumen de cada programa** (Windows y Linux): bajar el juego sin tocar la música, arrastrando el dedo por su tecla. macOS no deja.
+- **Volumen de cada programa**: bajar el juego sin tocar la música, arrastrando el dedo por su tecla. También hay una página que se
+  llena sola con los que suenan. (En Mac, desde macOS 14.2: mira «Mac: el volumen de cada programa».)
 - **OBS aunque el firewall no deje**: si el móvil no llega a OBS, la app le lleva la conexión por dentro del ordenador.
 
 Consume muy poco: unos pocos MB, tanto en disco como en memoria, y 0 % de CPU en reposo (sin ventana ni motor web; Windows y macOS avisan
@@ -67,6 +68,19 @@ extensión de GNOME que la app instala sola. Cuando avise, hay que cerrar sesió
 
 El teclado del Mac tiene que estar en **Español - ISO** (*Ajustes del Sistema → Teclado → Fuentes de entrada*) para que
 las teclas de texto escriban bien los símbolos.
+
+## Mac: el volumen de cada programa
+
+macOS no tiene un mando para cada programa, así que SDM recoge lo que suena en el que bajas, lo pone a ese volumen y lo manda
+a la misma salida. Los que no tocas suenan por su camino de siempre, y si cierras SDM vuelven todos a él.
+
+- Hace falta **macOS 14.2 o posterior**. La primera vez, el Mac pregunta si SDM puede **grabar el audio del sistema**: pulsa
+  *Permitir*. No se graba ni se guarda nada; macOS llama así a recoger el sonido de otro programa.
+- Si pulsaste «No permitir»: *Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y audio del sistema*, y activa *SDM*.
+- Si instalaste SDM antes de que existiera esto (compilación 46 o anterior), hay que **descargarlo otra vez** y ponerlo en
+  Aplicaciones en lugar del que tienes. La app antigua no puede pedir ese permiso, y no se cambia sola. Solo hace falta una vez.
+- Cambia lo que **oyes tú**. Si OBS recoge el audio del Mac, lo recoge a su volumen de siempre: para el directo está la tecla
+  «Mezclador de volumen». (Si OBS lo recoge por un cable virtual como BlackHole, sí le llega cambiado.)
 
 ## Pruebas
 

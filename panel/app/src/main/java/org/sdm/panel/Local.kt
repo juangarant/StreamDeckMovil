@@ -160,12 +160,12 @@ class Local(private val ctx: Context) {
     private val wanted = ConcurrentHashMap<String, Float>()
 
     /** El dedo arrastra una tecla de volumen: la de un audio de OBS o la de un programa del ordenador. */
-    fun slide(cfg: JSONObject, a: JSONObject, pos: Float) {
+    fun slide(cfg: JSONObject, a: JSONObject, pos: Float, fail: (String) -> Unit) {
         if (a.optString("type") != "volume") return volume(cfg, a.optJSONObject("data")?.optString("inputName") ?: return, pos)
         val app = a.optString("app"); val name = a.optString("name")
         latest("app $app $name", pos, volumes) { p ->
             // Aquí no hace falta el cubo: es el mismo recorrido que enseña el sistema.
-            try { AgentLink.volume(app, name, p) } catch (e: Throwable) { Diag.log("Volumen de «$name»: ${e.message}") }
+            try { AgentLink.volume(app, name, p) } catch (e: Throwable) { Diag.log("Volumen de «$name»: ${e.message}"); fail(e.message ?: "no se ha podido cambiar el volumen") }
         }
     }
 
@@ -402,7 +402,7 @@ class Local(private val ctx: Context) {
                 when (a.optString("type")) {
                     "counter" -> out[id] = KeyState(false, null, counter(idOf(a, id)).toString())
                     "alterna" -> if (counter(idOf(a, id)) == 1) out[id] = KeyState(true, null, null, alt = true)
-                    "volume" -> PcData.volume(a)?.let { out[id] = it }
+                    "volume" -> PcData.volume(a)?.let { out[id] = if (p.volumes) it.copy(label = null, icon = "${Math.round(it.vol * 100)} %") else it }
                     "clock" -> out[id] = KeyState(false, null, hhmm)
                     "twitch" -> Twitch.state(a)?.let { out[id] = it }
                     "system" -> PcData.opOf(a)?.let { PcData.state(it) }?.let { out[id] = it }

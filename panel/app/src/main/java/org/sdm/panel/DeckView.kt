@@ -222,6 +222,7 @@ class DeckView(ctx: Context) : View(ctx) {
     /** El color de lo que tienen detrás las teclas de una página: el fondo o, en una carpeta, su panel. */
     private fun baseOf(p: Int) = if (deck.pages[p].isFolder) skin.folder else backdropOf(p)?.base ?: Skin.BG
     private val pressed = HashMap<Int, Pair<Int, Key>>() // id de dedo -> (página, tecla)
+    val touching get() = pressed.isNotEmpty()
     private val r = RectF()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { textAlign = Paint.Align.CENTER }
@@ -579,7 +580,7 @@ class DeckView(ctx: Context) : View(ctx) {
     private var holeX = 0f; private var holeY = 0f
     private val holeRun = Runnable { holeAt = 0; swallow = true; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); invalidate(); onEdit?.invoke() }
     private fun holeStart(x: Float, y: Float) {
-        if (closing || onEdit == null) return
+        if (closing || onEdit == null || deck.pages[page].volumes && open == null) return
         for (pos in 0 until deck.cols * deck.rows) { rectOf(pos, 1, 1, hole); if (hole.contains(x, y)) { holeAt = SystemClock.uptimeMillis(); holeX = x; holeY = y; postDelayed(holeRun, HOLD); invalidate(); return } }
     }
     private fun holeEnd() { if (holeAt != 0L) { holeAt = 0; removeCallbacks(holeRun); invalidate() } }
@@ -810,7 +811,7 @@ class DeckView(ctx: Context) : View(ctx) {
         // Huecos vacíos: el sitio de una tecla, a oscuras. Sobre un fondo elegido, solo una sombra de luz (o nada, si así se pide).
         val base = baseOf(p)
         fill.color = if (base == PANEL) 0xFF222836.toInt() else if (base == Skin.BG) 0xFF141821.toInt() else if (luma(base) > 150) 0x52FFFFFF else 0x17FFFFFF
-        if (skin.holes) for (pos in occ.indices) if (!occ[pos]) { rectOf(pos, 1, 1, r); canvas.drawRoundRect(r, radius, radius, fill) }
+        if (skin.holes && !deck.pages[p].volumes) for (pos in occ.indices) if (!occ[pos]) { rectOf(pos, 1, 1, r); canvas.drawRoundRect(r, radius, radius, fill) }
         val now = SystemClock.uptimeMillis()
         for (i in keys.indices) {
             val k = keys[i]
@@ -825,13 +826,15 @@ class DeckView(ctx: Context) : View(ctx) {
             if (f != null && fl != null) drawKey(canvas, f, fl, now) else drawKey(canvas, k, look, now)
             canvas.restore()
         }
-        if (keys.isEmpty()) drawTip(canvas, if (deck.pages[p].isFolder) "Carpeta vacía" else "Página vacía")
+        if (keys.isEmpty()) if (deck.pages[p].volumes) drawTip(canvas, "No suena ningún programa", noSound) else drawTip(canvas, if (deck.pages[p].isFolder) "Carpeta vacía" else "Página vacía", "Toca aquí para crear la primera tecla.")
     }
 
     private val tip = RectF()
+    /** Qué hacer si la página de volúmenes está vacía. */
+    var noSound = ""
+        set(v) { if (v != field) { field = v; invalidate() } }
     /** Una página sin teclas dice qué hacer. Al tocar el cartel se abre el editor en ella. */
-    private fun drawTip(canvas: Canvas, title: String) {
-        val todo = "Toca aquí para crear la primera tecla."
+    private fun drawTip(canvas: Canvas, title: String, todo: String) {
         text.typeface = plain[0]; text.textSize = 14 * dp
         val w = text.measureText(todo) / 2 + 24 * dp
         tip.set(area.centerX() - w, area.centerY() - 33 * dp, area.centerX() + w, area.centerY() + 33 * dp)
@@ -1264,7 +1267,7 @@ class DeckView(ctx: Context) : View(ctx) {
                     postDelayed(editLong, 10_000)
                     return true
                 }
-                if (deck.pages[open ?: page].keys.isEmpty() && tip.contains(e.x, e.y)) { editTouch = true; return true }
+                if (deck.pages[open ?: page].keys.isEmpty() && !deck.pages[open ?: page].volumes && tip.contains(e.x, e.y)) { editTouch = true; return true }
                 if (Build.VERSION.SDK_INT >= 30) requestUnbufferedDispatch(e) // cada toque llega al momento
                 press(e, 0)
             }

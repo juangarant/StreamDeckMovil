@@ -162,6 +162,7 @@ main { flex: 1; min-height: 0; position: relative; }
 .tip { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
 .tip > div { display: flex; align-items: center; gap: 14px; padding: 12px 14px 12px 20px; border-radius: 16px; background: #232a3a; color: #eef1f8; box-shadow: 0 10px 30px rgba(0,0,0,.45); pointer-events: auto; max-width: 92%; }
 .tip small { color: #a9b3c7; }
+.tip .btn:not(.primary) { background: #3a445c; color: #fff; }
 /* Hasta que el móvil da la configuración no se puede tocar nada: se guardaría encima de la buena. */
 .waiting .grid, .waiting .pages, .waiting .tool, .waiting .side { opacity: .3; pointer-events: none; }
 
@@ -736,6 +737,8 @@ function normalize(c) {
   if (c.pages.every(p => p.folder)) c.pages.push({ name: "Inicio", keys: [] });
   c.pages.forEach((p, i) => {
     tidy(p, { text: ["id", "name", "overflow_of"] }); texts(p, "perfil");
+    if ("volumenes" in p && (p.volumenes !== true || p.folder === true || Array.isArray(p.keys) && p.keys.some(isObj))) delete p.volumenes;
+    if ("ocultos" in p) { p.ocultos = isObj(p.ocultos) && p.volumenes ? Object.fromEntries(Object.entries(p.ocultos).filter(([, v]) => typeof v === "string")) : {}; if (!Object.keys(p.ocultos).length) delete p.ocultos; }
     if ("folder" in p && typeof p.folder !== "boolean") delete p.folder;
     if ("fondo" in p && !(p.fondo = tidyBack(p.fondo, c.fotos))) delete p.fondo;
     p.keys = Array.isArray(p.keys) ? p.keys.filter(isObj) : [];
@@ -968,7 +971,7 @@ async function status() {
     if (s.build) { if (build && s.build !== build) pendingReload = true; build = s.build; }
     if (pendingReload && calm() && !isOpen()) { location.reload(); return; }
     // SDM Escritorio (app opcional del ordenador) u OBS: al conectarse o desconectarse se redibuja lo abierto.
-    const ag = s.agent || {}, other = agentOn !== !!ag.connected || (agentOn && (ag.os !== agentInfo.os || ag.volumen !== agentInfo.volumen));
+    const ag = s.agent || {}, other = agentOn !== !!ag.connected || (agentOn && (ag.os !== agentInfo.os || ag.volumen !== agentInfo.volumen || ag.volumenes !== agentInfo.volumenes || ag.descargar !== agentInfo.descargar));
     if (other) pcApps = pcVols = null; // quizá es otro ordenador: tiene otras aplicaciones
     if (other || obsOn !== !!s.net || obsLive !== !!s.obs) stale = true;
     // Mientras el móvil pide el código, que un estado de antes no lo dé por no pedido.
@@ -1492,7 +1495,7 @@ function render() {
   grid.style.gridTemplateRows = `repeat(${rows()}, 1fr)`;
   $("#deck").classList.toggle("infolder", inside);
   const occ = occupied(), all = [];
-  for (let pos = 0; pos < cols() * rows(); pos++) if (!occ.has(pos))
+  for (let pos = 0; pos < cols() * rows(); pos++) if (!occ.has(pos) && !isVols(cfg.pages[page]))
     all.push([pos, h("button", { class: "slot", style: `grid-column:${pos % cols() + 1};grid-row:${Math.floor(pos / cols()) + 1}`, "aria-label": "Crear una tecla aquí", onclick: () => newKey(pos) }, icon("plus"))]);
   for (const k of keys()) if (k.pos < cols() * rows()) all.push([k.pos, keyEl(k)]);
   grid.replaceChildren(...all.sort((a, b) => a[0] - b[0]).map(x => x[1])); // en orden: así se recorren con el tabulador
@@ -1526,9 +1529,10 @@ function goPage(i) { const looking = sheetMode === "look"; if (!looking) shut(tr
 function drawTip() {
   const t = $("#tip"), off = !loaded, empty = loaded && !keys().length && !isOpen();
   t.hidden = !off && !empty; if (t.hidden) return;
+  if (empty && isVols(cfg.pages[page])) return t.replaceChildren(h("div", {}, icon("sliders-horizontal"), h("span", {}, h("b", {}, "Se llena sola"), h("small", {}, "En el móvil, aquí sale el volumen de cada programa que suene.")), wide.matches ? null : button("Elegir programas", openPage, { cls: "btn primary" })));
   t.replaceChildren(h("div", { style: empty ? "cursor:pointer" : null, onclick: empty ? e => { if (!e.target.closest("button")) newKey(0); } : null }, icon(off ? "cable" : "plus"), h("span", {}, h("b", {}, off ? (APP ? "Un momento…" : "No encuentro el móvil") : isFolderPage(page) ? "Carpeta vacía" : "Página vacía"),
     h("small", {}, off ? (APP ? "El panel está arrancando." : "Enchúfalo al ordenador y el editor sigue solo.") : "Toca un hueco para crear una tecla.")),
-    empty && obsLive && !isFolderPage(page) ? button("Llenarla con mi OBS", () => obsPage(true), { cls: "btn primary" }) : null));
+    empty && obsLive && !isFolderPage(page) ? button("Llenarla con mi OBS", () => obsPage(true), { cls: "btn primary" }) : null, empty && !wide.matches && !isFolderPage(page) ? button("Volumen de cada programa", volsPage) : null));
 }
 window.addEventListener("resize", () => cfg && render());
 wide.addEventListener("change", () => { if (cfg) closeSheet(true); });
@@ -1665,6 +1669,7 @@ function moveToPage(k, dest) {
   if (editing) { shut(true); render(); }
   if (!keys().includes(k)) return; // recién creada y sin nada: se ha quitado al cerrar
   const target = cfg.pages[dest], n = cols() * rows();
+  if (isVols(target)) { render(); toast(NO_KEYS); return; }
   const occ = new Set(); for (const o of target.keys) for (let y = 0; y < (o.h || 1); y++) for (let x = 0; x < (o.w || 1); x++) occ.add(o.pos + y * cols() + x);
   const fitsAt = (pos, w, hh) => pos % cols() + w <= cols() && Math.floor(pos / cols()) + hh <= rows() && cellsOf(pos, w, hh).every(c => !occ.has(c));
   let w = k.w || 1, hh = k.h || 1, pos = [...Array(n).keys()].find(i => fitsAt(i, w, hh));
@@ -1755,6 +1760,7 @@ function goBack() {
 const dressing = k => side && k.otra ? k.otra : k;
 const seen = k => side && k === editing && k.otra ? { ...k, image: "", svg: "", lleno: false, ...k.otra } : k;
 function newKey(pos) {
+  if (isVols(cfg.pages[page])) return;
   if (editing) shut(true);
   const k = { id: newId(), pos, label: "", icon: "", color: BLANK };
   remember(); lastTag = null;
@@ -1841,7 +1847,7 @@ function roomFor(from = 0) {
   return fits ?? all.find(p => !occ.has(p)) ?? -1;
 }
 function pasteKey(pos, over) { // «over»: la tecla recién creada en ese hueco, que deja su sitio
-  if (!clip) return; if (pos < 0) return toast("No queda sitio en esta página. Ve a otra y toca un hueco para pegarla");
+  if (!clip) return; if (isVols(cfg.pages[page])) return toast(NO_KEYS); if (pos < 0) return toast("No queda sitio en esta página. Ve a otra y toca un hueco para pegarla");
   shut(true);
   change(() => {
     if (over) cfg.pages[page].keys = keys().filter(x => x !== over);
@@ -2213,19 +2219,47 @@ function outputDetail(k, a) {
 }
 const WIDE_NOTE = "Cuanto más alta (o más ancha) sea la tecla, más fino se ajusta. Su tamaño se cambia en «Aspecto».";
 // De qué programa es el volumen de la tecla: los que tienen sonido ahora. Se vuelve a mirar cada poco, para que uno que se acaba de abrir salga solo.
-let pcVols = null;
+let pcVols = null; // los programas que suenan ahora en el ordenador
+const volsOk = () => agentOn && agentInfo.volumen;
+// Mira cada poco qué programas suenan, mientras «box» esté a la vista.
+async function watchVols(box, fill) {
+  const old = JSON.stringify(pcVols), r = await loadPc("volumes"); pcVols = r.ok ? { ...r, volumes: r.volumes.map(({ id, name }) => ({ id, name })) } : r;
+  if (!box.isConnected) return; if (JSON.stringify(pcVols) !== old) fill(); setTimeout(() => box.isConnected && watchVols(box, fill), 2000);
+}
+// Lo que hace falta en el ordenador, o null si está todo.
+const volsNeed = (can = agentInfo.volumen) => !agentOn ? pcNeeded() : !can ? warn(agentInfo.os === "mac" ? "En Mac hace falta macOS 14.2 o posterior, y tener SDM Escritorio al día." : "Tu SDM Escritorio es de antes de que supiera hacer esto: actualízalo desde su icono en el ordenador.")
+  : agentInfo.os !== "mac" ? null : h("div", {}, ...(agentInfo.descargar ? [warn("La app de SDM de tu Mac es de antes de que existiera esto y no puede pedir el permiso del audio. Descárgala otra vez y ponla en Aplicaciones, en lugar de la que tienes. Solo hace falta esta vez."),
+    h("div", { class: "btns" }, button("Descargarla en el Mac", () => testAction({ type: "url", url: "https://github.com/juangarant/StreamDeckMovil/releases/download/desktop-dev/SDM-mac.zip" }), { ic: "download", cls: "btn primary" }))]
+    : [note("La primera vez, el Mac te pedirá permiso para el audio: acéptalo. SDM solo cambia el volumen; no graba ni guarda nada.")]),
+    note("En Mac cambia lo que oyes tú. OBS recoge el audio del Mac a su volumen de siempre: para el directo está el «Mezclador de volumen»."));
 function volumeDetail(k, a) {
-  const box = h("div", {}), mac = agentOn && agentInfo.os === "mac";
+  const box = h("div", {});
   const fill = () => {
     const l = pcVols && pcVols.ok ? pcVols.volumes : [], here = l.some(o => o.id === a.app), all = [...(a.app && !here ? [{ id: a.app, name: a.name || a.app }] : []), ...l];
     box.replaceChildren(...(all.length ? [chips(all.map(o => ({ n: o.name, o })), x => x.o.id === a.app, x => { if (x.o.id !== a.app) upd(() => { const was = a.name; Object.assign(k.action, { app: x.o.id, name: x.o.name }); if (!editingStep) nameIt(k, x.o.name, was && shortName(was)); }); })] : []),
-      note(!agentOn ? "Con SDM Escritorio conectado, aquí eliges de qué programa." : mac ? "" : !pcVols ? "Mirando qué programas suenan…" : !pcVols.ok ? "No se han podido leer los programas: " + pcVols.error + "."
+      note(!agentOn ? "Con SDM Escritorio conectado, aquí eliges de qué programa." : !pcVols ? "Mirando qué programas suenan…" : !pcVols.ok ? "No se han podido leer los programas: " + pcVols.error + "."
         : a.app && !here ? `«${a.name || a.app}» no está sonando ahora. La tecla funcionará cuando suene.` : l.length ? "¿No está el tuyo? Ponlo a sonar un momento y saldrá aquí." : "Ahora no suena ningún programa. Pon a sonar el que quieras y saldrá aquí."));
   };
-  const look = async () => { const old = JSON.stringify(pcVols), r = await loadPc("volumes"); pcVols = r.ok ? { ...r, volumes: r.volumes.map(({ id, name }) => ({ id, name })) } : r; if (!box.isConnected) return; if (JSON.stringify(pcVols) !== old) fill(); setTimeout(() => box.isConnected && look(), 2000); };
-  fill(); if (agentOn && !mac && agentInfo.volumen) look();
-  return h("div", {}, h("h3", {}, "Programa"), agentOn && !mac && !agentInfo.volumen ? warn("Tu SDM Escritorio es de antes de que supiera hacer esto: actualízalo desde su icono en el ordenador.") : box,
-    mac ? warn("En Mac no se puede: macOS no deja cambiar el volumen de cada programa por separado. En Windows y Linux, sí.") : null, note(WIDE_NOTE), agentOn ? null : pcNeeded());
+  fill(); if (volsOk()) watchVols(box, fill);
+  return h("div", {}, h("h3", {}, "Programa"), agentOn && !agentInfo.volumen ? null : box, note(WIDE_NOTE), volsNeed());
+}
+// ---------- Página de volúmenes: el móvil la llena sola con los programas que suenan. Aquí se elige cuáles no salen.
+const isVols = p => !!p && p.volumenes === true;
+const NO_KEYS = "Esa página se llena sola: no lleva otras teclas";
+function volsPage() {
+  change(() => { const p = cfg.pages[page]; p.volumenes = true; if (/^Página \d+$/.test(p.name || "")) p.name = "Volumen"; });
+  closeSheet(true); toast("Aquí saldrán los programas que suenen", ["Deshacer", undo]);
+}
+function volsParts(p) {
+  const box = h("div", {}), hide = () => cfg.pages[page].ocultos || {};
+  const fill = () => {
+    const off = hide(), l = pcVols && pcVols.ok ? pcVols.volumes : [], all = [...l, ...Object.keys(off).filter(id => !l.some(o => o.id === id)).map(id => ({ id, name: off[id] }))].sort((a, b) => a.name.localeCompare(b.name));
+    box.replaceChildren(...all.map(o => toggle(o.name, null, !Object.hasOwn(off, o.id), on => {
+      change(() => { const p = cfg.pages[page], n = { ...p.ocultos }; if (on) delete n[o.id]; else n[o.id] = o.name; if (Object.keys(n).length) p.ocultos = n; else delete p.ocultos; }); fill(); })),
+      note(all.length ? "Quita los que no quieras ver en la página." : volsOk() && !pcVols ? "Mirando qué programas suenan…" : pcVols && !pcVols.ok && agentOn ? "No se han podido leer los programas: " + pcVols.error + "." : "Ahora no suena ningún programa. Cuando suene alguno, saldrá aquí."));
+  };
+  fill(); if (volsOk()) watchVols(box, fill);
+  return [h("h3", {}, "Programas que salen"), box, volsNeed(agentInfo.volumenes)].filter(Boolean);
 }
 let appAll = null; // al elegir otra: { a: acción, all: en todos los ordenadores o solo en este }
 // Abrir una aplicación. La tecla guarda el identificador del ordenador donde se creó. En otro, SDM Escritorio busca
@@ -2601,7 +2635,7 @@ function drawPage(keep) {
   for (let i = 0; i < cols() * rows(); i++) if (!occ.has(i)) thumb.append(h("i", { style: `grid-column:${i % cols() + 1};grid-row:${Math.floor(i / cols()) + 1}` }));
   for (const k of p.keys) { const e = h("i", { class: "k", style: `grid-column:${k.pos % cols() + 1} / span ${k.w || 1};grid-row:${Math.floor(k.pos / cols()) + 1} / span ${k.h || 1}` }); e.style.setProperty("--c", k.color || BLANK); thumb.append(e); }
   stage.append(thumb); stage.style.setProperty("--c", (p.keys[0] || {}).color || BLANK);
-  rail.replaceChildren(stage, h("p", { class: "note", style: "margin:0 4px 6px" }, `${p.keys.length} tecla${p.keys.length === 1 ? "" : "s"}`));
+  rail.replaceChildren(stage, h("p", { class: "note", style: "margin:0 4px 6px" }, isVols(p) ? "Se llena sola" : `${p.keys.length} tecla${p.keys.length === 1 ? "" : "s"}`));
   drawBar(p.folder ? "Carpeta" : "Página", false); paint(keep, pageParts());
 }
 // Lo mismo, siempre a la vista en el ordenador cuando no se está cambiando una tecla.
@@ -2622,7 +2656,7 @@ function pageParts() {
       const p = cfg.pages[page], key = p.folder && cfg.pages.flatMap(q => q.keys).find(k => folderOf(k) === p), name = e.target.value;
       if (key && (key.label || "Carpeta") === p.name) key.label = name;
       p.name = name; }, "pname") })),
-    ...(p.keys.length ? [] : [h("h3", {}, "Empezar con atajos ya puestos"), chips(READY, () => false, readyPage), note("Son los que traen estos programas. Si los has cambiado, edita la tecla.")]),
+    ...(isVols(p) ? volsParts(p) : p.keys.length ? [] : [...(p.folder ? [] : [h("h3", {}, "Una página que se llena sola"), chips([{ n: "Volumen de cada programa", ic: "sliders-horizontal" }], () => false, volsPage)]), h("h3", {}, "Empezar con atajos ya puestos"), chips(READY, () => false, readyPage), note("Son los que traen estos programas. Si los has cambiado, edita la tecla.")]),
     ...(p.folder ? [] : profileParts(p)),
     !alone ? h("div", { class: "btns", style: "margin-top:24px" }, button(p.folder ? "Eliminar la carpeta" : "Eliminar la página", () => {
       const n = p.keys.length; change(() => removePage(page)); closeSheet(true); toast(`Se ha eliminado «${p.name}»${n ? ` con ${n} tecla${n === 1 ? "" : "s"}` : ""}`, ["Deshacer", undo]);

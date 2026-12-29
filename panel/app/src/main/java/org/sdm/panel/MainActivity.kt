@@ -43,7 +43,7 @@ class MainActivity : Activity() {
         // SDM Escritorio (opcional): perfiles automáticos según la app que el ordenador tiene delante.
         AgentLink.onActive = { app, _ -> main.post { autoProfile(app) } }
         AgentLink.sounds = { local.soundFiles(cfg()) }
-        AgentLink.onData = { main.post { showSong(); refreshStates() } }
+        AgentLink.onData = { main.post { showSong(); fillVolumes(); refreshStates() } }
         AgentLink.start()
         Twitch.start(this)
         summary = Resumen(java.io.File(filesDir, "directo.json"))
@@ -73,7 +73,7 @@ class MainActivity : Activity() {
         view.thumbs = Obs.thumbs
         Obs.onThumb = { view.postInvalidateOnAnimation() }
         view.levels = Obs.levels
-        view.onSlide = { _, k, v -> k.action?.let { local.slide(cfg(), it, v) } }
+        view.onSlide = { _, k, v -> k.action?.let { local.slide(cfg(), it, v, ::say) } }
         local.startScreen()
         // Varias acciones por tecla: doble toque y mantener pulsado (el temporizador se reinicia manteniéndolo).
         view.logicOf = { _, k -> Local.logic(k.action) }
@@ -230,6 +230,7 @@ class MainActivity : Activity() {
     /** Cada segundo: reloj y contadores; cada 15 s (5 si algo falla), comprueba que el teclado USB siga activo. */
     private val ticker = object : Runnable {
         override fun run() {
+            fillVolumes()
             refreshStates()
             showDot()
             if (++ticks % (if (HidOut.ready && ticks > 60) 15 else 5) == 0) { HidOut.check(this@MainActivity); readPower(); checkCable() }
@@ -308,8 +309,23 @@ class MainActivity : Activity() {
         deck?.let { applyBrightness(it) }
     }
 
-    private fun refreshStates() {
+    /** Lo que se ve: la configuración, con las páginas de volúmenes ya llenas. (Solo desde el hilo de la pantalla.) */
+    private var shown: Deck? = null
+    private val volumePages = VolumePages()
+    private fun fillVolumes() {
         val d = deck ?: return
+        if (shown != null && view.touching) return // con el dedo puesto no se mueve nada: lo hará el siguiente segundo
+        val full = volumePages.fill(d, PcData.apps(), view.page)
+        if (full !== shown) { shown = full; view.deck = full }
+        view.noSound = when {
+            !AgentLink.connected -> "Hace falta SDM Escritorio en el ordenador."
+            !AgentLink.knows("volumenes") -> if (AgentLink.os == "mac") "El Mac necesita macOS 14.2 o posterior." else "Actualiza SDM Escritorio en el ordenador."
+            else -> "Pon algo a sonar y saldrá aquí."
+        }
+    }
+
+    private fun refreshStates() {
+        val d = shown ?: deck ?: return
         val merged = local.states(d)
         if (merged != view.states) view.states = merged
     }
@@ -353,16 +369,18 @@ class MainActivity : Activity() {
             return
         }
         local.run(a, cfg(), phase, "$p:${k.pos}") { err ->
-            main.post {
-                refreshStates()
-                val now = SystemClock.elapsedRealtime()
-                if (err != null && (lastToast == 0L || now - lastToast > 4000)) {
-                    lastToast = now
-                    android.widget.Toast.makeText(this, err, android.widget.Toast.LENGTH_LONG).show()
-                }
-            }
+            main.post { refreshStates() }
+            if (err != null) say(err)
         }
     }
+
+    /** Dice por qué no ha funcionado una tecla. Si falla muchas veces seguidas (al arrastrar el dedo), solo una. */
+    private fun say(err: String) = main.post {
+        val now = SystemClock.elapsedRealtime()
+        if (lastToast != 0L && now - lastToast < 4000) return@post
+        lastToast = now
+        android.widget.Toast.makeText(this, err.replaceFirstChar { it.uppercase() }, android.widget.Toast.LENGTH_LONG).show()
+    }.let { }
 
     /** Guarda y aplica una configuración nueva. De una en una: el editor puede mandar otra antes de acabar con esta. */
     @Synchronized private fun applyDeck(d: Deck) {
@@ -375,7 +393,7 @@ class MainActivity : Activity() {
         updateWatch()
         thread(isDaemon = true) { AgentLink.sendSounds() }
         main.removeCallbacks(backupSoon); main.postDelayed(backupSoon, 30_000) // al dejar de tocar cosas, no a cada cambio
-        main.post { view.deck = d; if (moved) autoPage.reset(); applyBrightness(d); applyBar(); refreshStates() }
+        main.post { shown = null; fillVolumes(); if (moved) autoPage.reset(); applyBrightness(d); applyBar(); refreshStates() }
     }
 
     private val backupSoon = Runnable { thread(isDaemon = true) { AgentLink.backup() } }
@@ -395,7 +413,7 @@ class MainActivity : Activity() {
                 .put("system", when (os) { "mac" -> "Darwin"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "" })
                 .put("detected", HostDetect.host)
                 .put("obs", Obs.connected).put("net", HidOut.netUp)
-                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("copias", AgentLink.knows("copias")).put("volumen", AgentLink.knows("volumen")).put("build", AgentLink.build))
+                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("copias", AgentLink.knows("copias")).put("volumen", AgentLink.knows("volumen")).put("volumenes", AgentLink.knows("volumenes")).put("descargar", AgentLink.knows("descargar")).put("build", AgentLink.build))
                 .put("twitch", Twitch.status())
                 .put("update", JSONObject().put("latest", SelfUpdate.latest).put("state", SelfUpdate.state))
                 .put("app_version", appVersion()).put("app_name", packageManager.getPackageInfo(packageName, 0).versionName ?: "")
@@ -656,7 +674,7 @@ class MainActivity : Activity() {
             for (j in 0 until list.length()) apps.add(list.optString(j))
         }
         AgentLink.setWatch(apps.filter { it.isNotEmpty() })
-        AgentLink.setFollow(PcData.wanted(cfg()), PcData.programs(cfg()))
+        AgentLink.setFollow(PcData.wanted(cfg()), PcData.programs(cfg()), PcData.all(cfg()))
     }
 
     private fun showSong() { view.cover = PcData.cover; view.paused = PcData.song?.playing == false }

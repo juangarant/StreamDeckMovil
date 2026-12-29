@@ -262,7 +262,7 @@ Prueba con 3–5 personas no técnicas, sin ayuda:
 | Sincronizar la configuración entre varios ordenadores con SDM Hub | 5 | — |
 | Diales y faders táctiles, como en el Stream Deck + (rueda de edición, volúmenes) | 6 | Parcial |
 | Widgets grandes: reloj, "ahora suena", CPU/RAM | 6 | Parcial |
-| Mezclador de volumen por app (Windows y Linux; en macOS exige un controlador de audio) | 6 | ✅ |
+| Mezclador de volumen por app (en Mac, desde macOS 14.2) | 6 | ✅ |
 | Plugins de terceros compatibles con el SDK de Stream Deck (API OpenAction) ² | 6 | — |
 | Editar desde el propio móvil | 6 | ✅ |
 | Mando de infrarrojos (TV, aire acondicionado) | 6 | ✅ |

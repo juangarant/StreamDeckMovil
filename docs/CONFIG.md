@@ -60,6 +60,8 @@ El móvil cambia al momento. Guarda siempre también la versión anterior, por s
 | `folder` | `true`: es una carpeta (se abre encima desde una tecla `folder` y no tiene pestaña) |
 | `perfil` | Aplicaciones que la muestran sola al usarlas (necesita SDM Escritorio) |
 | `fondo` | Su propio fondo, distinto del de las demás ([abajo](#aspecto)) |
+| `volumenes` | `true`: se llena sola con el volumen de cada programa que suena ▲. No lleva `keys` |
+| `ocultos` | En una página de volúmenes, los programas que no salen: `{"discord": "Discord"}` |
 | `id` | Lo pone el editor, y no cambia: así puede juntar lo que se edita a la vez en el móvil y en el ordenador. A mano no hace falta |
 
 | En una tecla | Qué es |
@@ -111,7 +113,7 @@ Un fondo es una foto, `{"foto": "una", "velo": 0.25, "b": "#173047"}`, con su no
 | `app` | `app`, `name`, `en` | Abre una aplicación ▲. Vale para cualquier ordenador: se busca la equivalente. `en`: otra elegida a mano para un sistema, `{"mac": {"app": "…", "name": "…"}}` |
 | `url` | `url` | Abre una web `http(s)` ▲ |
 | `system` | `op`, `path`, `outs` | `lock` bloquea el ordenador · `mic` silencia el micrófono ▲ · `folder` abre la carpeta `path` ▲ · `output` pasa a la siguiente salida de sonido de `outs` (`[{"id", "name"}]`; sin ella, de todas) ▲ · `song` enseña lo que suena y lo pausa ▲ · `cpu`, `mem` y `temp` enseñan cómo va el ordenador ▲ |
-| `volume` | `app`, `name` | El volumen de un solo programa ▲ (Windows y Linux; macOS no deja): se arrastra el dedo, y un toque silencia. Si no está sonando, lo dice |
+| `volume` | `app`, `name` | El volumen de un solo programa ▲: se arrastra el dedo, y un toque silencia. Si no está sonando, lo dice. En Mac hace falta [un permiso](ESCRITORIO.md#mac-el-volumen-de-cada-programa) |
 | `twitch` | `op`, `seconds` | `clip`, `marker` o `ad` (de `seconds`: 30, 60, 90, 120 o 180). La cuenta se conecta en Ajustes → Twitch y se guarda aparte, no aquí |
 | `twitch` | `op`: `title` | Cambia `title` y la categoría (`game`, su número en Twitch, y `name`). Lo que falte no se toca |
 | `twitch` | `op`: `poll` o `prediction` | Encuesta o predicción: `title`, `choices` (2–5 o 2–10) y `seconds`. Con una en marcha, la tecla la enseña para terminarla |

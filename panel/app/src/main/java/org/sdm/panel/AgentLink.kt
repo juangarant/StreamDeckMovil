@@ -141,7 +141,7 @@ object AgentLink {
             Diag.log("SDM Escritorio conectado ($os, v$version, compilación $build)")
             Obs.poke() // la red del cable ya va: se busca OBS sin esperar a la siguiente vuelta
             send(watchMessage())
-            if (follow.isNotEmpty() || programs.isNotEmpty()) send(followMessage())
+            if (follow.isNotEmpty() || programs.isNotEmpty() || every) send(followMessage())
             thread(isDaemon = true) { sendSounds() }
             backup()
             val inp = java.io.BufferedInputStream(s.getInputStream(), 32 * 1024)
@@ -233,21 +233,24 @@ object AgentLink {
     @Volatile private var follow: Set<String> = emptySet()
 
     /** Qué datos del ordenador enseñan las teclas («media», «stats», «output») y qué programas tienen una de volumen. Con ninguno, no mira nada. */
-    fun setFollow(what: Set<String>, volumes: List<Pair<String, String>> = emptyList()) {
-        if (follow == what && programs == volumes) return
-        follow = what; programs = volumes
+    fun setFollow(what: Set<String>, volumes: List<Pair<String, String>> = emptyList(), all: Boolean = false) {
+        if (follow == what && programs == volumes && every == all) return
+        follow = what; programs = volumes; every = all
         if (connected) send(followMessage())
     }
 
+    /** Hay una página que los enseña todos. */
+    @Volatile private var every = false
     @Volatile private var programs: List<Pair<String, String>> = emptyList()
     private fun followMessage() = JSONObject().put("t", "follow").also { m ->
         for (k in follow) m.put(k, true)
+        if (every) m.put("all_volumes", true)
         if (programs.isNotEmpty()) m.put("volumes", org.json.JSONArray(programs.map { JSONObject().put("app", it.first).put("name", it.second) }))
     }
 
     /** El volumen de un programa del ordenador: cambiarlo o, sin «vol», silenciarlo y volver a oírlo. */
     fun volume(app: String, name: String, vol: Double? = null) {
-        if (connected && !knows("volumen")) throw IllegalStateException(if (os == "mac") "en Mac no se puede cambiar el volumen de cada programa" else "actualiza SDM Escritorio en el ordenador para usar esta tecla")
+        if (connected && !knows("volumen")) throw IllegalStateException(if (os == "mac") "para el volumen de cada programa, el Mac necesita macOS 14.2 y el último SDM Escritorio" else "actualiza SDM Escritorio en el ordenador para usar esta tecla")
         must(JSONObject().put("t", "volume").put("app", app).put("name", name).also { if (vol != null) it.put("vol", vol) })
     }
 
