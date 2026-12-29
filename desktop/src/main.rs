@@ -28,6 +28,7 @@ mod link;
 mod live;
 mod log;
 mod media;
+mod mixer;
 mod net;
 mod output;
 mod same;

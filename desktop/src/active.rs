@@ -111,9 +111,9 @@ fn app_of(hwnd: windows::Win32::Foundation::HWND) -> Option<(String, String)> {
     }
 }
 
-/// Nombre del programa de un proceso, sin «.exe» (p. ej. «obs64»).
+/// El archivo del programa de un proceso.
 #[cfg(windows)]
-fn exe_name(pid: u32) -> Option<String> {
+pub fn exe_path(pid: u32) -> Option<String> {
     use windows::core::PWSTR;
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
@@ -130,10 +130,19 @@ fn exe_name(pid: u32) -> Option<String> {
             return None;
         }
     }
-    let path = String::from_utf16_lossy(&buf[..len as usize]);
-    let file = path.rsplit('\\').next().unwrap_or(&path);
-    let stem = if file.to_ascii_lowercase().ends_with(".exe") { &file[..file.len() - 4] } else { file };
-    Some(stem.to_string())
+    Some(String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+/// Su nombre, sin carpeta ni «.exe» (p. ej. «obs64»).
+#[cfg(windows)]
+pub fn stem(path: &str) -> String {
+    let file = path.rsplit('\\').next().unwrap_or(path);
+    if file.to_ascii_lowercase().ends_with(".exe") { &file[..file.len() - 4] } else { file }.to_string()
+}
+
+#[cfg(windows)]
+fn exe_name(pid: u32) -> Option<String> {
+    exe_path(pid).map(|p| stem(&p))
 }
 
 /// Proceso de la ventana que hay dentro del marco de una app de la Store.

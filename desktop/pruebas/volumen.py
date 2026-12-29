@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""El volumen de cada programa: dos programas sonando de verdad, y se le cambia solo a uno.   volumen.py <programa>
+
+En Linux pone en marcha su propio PulseAudio, con una salida que no se oye. En Windows necesita que haya una salida de sonido.
+"""
+import json, math, os, platform, queue, shutil, socket, struct, subprocess, sys, tempfile, threading, time, wave
+from pathlib import Path
+
+SYS = {"Windows": "windows", "Darwin": "mac"}.get(platform.system(), "linux"); APP = str(Path(sys.argv[1]).resolve()); bad = 0
+try: sys.stdout.reconfigure(encoding="utf-8")
+except Exception: pass
+tmp = Path(tempfile.mkdtemp()); env = {**os.environ, "SDM_MOVIL": "127.0.0.2"}; open_ = []
+def check(ok, what, extra=""):
+    global bad; bad += not ok; print(("  ✓ " if ok else "  ✗ ") + what + (f"  [{extra}]" if extra != "" else ""), flush=True); return ok
+def until(f, limit=8):
+    end = time.time() + limit
+    while time.time() < end:
+        if (r := f()): return r
+        time.sleep(0.05)
+def run(*a, **k): p = subprocess.Popen(list(a), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **k); open_.append(p); return p
+def pactl(*a): return subprocess.run(["pactl", *a], capture_output=True, text=True, env=env).stdout
+
+with wave.open(str(tmp / "tono.wav"), "wb") as w:
+    w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100); w.writeframes(b"".join(struct.pack("<hh", *(int(2000 * math.sin(i / 20)),) * 2) for i in range(44100 * 60)))
+if SYS == "linux":
+    (tmp / "run").mkdir(mode=0o700); env.update(HOME=str(tmp), XDG_RUNTIME_DIR=str(tmp / "run")); [env.pop(k, None) for k in ("XDG_DATA_HOME", "PULSE_SERVER", "DISPLAY", "WAYLAND_DISPLAY")]
+    run("pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "-L", "module-native-protocol-unix", "-L", "module-null-sink sink_name=nada")
+    if not check(until(lambda: "nada" in pactl("list", "short", "sinks")), "hay por dónde sonar"): sys.exit(1)
+def play(name):
+    if SYS == "windows":
+        if name == "musica": return run("powershell", "-NoProfile", "-Command", f"(New-Object Media.SoundPlayer '{tmp / 'tono.wav'}').PlaySync()")
+        return run(sys.executable, "-c", f"import winsound; winsound.PlaySound(r'{tmp / 'tono.wav'}', winsound.SND_FILENAME)")
+    if not (tmp / name).exists(): shutil.copy(shutil.which("paplay"), tmp / name)
+    return run(str(tmp / name), "--client-name=" + name.capitalize(), str(tmp / "tono.wav"))
+
+srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(("127.0.0.2", 7881)); srv.listen(2); srv.settimeout(25)
+try:
+    run(APP); c, _ = srv.accept(); f = c.makefile("rb"); hello = json.loads(f.readline()); said, replies, n = [], queue.Queue(), 0
+    def send(**m): c.sendall((json.dumps(m) + "\n").encode())
+    def read():
+        try:
+            for l in f: m = json.loads(l); (replies.put if m["t"] == "reply" else said.append)(m)
+        except Exception: pass
+    send(t="watch", on=False); threading.Thread(target=read, daemon=True).start()
+    def ask(**m):
+        global n; n += 1; send(id=str(n), **m); return replies.get(timeout=10)
+    if SYS == "mac":
+        check("volumen" not in hello["can"] and "macOS" in ask(t="volumes").get("error", "") and "macOS" in ask(t="volume", app="spotify", name="Spotify", vol=0.5).get("error", ""), "en Mac dice que no se puede"); raise SystemExit
+    check("volumen" in hello["can"], "dice que sabe hacerlo")
+    if SYS == "windows" and not ask(t="outputs")["outputs"]: check(ask(t="volumes").get("volumes") == [], "este Windows no tiene salida de sonido: la lista está vacía"); raise SystemExit
+    now = lambda: {a["id"]: a for a in ask(t="volumes").get("volumes", [])}
+    A, B = ("powershell", Path(sys.executable).stem.lower()) if SYS == "windows" else ("musica", "juego")
+    pa = play("musica"); play("juego"); l = until(lambda: (x := now()) and A in x and B in x and x) or now()
+    if not check(A in l and B in l, "ve los dos programas", l): raise SystemExit
+    print("  · se llaman:", [a["name"] for a in l.values()]); before = l[B]
+    send(t="follow", volumes=[{"app": A, "name": "Mi música"}, {"app": "no-existe", "name": "No existe"}])
+    last = lambda: next((m["apps"] for m in reversed(said) if m["t"] == "volumes"), None)
+    check(until(lambda: last() is not None) and [(a["id"], a["name"]) for a in last()] == [(A, "Mi música")], "manda al móvil solo los que tienen tecla, con su nombre de allí", last())
+    t = time.time(); r = ask(t="volume", app=A, name="Mi música", vol=0.3); ms = (time.time() - t) * 1000; l = now()
+    check(r.get("ok") and abs(l[A]["vol"] - 0.3) < 0.011 and l[B] == before, "baja uno y el otro sigue igual", (r, l)); check(ms < 200, "al momento (ms)", round(ms))
+    check(until(lambda: abs(last()[0]["vol"] - 0.3) < 0.011, 3), "y se ve en la tecla", last())
+    r = ask(t="volume", app=A, name=""); l = now(); check(r.get("muted") is True and l[A]["muted"] and not l[B]["muted"] and abs(l[A]["vol"] - 0.3) < 0.011, "un toque lo silencia, sin perder el volumen", (r, l))
+    r = ask(t="volume", app=A, name=""); check(r.get("muted") is False and not now()[A]["muted"], "y otro lo devuelve", r)
+    for i in range(1, 41): r = ask(t="volume", app=A, name="", vol=i / 40)
+    check(r.get("ok") and now()[A]["vol"] == 1, "arrastrando deprisa, acaba donde se suelta el dedo", now()[A])
+    ask(t="volume", app=A, name="", vol=0); check(now()[A]["vol"] == 0, "hasta el cero"); ask(t="volume", app=A, name="", vol=0.6)
+    if SYS == "linux":
+        t = pactl("list", "sink-inputs"); check("60%" in t.split("Musica")[0] + t and t.count("60%") >= 1 and "100%" in t, "el sistema dice lo mismo")
+        play("musica"); check(until(lambda: pactl("list", "short", "sink-inputs").count("\n") == 3), "el mismo programa, sonando dos veces"); ask(t="volume", app=A, name="", vol=0.2); check(pactl("list", "sink-inputs").count(" 20%") == 4 and len(now()) == 2, "cuenta como uno, y cambian los dos", now())
+    r = ask(t="volume", app="no-existe", name="Spotify", vol=0.5); check("«Spotify» no está sonando" in r.get("error", ""), "si no está sonando, lo dice", r)
+    for p in open_[2:] if SYS == "linux" else [pa]: 
+        if p.args[0].endswith("musica") or p is pa: p.kill(); p.wait()
+    check(until(lambda: last() == [], 6), "al cerrarlo, la tecla se entera", last())
+    k = len(said); time.sleep(2.5); check(len(said) == k, "si nada cambia, no manda nada")
+except SystemExit: pass
+finally:
+    for p in reversed(open_): p.kill()
+print("TODO CORRECTO" if not bad else f"FALLOS {bad}"); sys.exit(bool(bad))

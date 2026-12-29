@@ -1,0 +1,354 @@
+//! El volumen de cada programa por separado: bajar el juego sin tocar la música.
+//!
+//! - Windows: es el mismo que enseña su «Mezclador de volumen», y lo recuerda él para la próxima vez.
+//! - Linux: el de cada programa en PipeWire o PulseAudio.
+//! - Mac: macOS no lo tiene. Solo se puede con un controlador de sonido que se pone en medio de todo lo que suena.
+
+use crate::same::{same, who};
+use serde_json::{json, Value};
+
+/// ¿Este sistema deja cambiarlo?
+pub const HERE: bool = cfg!(not(target_os = "macos"));
+
+/// Un programa que tiene sonido abierto (aunque ahora esté callado). Puede tener varios a la vez, como las pestañas del
+/// navegador: aquí van juntos.
+#[derive(Clone, Debug, PartialEq)]
+pub struct App {
+    pub id: String,
+    pub name: String,
+    /// De 0 a 1, como lo enseña el sistema (en Linux puede pasar de 1).
+    pub vol: f32,
+    pub muted: bool,
+}
+
+/// Uno de los sonidos abiertos de un programa. `T` es con lo que se maneja en cada sistema.
+struct Stream<T> {
+    app: App,
+    handle: T,
+}
+
+/// Lo que cambia una tecla: dónde queda el volumen, o silenciar y volver a oír.
+#[derive(Clone, Copy)]
+pub enum Change {
+    Volume(f32),
+    Toggle,
+}
+
+/// Todos los sonidos de un programa, en uno: manda el más alto, y está silenciado si lo están todos.
+fn group(all: impl Iterator<Item = App>) -> Vec<App> {
+    let mut out: Vec<App> = Vec::new();
+    for a in all {
+        match out.iter_mut().find(|o| o.id == a.id) {
+            Some(o) => {
+                o.vol = o.vol.max(a.vol);
+                o.muted &= a.muted;
+            }
+            None => out.push(a),
+        }
+    }
+    out.sort_by_key(|a| a.name.to_lowercase());
+    out
+}
+
+/// Cuál de estos es el de la tecla: el mismo o, si se eligió en otro ordenador, el que le corresponde en este.
+fn pick<'a>(apps: &'a [App], id: &str, name: &str) -> Option<&'a App> {
+    let want = who(id, name);
+    apps.iter().find(|a| !id.is_empty() && a.id.eq_ignore_ascii_case(id)).or_else(|| apps.iter().find(|a| same(&want, &who(&a.id, &a.name))))
+}
+
+fn row(a: &App) -> Value {
+    json!({ "id": a.id, "name": a.name, "vol": (a.vol as f64 * 1000.0).round() / 1000.0, "muted": a.muted })
+}
+
+/// Los programas con sonido, para elegirlos en el editor.
+pub fn list() -> Value {
+    match os::streams() {
+        Ok(l) => json!({ "ok": true, "volumes": group(l.into_iter().map(|s| s.app)).iter().map(row).collect::<Vec<_>>() }),
+        Err(e) => json!({ "error": e }),
+    }
+}
+
+/// Para las teclas. `keys` son los programas que tienen una: cada uno va con el nombre que lleva en el móvil.
+pub fn message(keys: &[(String, String)]) -> Value {
+    let apps = group(os::streams().unwrap_or_default().into_iter().map(|s| s.app));
+    let found = keys.iter().filter_map(|(id, name)| {
+        let mut r = row(pick(&apps, id, name)?);
+        r["id"] = json!(id);
+        r["name"] = json!(name);
+        Some(r)
+    });
+    json!({ "t": "volumes", "apps": found.collect::<Vec<_>>() })
+}
+
+pub fn change(id: &str, name: &str, to: Change) -> Result<Value, String> {
+    let all = os::streams()?;
+    let apps = group(all.iter().map(|s| s.app.clone()));
+    let label = if name.is_empty() { id } else { name };
+    let app = pick(&apps, id, name).ok_or_else(|| format!("«{label}» no está sonando en el ordenador"))?;
+    let muted = match to {
+        Change::Toggle => !app.muted,
+        Change::Volume(_) => app.muted,
+    };
+    let mut last = Ok(());
+    let mut done = false;
+    for s in all.iter().filter(|s| s.app.id == app.id) {
+        let r = match to {
+            Change::Volume(v) => os::set_volume(&s.handle, if v.is_finite() { v.clamp(0.0, 1.5) } else { 1.0 }),
+            Change::Toggle => os::set_mute(&s.handle, muted),
+        };
+        // Uno puede acabarse justo ahora (se cierra una pestaña): vale con que haya otro.
+        match r {
+            Ok(()) => done = true,
+            Err(e) => last = Err(e),
+        }
+    }
+    if !done {
+        last?;
+    }
+    crate::live::poke();
+    Ok(json!({ "ok": true, "muted": muted }))
+}
+
+// ---------------------------------------------------------------- Windows
+
+#[cfg(windows)]
+mod os {
+    use super::{App, Stream};
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::{eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE};
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
+
+    /// Mantiene COM en marcha mientras se usa lo que hay dentro: se suelta primero el volumen y después COM.
+    pub struct Handle(ISimpleAudioVolume, #[allow(dead_code)] crate::system::Com);
+
+    /// De todas las salidas, no solo la puesta: hay quien manda la música a unos cascos y el juego a otros.
+    pub fn streams() -> Result<Vec<Stream<Handle>>, String> {
+        let _com = crate::system::Com::new();
+        let mut out = Vec::new();
+        let mut look = || unsafe {
+            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let c = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            for d in 0..c.GetCount()? {
+                // Una salida que falla no quita las demás.
+                let Ok(m) = c.Item(d).and_then(|d| d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)) else { continue };
+                let Ok(l) = m.GetSessionEnumerator() else { continue };
+                for i in 0..l.GetCount().unwrap_or(0) {
+                    if let Ok(Some(s)) = l.GetSession(i).and_then(|s| read(&s.cast()?)) {
+                        out.push(s);
+                    }
+                }
+            }
+            Ok::<_, windows::core::Error>(())
+        };
+        look().map_err(|e| format!("Windows no dice qué está sonando: {}", e.message()))?;
+        Ok(out)
+    }
+
+    unsafe fn read(s: &IAudioSessionControl2) -> windows::core::Result<Option<Stream<Handle>>> {
+        if s.GetState()? == AudioSessionStateExpired {
+            return Ok(None); // de un programa ya cerrado
+        }
+        let (id, name) = if s.IsSystemSoundsSession().0 == 0 {
+            ("sonidos-del-sistema".to_string(), "Sonidos de Windows".to_string())
+        } else {
+            let pid = s.GetProcessId().unwrap_or(0);
+            if pid == std::process::id() {
+                return Ok(None);
+            }
+            // Algunos juegos no dejan que se les mire: el propio Windows lleva apuntado su archivo.
+            let Some(path) = crate::active::exe_path(pid).or_else(|| of_session(s)) else { return Ok(None) };
+            let stem = crate::active::stem(&path);
+            (stem.to_lowercase(), title(&path).unwrap_or(stem))
+        };
+        let v: ISimpleAudioVolume = s.cast()?;
+        let app = App { id, name, vol: v.GetMasterVolume()?, muted: v.GetMute()?.as_bool() };
+        Ok(Some(Stream { app, handle: Handle(v, crate::system::Com::new()) }))
+    }
+
+    unsafe fn of_session(s: &IAudioSessionControl2) -> Option<String> {
+        let p = s.GetSessionIdentifier().ok()?;
+        let t = p.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(p.0 as *const _));
+        super::session_path(&t)
+    }
+
+    /// El nombre que se pone el propio programa («OBS Studio», no «obs64»). Mirarlo abre el archivo: solo la primera vez.
+    fn title(path: &str) -> Option<String> {
+        use std::collections::HashMap;
+        static SEEN: std::sync::Mutex<Option<HashMap<String, Option<String>>>> = std::sync::Mutex::new(None);
+        let mut g = SEEN.lock().ok()?;
+        g.get_or_insert_with(HashMap::new).entry(path.to_string()).or_insert_with(|| description(path)).clone()
+    }
+
+    pub(super) fn description(path: &str) -> Option<String> {
+        use windows::core::{w, HSTRING, PCWSTR};
+        use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+        let file = HSTRING::from(path);
+        unsafe {
+            let size = GetFileVersionInfoSizeW(&file, None);
+            if size == 0 {
+                return None;
+            }
+            let mut data = vec![0u8; size as usize];
+            GetFileVersionInfoW(&file, None, size, data.as_mut_ptr() as *mut _).ok()?;
+            let (mut p, mut n) = (std::ptr::null_mut(), 0u32);
+            // En qué idioma y con qué letras está escrito.
+            if !VerQueryValueW(data.as_ptr() as *const _, w!("\\VarFileInfo\\Translation"), &mut p, &mut n).as_bool() || n < 4 {
+                return None;
+            }
+            let (lang, page) = (*(p as *const u16), *(p as *const u16).add(1));
+            let key = HSTRING::from(format!("\\StringFileInfo\\{lang:04x}{page:04x}\\FileDescription"));
+            if !VerQueryValueW(data.as_ptr() as *const _, PCWSTR(key.as_ptr()), &mut p, &mut n).as_bool() || n == 0 {
+                return None;
+            }
+            let t = String::from_utf16_lossy(std::slice::from_raw_parts(p as *const u16, n as usize));
+            let t = t.trim_end_matches('\0').trim();
+            (!t.is_empty() && t.chars().count() <= 60).then(|| t.to_string())
+        }
+    }
+
+    pub fn set_volume(h: &Handle, v: f32) -> Result<(), String> {
+        unsafe { h.0.SetMasterVolume(v.min(1.0), std::ptr::null()) }.map_err(|e| e.message())
+    }
+
+    pub fn set_mute(h: &Handle, on: bool) -> Result<(), String> {
+        unsafe { h.0.SetMute(on, std::ptr::null()) }.map_err(|e| e.message())
+    }
+}
+
+/// «{0.0.0.00000000}.{…}|\Device\HarddiskVolume3\Juegos\juego.exe%b{…}» → «\Device\HarddiskVolume3\Juegos\juego.exe»
+#[cfg(any(windows, test))]
+fn session_path(id: &str) -> Option<String> {
+    let p = id.split_once('|')?.1;
+    let p = p.rsplit_once("%b").map_or(p, |x| x.0);
+    p.to_ascii_lowercase().ends_with(".exe").then(|| p.to_string())
+}
+
+// ---------------------------------------------------------------- Mac
+
+#[cfg(target_os = "macos")]
+mod os {
+    use super::Stream;
+
+    const NO: &str = "macOS no deja cambiar el volumen de cada programa por separado";
+
+    pub fn streams() -> Result<Vec<Stream<()>>, String> {
+        Err(NO.into())
+    }
+
+    pub fn set_volume(_: &(), _: f32) -> Result<(), String> {
+        Err(NO.into())
+    }
+
+    pub fn set_mute(_: &(), _: bool) -> Result<(), String> {
+        Err(NO.into())
+    }
+}
+
+// ---------------------------------------------------------------- Linux (PipeWire o PulseAudio)
+
+#[cfg(target_os = "linux")]
+mod os {
+    use super::{App, Stream};
+    use serde_json::Value;
+
+    fn pactl(args: &[&str]) -> Result<String, String> {
+        let out = crate::system::tool("pactl").env("LC_ALL", "C.UTF-8").args(args).output().map_err(|_| "hace falta «pactl» (el paquete pulseaudio-utils)")?;
+        if out.status.success() { Ok(String::from_utf8_lossy(&out.stdout).into_owned()) } else { Err("el sonido del ordenador no contesta".into()) }
+    }
+
+    pub fn streams() -> Result<Vec<Stream<u64>>, String> {
+        Ok(parse(&pactl(&["-f", "json", "list", "sink-inputs"])?, std::process::id()))
+    }
+
+    /// Programas que ponen en marcha a otros: su nombre no dice cuál es. (Los juegos de Windows con Proton, por ejemplo.)
+    fn vague(bin: &str) -> bool {
+        bin.is_empty() || bin == "java" || bin == "electron" || ["wine", "python", "pw-", "gst-", "gjs", "node"].iter().any(|p| bin.starts_with(p))
+    }
+
+    pub(super) fn parse(text: &str, me: u32) -> Vec<Stream<u64>> {
+        let l: Value = serde_json::from_str(text).unwrap_or_default();
+        let one = |s: &Value| {
+            let prop = |k: &str| s["properties"][k].as_str().unwrap_or("").trim().to_string();
+            if prop("application.process.id") == me.to_string() {
+                return None;
+            }
+            let bin = prop("application.process.binary");
+            let mut name = prop("application.name");
+            // «ALSA plug-in [mpv]», y lo que dicen los programas que usan el sonido de Chrome por dentro, como Discord.
+            if let Some(n) = name.strip_prefix("ALSA plug-in [").and_then(|n| n.strip_suffix(']')) {
+                name = n.to_string();
+            } else if (name.is_empty() || name.starts_with("WEBRTC") || name == "Chromium") && !vague(&bin.to_lowercase()) {
+                name = bin.clone();
+            }
+            let id = if vague(&bin.to_lowercase()) { name.to_lowercase() } else { bin.to_lowercase() };
+            if id.is_empty() {
+                return None; // no es de ningún programa (un cable virtual entre salidas)
+            }
+            let vol = s["volume"].as_object()?.values().filter_map(|c| c["value_percent"].as_str()?.trim_end_matches('%').trim().parse::<f32>().ok()).fold(0.0, f32::max) / 100.0;
+            Some(Stream { app: App { id, name, vol, muted: s["mute"].as_bool().unwrap_or(false) }, handle: s["index"].as_u64()? })
+        };
+        l.as_array().map(|l| l.iter().filter_map(one).collect()).unwrap_or_default()
+    }
+
+    pub fn set_volume(h: &u64, v: f32) -> Result<(), String> {
+        pactl(&["set-sink-input-volume", &h.to_string(), &format!("{}%", (v * 100.0).round())]).map(|_| ())
+    }
+
+    pub fn set_mute(h: &u64, on: bool) -> Result<(), String> {
+        pactl(&["set-sink-input-mute", &h.to_string(), if on { "1" } else { "0" }]).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(id: &str, name: &str, vol: f32, muted: bool) -> App {
+        App { id: id.into(), name: name.into(), vol, muted }
+    }
+
+    #[test]
+    fn juntos() {
+        let l = group([app("firefox", "Firefox", 0.2, true), app("spotify", "Spotify", 1.0, true), app("firefox", "Firefox", 0.7, false), app("abc", "abc", 0.0, false)].into_iter());
+        assert_eq!(l, [app("abc", "abc", 0.0, false), app("firefox", "Firefox", 0.7, false), app("spotify", "Spotify", 1.0, true)]);
+    }
+
+    #[test]
+    fn el_de_la_tecla() {
+        let l = [app("chrome", "Google Chrome", 1.0, false), app("discord", "Discord", 1.0, false), app("eldenring", "ELDEN RING", 1.0, false)];
+        let p = |id: &str, name: &str| pick(&l, id, name).map(|a| a.id.as_str());
+        assert_eq!(p("chrome", ""), Some("chrome"));
+        assert_eq!(p("Discord", "Discord"), Some("discord"));
+        assert_eq!(p("google-chrome", "Google Chrome"), Some("chrome")); // elegida en otro ordenador
+        assert_eq!(p("spotify", "Spotify"), None);
+        assert_eq!(p("", ""), None);
+    }
+
+    #[test]
+    fn de_la_sesion() {
+        assert_eq!(session_path(r"{0.0.0.00000000}.{aa-bb}|\Device\HarddiskVolume3\Juegos\Mi juego\Juego.exe%b{00000000-0000}").as_deref(), Some(r"\Device\HarddiskVolume3\Juegos\Mi juego\Juego.exe"));
+        assert_eq!(session_path("{0.0.0.00000000}.{aa-bb}|#%b{A9EF3FD9}"), None);
+        assert_eq!(session_path(""), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_contesta() {
+        // En un ordenador sin salidas de sonido, la lista está vacía y no hay error.
+        assert!(os::streams().is_ok());
+        let root = std::env::var("SystemRoot").unwrap();
+        assert!(os::description(&format!(r"{root}\explorer.exe")).is_some_and(|d| d.contains("Windows")));
+        assert_eq!(os::description(r"C:\no-existe.exe"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lista() {
+        let s = |i: u32, name: &str, bin: &str, l: &str, r: &str| format!(r#"{{"index":{i},"mute":false,"volume":{{"front-left":{{"value":1,"value_percent":"{l}"}},"front-right":{{"value":1,"value_percent":"{r}"}}}},"properties":{{"application.name":"{name}","application.process.binary":"{bin}","application.process.id":"{i}"}}}}"#);
+        let t = format!("[{}]", [s(1, "Firefox", "firefox", "40%", "50%"), s(2, "WEBRTC VoiceEngine", "Discord", "100%", "100%"), s(3, "Hades.exe", "wine64-preloader", "0%", "0%"), s(4, "ALSA plug-in [mpv]", "mpv", "120%", "120%"), s(5, "SDM", "sdm-escritorio", "1%", "1%"), s(6, "", "", "9%", "9%")].join(","));
+        let l: Vec<App> = os::parse(&t, 5).into_iter().map(|s| s.app).collect();
+        assert_eq!(l, [app("firefox", "Firefox", 0.5, false), app("discord", "Discord", 1.0, false), app("hades.exe", "Hades.exe", 0.0, false), app("mpv", "mpv", 1.2, false)]);
+        assert!(os::parse("no es json", 0).is_empty() && os::parse("[]", 0).is_empty() && os::parse("[{}]", 0).is_empty());
+    }
+}

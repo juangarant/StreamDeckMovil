@@ -107,6 +107,7 @@ jobs:
           sudo xattr -dr com.apple.quarantine /Applications/Firefox.app # como si ya se hubiese abierto alguna vez
           SDM_RAPIDA=1 python3 desktop/pruebas/prueba.py /Applications/SDM.app/Contents/MacOS/sdm-escritorio
           bash desktop/pruebas/cable.sh /Applications/SDM.app/Contents/MacOS/sdm-escritorio
+          python3 desktop/pruebas/volumen.py /Applications/SDM.app/Contents/MacOS/sdm-escritorio
           python3 desktop/pruebas/desenchufar.py /Applications/SDM.app/Contents/MacOS/sdm-escritorio
       - name: "Mac: que arranque sin ir frenada"
         if: runner.os == 'macOS'
@@ -155,6 +156,34 @@ jobs:
           python3 desktop/pruebas/desenchufar.py ${{ matrix.out }}
           python3 desktop/pruebas/actualizar.py prueba/sdm-escritorio ${{ matrix.out }} $SDM_BUILD
 
+  # El volumen de cada programa, con programas sonando de verdad. Las máquinas de GitHub no tienen sonido: se les pone uno virtual.
+  # Aparte de donde se compila: ese controlador es de otros y no debe estar en el ordenador del que sale lo que se publica.
+  volumen:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            out: sdm-escritorio-windows.exe
+          - os: ubuntu-latest
+            out: sdm-escritorio-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ matrix.out }}
+      - if: runner.os == 'Windows'
+        continue-on-error: true # si no se puede descargar, la prueba lo dice y sigue sin sonido
+        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pulseaudio pulseaudio-utils libasound2-dev && chmod +x ${{ matrix.out }}
+      - run: python desktop/pruebas/volumen.py ${{ matrix.out }}
+
   # El último Ubuntu, con su escritorio de verdad: la extensión de GNOME, y que lo abierto desde el móvil salga delante.
   gnome:
     runs-on: ubuntu-latest
@@ -184,7 +213,7 @@ jobs:
         working-directory: desktop
 
   publish:
-    needs: [build, gnome, bibliotecas]
+    needs: [build, volumen, gnome, bibliotecas]
     if: ${{ !contains(github.event.head_commit.message, '[sin publicar]') }} # para probar en las máquinas de verdad sin publicar
     runs-on: ubuntu-latest
     timeout-minutes: 10

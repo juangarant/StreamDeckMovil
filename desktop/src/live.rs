@@ -1,19 +1,21 @@
 //! Datos del ordenador que el móvil enseña en sus teclas: qué está sonando, cómo va de procesador y memoria, y por
-//! dónde sale el sonido.
+//! dónde sale el sonido y el volumen de los programas que tienen tecla.
 //!
 //! Solo se mira lo que el móvil pide, y solo mientras está conectado: sin esas teclas, el hilo duerme y no gasta nada.
 //! Se manda cuando cambia, no cada vez que se mira.
 
-use crate::{media, output, stats};
+use crate::{media, mixer, output, stats};
 use serde_json::{json, Value};
 use std::sync::{Condvar, Mutex, Once};
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Want {
     pub stats: bool,
     pub media: bool,
     pub output: bool,
+    /// Los programas que tienen una tecla de volumen: identificador y nombre.
+    pub volumes: Vec<(String, String)>,
 }
 
 struct State {
@@ -23,7 +25,7 @@ struct State {
     poke: bool,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { want: Want { stats: false, media: false, output: false }, asked: 0, poke: false });
+static STATE: Mutex<State> = Mutex::new(State { want: Want { stats: false, media: false, output: false, volumes: Vec::new() }, asked: 0, poke: false });
 static CHANGED: Condvar = Condvar::new();
 
 /// El móvil dice qué enseñan sus teclas. Todo a «no» = nada que mirar.
@@ -55,6 +57,7 @@ struct Sent {
     stats: Option<Value>,
     media: Option<media::Track>,
     output: Option<String>,
+    volumes: Option<Value>,
 }
 
 fn run() {
@@ -90,7 +93,7 @@ fn watch() {
                 cpu.look(); // desde aquí se empieza a contar
                 stats_at = Instant::now();
             }
-            s.want
+            s.want.clone()
         };
         if want.media {
             let now = player.now();
@@ -111,6 +114,13 @@ fn watch() {
             if sent.output.as_ref() != Some(&now) {
                 crate::link::send(&json!({ "t": "output", "name": now }));
                 sent.output = Some(now);
+            }
+        }
+        if !want.volumes.is_empty() {
+            let now = mixer::message(&want.volumes);
+            if sent.volumes.as_ref() != Some(&now) {
+                crate::link::send(&now);
+                sent.volumes = Some(now);
             }
         }
         // El procesador se mide entre una mirada y la siguiente: con menos de un segundo, el número baila.

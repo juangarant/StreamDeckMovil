@@ -173,7 +173,7 @@ fn session(s: TcpStream) {
     if let Ok(mut g) = OUT.lock() {
         *g = Some(s);
     }
-    send(&json!({ "t": "hello", "app": "sdm-escritorio", "version": crate::VERSION, "build": crate::update::build(), "os": crate::system::OS, "can": ["copias"] }));
+    send(&json!({ "t": "hello", "app": "sdm-escritorio", "version": crate::VERSION, "build": crate::update::build(), "os": crate::system::OS, "can": if crate::mixer::HERE { json!(["copias", "volumen"]) } else { json!(["copias"]) } }));
     let mut r = BufReader::new(reader);
     let mut line = Vec::new();
     loop {
@@ -269,6 +269,12 @@ pub fn join(mut a: TcpStream, mut b: TcpStream) {
     }
 }
 
+/// Los programas que tienen una tecla de volumen en el móvil.
+fn programs(v: &Value) -> Vec<(String, String)> {
+    let text = |a: &Value, k: &str| a[k].as_str().unwrap_or("").to_string();
+    v.as_array().map(|l| l.iter().take(200).map(|a| (text(a, "app"), text(a, "name"))).collect()).unwrap_or_default()
+}
+
 /// Cada petición en su propio hilo: leer la conexión nunca espera a abrir una app o bajar un sonido.
 fn handle(v: Value) {
     let t = v["t"].as_str().unwrap_or("").to_string();
@@ -282,7 +288,7 @@ fn handle(v: Value) {
         // Teclas con datos del ordenador: se mandan mientras haya alguna.
         "follow" => {
             let on = |k: &str| v[k].as_bool().unwrap_or(false);
-            crate::live::follow(crate::live::Want { stats: on("stats"), media: on("media"), output: on("output") });
+            crate::live::follow(crate::live::Want { stats: on("stats"), media: on("media"), output: on("output"), volumes: programs(&v["volumes"]) });
         }
         // La configuración del móvil ha cambiado (o acaba de conectarse): se guarda una copia.
         "backup" => {
@@ -305,7 +311,7 @@ fn handle(v: Value) {
                 }
             });
         }
-        "apps" | "open" | "url" | "folder" | "sound" | "mic" | "recent" | "outputs" | "output" | "backups" | "backup_read" => {
+        "apps" | "open" | "url" | "folder" | "sound" | "mic" | "recent" | "outputs" | "output" | "volumes" | "volume" | "backups" | "backup_read" => {
             std::thread::spawn(move || {
                 let body = match t.as_str() {
                     "apps" => crate::apps::list(v["keys"].as_array().map(Vec::as_slice).unwrap_or(&[])),
@@ -324,6 +330,12 @@ fn handle(v: Value) {
                         Ok(name) => json!({ "ok": true, "name": name }),
                         Err(e) => json!({ "error": e }),
                     },
+                    "volumes" => crate::mixer::list(),
+                    // Con «vol», lo pone ahí; sin él, silencia o vuelve a oírse.
+                    "volume" => {
+                        let to = v["vol"].as_f64().map_or(crate::mixer::Change::Toggle, |x| crate::mixer::Change::Volume(x as f32));
+                        crate::mixer::change(v["app"].as_str().unwrap_or(""), v["name"].as_str().unwrap_or(""), to).unwrap_or_else(|e| json!({ "error": e }))
+                    }
                     "sound" => {
                         #[cfg(feature = "audio")]
                         {
