@@ -31,13 +31,17 @@ def permit(service, client):
     sh("sudo", "killall", "tccd"); time.sleep(1)
 
 for n in ("oido", "musica", "juego"): permit("kTCCServiceMicrophone", "org.sdm.prueba." + n) # el altavoz de mentira también es micrófono
+permit("kTCCServiceScreenCapture", "org.sdm.prueba.obs")
 level = tmp / "nivel.txt"; app("Oido", "oido", str(level))(); musica = app("Musica", "tono", "440"); juego = app("Juego", "tono", "1000"); musica(); juego()
-def heard():
-    try: t, a, b = map(float, level.read_text().split()); return (a, b) if time.time() - t < 1 else None
+app("Obs", "obs", str(tmp / "todo.nivel"), str(tmp / "uno.nivel"), "org.sdm.prueba.musica")()
+def heard(f=level):
+    try: t, a, b = map(float, f.read_text().split()); return (a, b) if time.time() - t < 1 else None
     except Exception: return None
 near = lambda a, b, d=0.05: abs(a - b) < d
 def sounds(a, b, limit=5): return until(lambda: (h := heard()) and near(h[0], a) and near(h[1], b) and h, limit)
 check(sounds(1, 1, 15), "se oyen los dos, enteros", heard())
+def obs(when): time.sleep(1); print("  · OBS,", when + ": el escritorio", heard(tmp / "todo.nivel"), "· solo Musica", heard(tmp / "uno.nivel"), flush=True)
+obs("con todo entero")
 print(sh(str(tmp / "sonido"), "procesos").stdout, sh("bash", "-c", f"cat {tmp}/*.txt; ps -Ao pid,ppid,args | grep sonido; ls -t ~/Library/Logs/DiagnosticReports | head").stdout, flush=True)
 if bad:
     foto("sin-sonido")
@@ -67,15 +71,16 @@ try:
     until(lambda: A in now()); t = time.time(); r = m.ask(t="volume", app=A, name="Musica", vol=0.5); check(r.get("ok"), "con permiso, baja uno", r)
     check(sounds(0.25, 1), "se oye bajo, y el otro igual que antes", heard()); print("  · en", round(time.time() - t, 2), "s")
     t = time.time(); m.ask(t="volume", app=A, name="", vol=0.2); check(sounds(0.04, 1, 3), "más bajo", heard()); print("  · en", round(time.time() - t, 2), "s")
-    foto("bajo"); print(sh(str(tmp / "sonido"), "procesos").stdout)
-    r = m.ask(t="volume", app=A, name=""); check(r.get("muted") is True and sounds(0, 1), "silenciado", (r, heard()))
+    obs("con Musica a 0,04")
+    r = m.ask(t="volume", app=A, name=""); check(r.get("muted") is True and sounds(0, 1), "silenciado", (r, heard())); obs("con Musica en silencio")
     r = m.ask(t="volume", app=A, name="", vol=1); r = m.ask(t="volume", app=A, name=""); check(r.get("muted") is False and sounds(1, 1), "y de vuelta, entero", (r, heard())); time.sleep(3); check(sounds(1, 1), "también cuando SDM se aparta", heard())
     m.ask(t="volume", app=B, name="", vol=0); m.ask(t="volume", app=A, name="", vol=0.5); check(sounds(0.25, 0), "los dos a la vez", heard())
     sh("pkill", "-x", "Musica"); sh("pkill", "-f", "tono 440"); check(sounds(0, 0), "se cierra uno", heard()); musica(); check(sounds(0.25, 0, 10), "y al volver a abrirlo, sigue bajo", heard())
     print("  · procesador:", sh("bash", "-c", "ps -Ao pcpu,comm | grep -i sdm").stdout.strip())
-    foto("final"); m.close(); check(sounds(1, 1), "si SDM se cierra, vuelven a su sitio", heard())
+    m.close(); check(sounds(1, 1), "si SDM se cierra, vuelven a su sitio", heard()); obs("sin SDM")
 except Exception as e: check(False, "la prueba ha llegado al final", repr(e))
 finally:
     for n in ("sonido", "sdm-escritorio", "SDM"): sh("pkill", "-x", n)
+print(sh("bash", "-c", f"cat {tmp}/Obs.txt; ls -t ~/Library/Logs/DiagnosticReports | head").stdout)
 print("".join(open(LOG).readlines()[-40:]) if LOG.exists() else "sin diario")
 print("TODO CORRECTO" if not bad else f"FALLOS {bad}"); sys.exit(bool(bad))

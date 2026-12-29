@@ -1,11 +1,15 @@
 name: Ensayo del volumen en Mac
 on:
   push:
-    paths: [.github/workflows/ensayo-mac.yml, ".github/ensayo/**"]
+    paths: [.github/workflows/ensayo-mac.yml, .github/ensayo/volumen_mac.py, .github/ensayo/sonido.swift]
 permissions:
   contents: read
 jobs:
   mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [nueva, antigua] # antigua: la que ya está instalada, con el programa nuevo que se descarga sola
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -14,7 +18,12 @@ jobs:
           persist-credentials: false
       - run: (cd desktop && SDM_BUILD=900 cargo build --release --target aarch64-apple-darwin) & (brew install --cask blackhole-2ch; sudo killall coreaudiod; sw_vers; csrutil status) & wait
       - run: |
-          cd desktop; A=/Applications/SDM.app/Contents; mkdir -p $A/MacOS $A/Helpers; sed s/COMPILACION/900/ mac/Info.plist > $A/Info.plist
-          for f in MacOS/sdm-escritorio Helpers/SDM; do cp target/aarch64-apple-darwin/release/sdm-escritorio $A/$f; done
-          codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - $A/Helpers/SDM; codesign --force --options runtime -s - /Applications/SDM.app
+          cd desktop; P=target/aarch64-apple-darwin/release/sdm-escritorio
+          if [ ${{ matrix.app }} = nueva ]; then
+            A=/Applications/SDM.app/Contents; mkdir -p $A/MacOS $A/Helpers; sed s/COMPILACION/900/ mac/Info.plist > $A/Info.plist; for f in MacOS/sdm-escritorio Helpers/SDM; do cp $P $A/$f; done
+            codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - $A/Helpers/SDM; codesign --force --options runtime -s - /Applications/SDM.app
+          else
+            curl -fsSLO https://github.com/$GITHUB_REPOSITORY/releases/download/desktop-dev/SDM-mac.zip; ditto -x -k SDM-mac.zip /Applications; grep -A1 "NSAudioCapture\|CFBundleVersion" /Applications/SDM.app/Contents/Info.plist
+            V="$HOME/Library/Application Support/SDM/versiones/900"; mkdir -p "$V"; cp $P "$V/SDM"; codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - "$V/SDM"
+          fi
           sudo ifconfig lo0 alias 127.0.0.2; cd ..; python3 .github/ensayo/volumen_mac.py /Applications/SDM.app
