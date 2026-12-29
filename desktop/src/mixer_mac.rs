@@ -431,8 +431,15 @@ impl Route {
                 self.wait = (self.wait * 2.0).min(LATE);
             }
             (self.loud, self.due) = (loud, self.wait);
-        } else if let Some(new) = self.spare.take_if(|s| s.gain.loud.load(Relaxed) > 2) {
-            crate::log::line(&format!("volumen: el Mac había dejado de dar el sonido de {id}; arreglado"));
+        } else if let Some(mut new) = self.spare.take_if(|s| match s.gain.loud.load(Relaxed) {
+            0 => now - s.born > Duration::from_secs(2), // nadie oye nada: con uno basta, y el nuevo es más de fiar
+            n => n > 2,
+        }) {
+            if new.gain.loud.load(Relaxed) > 0 {
+                crate::log::line(&format!("volumen: el Mac había dejado de dar el sonido de {id}; arreglado"));
+            } else {
+                (new.due, new.wait) = (self.due, self.wait);
+            }
             new.gain.want.store(self.gain.want.load(Relaxed), Relaxed);
             *self = *new; // el mudo se suelta con el nuevo ya puesto: así no se oye ni un instante a su volumen de siempre
             return false;
@@ -448,7 +455,7 @@ impl Route {
         if silence < self.due || self.spare.as_ref().is_some_and(|s| now - s.born < Duration::from_secs(1)) {
             return false;
         }
-        // El de repuesto también se puede quedar mudo: mientras no llegue nada se va cambiando, cada vez más de tarde en tarde.
+        // El nuevo también se puede quedar mudo: mientras no llegue nada se van haciendo más, cada vez más de tarde en tarde.
         self.gain.silence.store(0, Relaxed);
         (self.due, self.doubt) = ((self.due * 2.0).clamp(0.5, 10.0), true);
         true

@@ -82,6 +82,8 @@ a la misma salida. Los que no tocas suenan por su camino de siempre, y si cierra
   Aplicaciones en lugar del que tienes. La app antigua no puede pedir ese permiso, y no se cambia sola. Solo hace falta una vez.
 - Cambia lo que **oyes tú**. Si OBS recoge el audio del Mac, lo recoge a su volumen de siempre: para el directo está la tecla
   «Mezclador de volumen». (Si OBS lo recoge por un cable virtual como BlackHole, sí le llega cambiado.)
+- Si el Mac se atasca un instante (un juego pesado, por ejemplo), macOS a veces deja de darle a SDM el sonido de un programa
+  bajado. SDM se da cuenta y lo recupera solo: como mucho se nota un corte de menos de medio segundo.
 
 ## Pruebas
 
