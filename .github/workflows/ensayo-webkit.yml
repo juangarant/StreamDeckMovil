@@ -20,9 +20,8 @@ jobs:
         working-directory: panel/pruebas/pc
       - run: for i in 1 2 3 4; do sudo env "PATH=$PATH" HOME=/root timeout -k 5 240 npx playwright install --with-deps webkit && exit 0; sudo pkill apt-get || true; sleep 3; done; exit 1
         working-directory: panel/pruebas/pc
-      - run: which gdb || sudo apt-get install -y gdb
-      # Los impares, como está. Los pares, sin el filtro de color que lleva la tecla mientras se pulsa.
+      # Con el editor nuevo, en una máquina recién arrancada.
       - run: |
-          python3 .github/ensayo/parche.py; node --check panel/pruebas/pc/recorrido.js
-          if [ $((${{ matrix.n }} % 2)) = 0 ]; then sed -i 's/ filter: brightness(\.9);//' shared/editor.html; fi; echo "FILTRO $(grep -c 'key:active:not(.lifted).*filter: brightness' shared/editor.html)"
+          cp .github/ensayo/editor.html shared/editor.html; cp .github/ensayo/*.js panel/pruebas/pc/; python3 .github/ensayo/parche.py; node --check panel/pruebas/pc/recorrido.js
+          echo "FILTRO $(grep -c 'filter: brightness' shared/editor.html)"
           for i in 1 2; do echo "VUELTA $i"; sudo -E env -u XDG_RUNTIME_DIR "PATH=$PATH" HOME=/root CHROME=1 NAVEGADORES=webkit bash panel/pruebas/pc/pruebas.sh || true; done

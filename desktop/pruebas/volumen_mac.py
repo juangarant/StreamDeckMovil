@@ -71,7 +71,7 @@ try:
 
         permit("kTCCServiceAudioCapture", "org.sdm.escritorio"); m = Movil(); until(lambda: A in m.now()); t = time.time(); r = m.volume(A, 0.5); check(r.get("ok"), "con permiso, baja uno", r)
         check(sounds(0.25, 1), "se oye bajo, y el otro igual que antes", heard()); print("  · en", round(time.time() - t, 2), "s")
-        m.volume(A, 0.2); check(sounds(0.04, 1), "más bajo", heard()); r = m.mute(A); check(r.get("muted") is True and sounds(0, 1), "silenciado", (r, heard()))
+        m.volume(A, 0.2); check(sounds(0.04, 1), "más bajo", heard()); m.volume(A, 0.5); sounds(0.25, 1); r = m.mute(A); check(r.get("muted") is True and sounds(0, 1), "silenciado", (r, heard()))
         m.volume(A, 1); r = m.mute(A); check(r.get("muted") is False and sounds(1, 1), "y de vuelta, entero", (r, heard())); time.sleep(3); check(sounds(1, 1), "también cuando SDM se aparta", heard())
         m.volume(B, 0); m.volume(A, 0.5); check(sounds(0.25, 0), "los dos a la vez", heard()); c = cpu(); check(c < 3, "casi sin gastar procesador", f"{c} %")
         sh("pkill", "-f", "tono 440"); check(sounds(0, 0), "se cierra uno", heard()); musica(); check(sounds(0.25, 0, 10), "y al volver a abrirlo, sigue bajo", heard())
