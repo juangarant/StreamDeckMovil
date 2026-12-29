@@ -435,7 +435,7 @@ impl Route {
             let least = (3 * get::<u32>(self.device, &sys(b"fsiz")).unwrap_or(512)).max((rate * 0.03) as u32);
             let better = its > mine.wrapping_sub(self.from).saturating_add(least);
             let old = now - new.born > Duration::from_secs(2);
-            if better || old && its < 4 * least {
+            if better || old && its < 4 * least && solid < 0.1 {
                 let Some(mut new) = self.spare.take() else { return false };
                 if better {
                     crate::log::line(&format!("volumen: el Mac había dejado de dar bien el sonido de {id}; arreglado"));

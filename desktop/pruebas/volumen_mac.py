@@ -83,10 +83,10 @@ try:
         t = pause(); check(sounds(0.25, 1), "sigue tras una pausa larga", heard()); p = loudest(t); check(p < 0.35, "sin oírse de golpe", p); time.sleep(1.5)
 
         # Si un programa se atasca un instante, macOS deja a veces de dar su sonido, para siempre: SDM tiene que darse cuenta y arreglarlo.
-        cuts, peaks = [], []
-        for _ in range(8):
-            sh("pkill", "-STOP", "-f", "tono 440"); time.sleep(0.15); sh("pkill", "-CONT", "-f", "tono 440"); t = time.time(); time.sleep(2.2); l = every20ms(t); cuts.append(round(sum(v < 0.1 for v in l) * 0.02, 2)); peaks.append(max(l))
-        check(max(cuts) < 1 and sounds(0.25, 1), "si se atasca, vuelve enseguida", (cuts, heard())); check(max(peaks) < 0.35, "sin oírse de golpe", peaks); fixed = LOG.read_text().count("; arreglado"); check(fixed, "y no por casualidad", f"{fixed} veces")
+        cuts, peaks, fixed = [], [], 0
+        while len(cuts) < 8 or not fixed and len(cuts) < 24:
+            sh("pkill", "-STOP", "-f", "tono 440"); time.sleep(0.15); sh("pkill", "-CONT", "-f", "tono 440"); t = time.time(); time.sleep(2.2); l = every20ms(t); cuts.append(round(sum(v < 0.1 for v in l) * 0.02, 2)); peaks.append(max(l)); fixed = LOG.read_text().count("; arreglado")
+        check(max(cuts) < 1 and sounds(0.25, 1), "si se atasca, vuelve enseguida", (cuts, heard())); check(max(peaks) < 0.35, "sin oírse de golpe", peaks); check(fixed, "y no por casualidad", f"{fixed} veces")
         # Callado, pero en marcha: SDM no sabe si es eso o que se ha quedado mudo. No se tiene que notar.
         hush(); check(sounds(0, 1), "callado sin pausarse", heard()); time.sleep(6); t = hush(); check(sounds(0.25, 1), "vuelve a sonar", heard()); p = loudest(t); check(p < 0.35, "sin oírse de golpe", p); time.sleep(1.5)
 

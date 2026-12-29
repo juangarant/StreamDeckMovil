@@ -83,7 +83,7 @@ a la misma salida. Los que no tocas suenan por su camino de siempre, y si cierra
 - Cambia lo que **oyes tú**. Si OBS recoge el audio del Mac, lo recoge a su volumen de siempre: para el directo está la tecla
   «Mezclador de volumen». (Si OBS lo recoge por un cable virtual como BlackHole, sí le llega cambiado.)
 - Si el Mac se atasca un instante (un juego pesado, por ejemplo), macOS a veces deja de darle a SDM el sonido de un programa
-  bajado. SDM se da cuenta y lo recupera solo: como mucho se nota un corte de menos de medio segundo.
+  bajado, o se lo da a trozos. SDM se da cuenta y lo recupera solo: se nota un corte, normalmente de dos o tres décimas.
 
 ## Pruebas
 
