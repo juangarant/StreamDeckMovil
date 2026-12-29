@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""El volumen de cada programa: dos programas sonando de verdad, y se le cambia solo a uno.   volumen.py <programa>
+"""El volumen de cada programa: dos programas sonando de verdad, y se le cambia solo a uno.   volumen.py <programa> [pipewire]
 
-En Linux pone en marcha su propio PulseAudio, con una salida que no se oye. En Windows necesita que haya una salida de sonido.
+En Linux pone en marcha su propio PulseAudio (o PipeWire, que es el de Ubuntu), con dos salidas que no se oyen. En Windows necesita que haya una salida de sonido.
 """
 import json, math, os, platform, queue, shutil, socket, struct, subprocess, sys, tempfile, threading, time, wave
 from pathlib import Path
@@ -24,8 +24,13 @@ with wave.open(str(tmp / "tono.wav"), "wb") as w:
     w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100); w.writeframes(b"".join(struct.pack("<hh", *(int(2000 * math.sin(i / 20)),) * 2) for i in range(44100 * 60)))
 if SYS == "linux":
     (tmp / "run").mkdir(mode=0o700); env.update(HOME=str(tmp), XDG_RUNTIME_DIR=str(tmp / "run")); [env.pop(k, None) for k in ("XDG_DATA_HOME", "PULSE_SERVER", "DISPLAY", "WAYLAND_DISPLAY")]
-    run("pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "-L", "module-native-protocol-unix", "-L", "module-null-sink sink_name=nada")
-    if not check(until(lambda: "nada" in pactl("list", "short", "sinks")), "hay por dónde sonar"): sys.exit(1)
+    SINKS = [["module-null-sink", "sink_name=" + n, "sink_properties=device.description=" + n.capitalize()] for n in ("nada", "cascos")]
+    if "pipewire" in sys.argv:
+        for p in "pipewire", "wireplumber", "pipewire-pulse": run("dbus-run-session", "--", p) if p == "wireplumber" else run(p); until(lambda: (tmp / "run/pipewire-0").exists())
+        until(lambda: "PipeWire" in pactl("info")); [pactl("load-module", *m) for m in SINKS]
+    else: run("pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "-L", "module-native-protocol-unix", *sum((["-L", " ".join(m)] for m in SINKS), []))
+    if not check(until(lambda: "nada" in (t := pactl("list", "short", "sinks")) and "cascos" in t), "hay por dónde sonar", pactl("info").split("Server Name: ")[-1].split("\n")[0]): [p.kill() for p in open_]; sys.exit(1)
+    pactl("set-default-sink", "nada"); pactl("set-default-source", "nada.monitor"); until(lambda: "Default Sink: nada" in pactl("info"))
 def play(name):
     if SYS == "windows":
         if name == "musica": return run("powershell", "-NoProfile", "-Command", f"(New-Object Media.SoundPlayer '{tmp / 'tono.wav'}').PlaySync()")
@@ -35,6 +40,7 @@ def play(name):
 
 srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(("127.0.0.2", 7881)); srv.listen(2); srv.settimeout(25)
 try:
+    check(b"pactl" not in Path(APP).read_bytes(), "no depende de «pactl»") if SYS == "linux" else None
     run(APP); c, _ = srv.accept(); f = c.makefile("rb"); hello = json.loads(f.readline()); said, replies, n = [], queue.Queue(), 0
     def send(**m): c.sendall((json.dumps(m) + "\n").encode())
     def read():
@@ -67,6 +73,10 @@ try:
     if SYS == "linux":
         t = pactl("list", "sink-inputs"); check("60%" in t.split("Musica")[0] + t and t.count("60%") >= 1 and "100%" in t, "el sistema dice lo mismo")
         play("musica"); check(until(lambda: pactl("list", "short", "sink-inputs").count("\n") == 3), "el mismo programa, sonando dos veces"); ask(t="volume", app=A, name="", vol=0.2); check(pactl("list", "sink-inputs").count(" 20%") == 4 and len(now()) == 2, "cuenta como uno, y cambian los dos", now())
+        o = ask(t="outputs")["outputs"]; check({x["name"]: x["on"] for x in o} == {"Nada": True, "Cascos": False}, "ve las salidas y cuál está puesta", o)
+        send(t="follow", output=True); heard = lambda n: until(lambda: any(m["t"] == "output" and m["name"] == n for m in said)); check(heard("Nada"), "la dice en la tecla")
+        r = ask(t="output", outs=[]); check(r.get("name") == "Cascos" and until(lambda: "Default Sink: cascos" in pactl("info")), "cambia de salida", r); check(heard("Cascos"), "y la tecla se entera", said[-3:]); send(t="follow", volumes=[{"app": A, "name": "Mi música"}])
+        for on in True, False: r = ask(t="mic"); check(r.get("muted") is on and until(lambda: f"Mute: {'yes' if on else 'no'}" in pactl("get-source-mute", "nada.monitor")), f"micrófono {'silenciado' if on else 'abierto'}", r)
     r = ask(t="volume", app="no-existe", name="Spotify", vol=0.5); check("«Spotify» no está sonando" in r.get("error", ""), "si no está sonando, lo dice", r)
     for p in open_[2:] if SYS == "linux" else [pa]: 
         if p.args[0].endswith("musica") or p is pa: p.kill(); p.wait()

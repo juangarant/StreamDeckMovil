@@ -260,15 +260,13 @@ mod os;
 #[cfg(target_os = "linux")]
 mod os {
     use super::{App, Stream};
-    use serde_json::Value;
+    use crate::pulse::{self, Pulse, Val};
 
-    fn pactl(args: &[&str]) -> Result<String, String> {
-        let out = crate::system::tool("pactl").env("LC_ALL", "C.UTF-8").args(args).output().map_err(|_| "hace falta «pactl» (el paquete pulseaudio-utils)")?;
-        if out.status.success() { Ok(String::from_utf8_lossy(&out.stdout).into_owned()) } else { Err("el sonido del ordenador no contesta".into()) }
-    }
+    /// Su número y el volumen de cada canal: al cambiarlo se guarda lo que suene más un lado que el otro.
+    pub type Handle = (u32, Vec<u32>);
 
-    pub fn streams() -> Result<Vec<Stream<u64>>, String> {
-        Ok(parse(&pactl(&["-f", "json", "list", "sink-inputs"])?, std::process::id()))
+    pub fn streams() -> Result<Vec<Stream<Handle>>, String> {
+        Ok(parse(&Pulse::open()?.ask(pulse::STREAMS, &[])?, std::process::id()))
     }
 
     /// Programas que ponen en marcha a otros: su nombre no dice cuál es. (Los juegos de Windows con Proton, por ejemplo.)
@@ -276,10 +274,10 @@ mod os {
         bin.is_empty() || bin == "java" || bin == "electron" || ["wine", "python", "pw-", "gst-", "gjs", "node"].iter().any(|p| bin.starts_with(p))
     }
 
-    pub(super) fn parse(text: &str, me: u32) -> Vec<Stream<u64>> {
-        let l: Value = serde_json::from_str(text).unwrap_or_default();
-        let one = |s: &Value| {
-            let prop = |k: &str| s["properties"][k].as_str().unwrap_or("").trim().to_string();
+    pub(super) fn parse(all: &[Val], me: u32) -> Vec<Stream<Handle>> {
+        let one = |s: &[Val]| {
+            let (Val::Vol(vols), Val::Props(props)) = (&s[7], &s[13]) else { return None };
+            let prop = |k: &str| props.get(k).map(|t| t.trim().to_string()).unwrap_or_default();
             if prop("application.process.id") == me.to_string() {
                 return None;
             }
@@ -295,18 +293,23 @@ mod os {
             if id.is_empty() {
                 return None; // no es de ningún programa (un cable virtual entre salidas)
             }
-            let vol = s["volume"].as_object()?.values().filter_map(|c| c["value_percent"].as_str()?.trim_end_matches('%').trim().parse::<f32>().ok()).fold(0.0, f32::max) / 100.0;
-            Some(Stream { app: App { id, name, vol, muted: s["mute"].as_bool().unwrap_or(false) }, handle: s["index"].as_u64()? })
+            let vol = (vols.iter().copied().max()? as f32 / pulse::FULL * 100.0).round() / 100.0;
+            Some(Stream { app: App { id, name, vol, muted: s[12].flag() }, handle: (s[0].num(), vols.clone()) })
         };
-        l.as_array().map(|l| l.iter().filter_map(one).collect()).unwrap_or_default()
+        all.chunks_exact(pulse::STREAM).filter_map(one).collect()
     }
 
-    pub fn set_volume(h: &u64, v: f32) -> Result<(), String> {
-        pactl(&["set-sink-input-volume", &h.to_string(), &format!("{}%", (v * 100.0).round())]).map(|_| ())
+    pub(super) fn scale(vols: &[u32], v: f32) -> Vec<u32> {
+        let (top, to) = (vols.iter().copied().max().unwrap_or(0) as f32, (v * pulse::FULL).round());
+        vols.iter().map(|c| if top > 0.0 { (*c as f32 / top * to).round() as u32 } else { to as u32 }).collect()
     }
 
-    pub fn set_mute(h: &u64, on: bool) -> Result<(), String> {
-        pactl(&["set-sink-input-mute", &h.to_string(), if on { "1" } else { "0" }]).map(|_| ())
+    pub fn set_volume(h: &Handle, v: f32) -> Result<(), String> {
+        Pulse::open()?.ask(pulse::STREAM_VOLUME, &[Val::Num(h.0 as u64), Val::Vol(scale(&h.1, v))]).map(|_| ())
+    }
+
+    pub fn set_mute(h: &Handle, on: bool) -> Result<(), String> {
+        Pulse::open()?.ask(pulse::STREAM_MUTE, &[Val::Num(h.0 as u64), Val::Flag(on)]).map(|_| ())
     }
 }
 
@@ -355,10 +358,19 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn lista() {
-        let s = |i: u32, name: &str, bin: &str, l: &str, r: &str| format!(r#"{{"index":{i},"mute":false,"volume":{{"front-left":{{"value":1,"value_percent":"{l}"}},"front-right":{{"value":1,"value_percent":"{r}"}}}},"properties":{{"application.name":"{name}","application.process.binary":"{bin}","application.process.id":"{i}"}}}}"#);
-        let t = format!("[{}]", [s(1, "Firefox", "firefox", "40%", "50%"), s(2, "WEBRTC VoiceEngine", "Discord", "100%", "100%"), s(3, "Hades.exe", "wine64-preloader", "0%", "0%"), s(4, "ALSA plug-in [mpv]", "mpv", "120%", "120%"), s(5, "SDM", "sdm-escritorio", "1%", "1%"), s(6, "", "", "9%", "9%")].join(","));
+        use crate::pulse::{Val, FULL};
+        let s = |i: u32, name: &str, bin: &str, l: f32, r: f32| {
+            let mut v = vec![Val::Other; crate::pulse::STREAM];
+            v[0] = Val::Num(i as u64);
+            v[7] = Val::Vol(vec![(l * FULL) as u32, (r * FULL) as u32]);
+            v[13] = Val::Props([("application.name", name), ("application.process.binary", bin), ("application.process.id", &i.to_string())].map(|(k, t)| (k.to_string(), t.to_string())).into());
+            v
+        };
+        let t = [s(1, "Firefox", "firefox", 0.4, 0.5), s(2, "WEBRTC VoiceEngine", "Discord", 1.0, 1.0), s(3, "Hades.exe", "wine64-preloader", 0.0, 0.0), s(4, "ALSA plug-in [mpv]", "mpv", 1.2, 1.2), s(5, "SDM", "sdm-escritorio", 0.01, 0.01), s(6, "", "", 0.09, 0.09)].concat();
         let l: Vec<App> = os::parse(&t, 5).into_iter().map(|s| s.app).collect();
         assert_eq!(l, [app("firefox", "Firefox", 0.5, false), app("discord", "Discord", 1.0, false), app("hades.exe", "Hades.exe", 0.0, false), app("mpv", "mpv", 1.2, false)]);
-        assert!(os::parse("no es json", 0).is_empty() && os::parse("[]", 0).is_empty() && os::parse("[{}]", 0).is_empty());
+        assert!(os::parse(&[], 0).is_empty() && os::parse(&t[..5], 0).is_empty() && os::parse(&vec![Val::Other; 28], 0).is_empty());
+        assert_eq!(os::scale(&[32768, 65536], 0.5), [16384, 32768]); // un lado más bajo que el otro: sigue igual
+        assert_eq!(os::scale(&[0, 0], 1.0), [65536, 65536]);
     }
 }

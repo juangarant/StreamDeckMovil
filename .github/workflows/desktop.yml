@@ -181,8 +181,10 @@ jobs:
         continue-on-error: true # si no se puede descargar, la prueba lo dice y sigue sin sonido
         uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pulseaudio pulseaudio-utils libasound2-dev && chmod +x ${{ matrix.out }}
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils pipewire pipewire-pulse wireplumber dbus-daemon libasound2-dev && chmod +x ${{ matrix.out }}
       - run: python desktop/pruebas/volumen.py ${{ matrix.out }}
+      - if: runner.os == 'Linux' # PipeWire es el de Ubuntu
+        run: python desktop/pruebas/volumen.py ${{ matrix.out }} pipewire
 
   # En Mac no lo hace el sistema, sino SDM: aquí se oye lo que sale, con dos apps tocando un tono, Chrome y Safari.
   volumen_mac:

@@ -231,17 +231,12 @@ pub fn mic_toggle() -> Result<bool, String> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        // PipeWire / PulseAudio (Ubuntu): pactl; si no está, wpctl.
-        if tool("pactl").args(["set-source-mute", "@DEFAULT_SOURCE@", "toggle"]).status().map(|s| s.success()).unwrap_or(false) {
-            let out = tool("pactl").env("LC_ALL", "C").args(["get-source-mute", "@DEFAULT_SOURCE@"]).output().map_err(|e| e.to_string())?;
-            return Ok(String::from_utf8_lossy(&out.stdout).to_lowercase().contains("yes"));
-        }
-        let ok = tool("wpctl").args(["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]).status().map(|s| s.success()).unwrap_or(false);
-        if !ok {
-            return Err("no encuentro pactl ni wpctl para el micrófono".into());
-        }
-        let out = tool("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SOURCE@"]).output().map_err(|e| e.to_string())?;
-        Ok(String::from_utf8_lossy(&out.stdout).contains("MUTED"))
+        use crate::pulse::{self, name, Pulse, Val};
+        let mut p = Pulse::open()?;
+        let mic = p.ask(pulse::SERVER, &[])?.get(6).map(|m| m.text().to_string()).filter(|m| !m.is_empty()).ok_or("este ordenador no tiene micrófono")?;
+        let muted = !p.ask(pulse::SOURCE, &[Val::Num(pulse::BY_NAME as u64), name(&mic)])?.get(7).is_some_and(Val::flag);
+        p.ask(pulse::SOURCE_MUTE, &[Val::Num(pulse::BY_NAME as u64), name(&mic), Val::Flag(muted)])?;
+        Ok(muted)
     }
 }
 

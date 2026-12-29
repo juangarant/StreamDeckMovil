@@ -171,47 +171,29 @@ mod os {
 #[cfg(target_os = "linux")]
 mod os {
     use super::Device;
+    use crate::pulse::{self, name, Pulse, Val};
 
-    fn pactl(args: &[&str]) -> Option<String> {
-        let out = crate::system::tool("pactl").env("LC_ALL", "C").args(args).output().ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    fn devices(p: &mut Pulse) -> Result<Vec<Device>, String> {
+        Ok(parse(&p.ask(pulse::SINKS, &[])?))
     }
 
-    /// Cambia pocas veces y preguntar cuesta abrir un programa: la lista se guarda mientras la salida puesta esté en ella.
-    static SEEN: std::sync::Mutex<Vec<Device>> = std::sync::Mutex::new(Vec::new());
-
     pub fn current() -> Option<Device> {
-        let id = pactl(&["get-default-sink"])?.trim().to_string();
-        let find = |l: &[Device]| l.iter().find(|d| d.id == id).cloned();
-        let seen = SEEN.lock().ok().and_then(|l| find(&l));
-        seen.or_else(|| find(&all()))
+        let mut p = Pulse::open().ok()?;
+        let id = p.ask(pulse::SERVER, &[]).ok()?.get(5)?.text().to_string();
+        devices(&mut p).ok()?.into_iter().find(|d| d.id == id)
     }
 
     pub fn all() -> Vec<Device> {
-        let l = parse(&pactl(&["list", "sinks"]).unwrap_or_default());
-        if let Ok(mut s) = SEEN.lock() {
-            s.clone_from(&l);
-        }
-        l
+        Pulse::open().and_then(|mut p| devices(&mut p)).unwrap_or_default()
     }
 
-    pub(super) fn parse(text: &str) -> Vec<Device> {
-        let mut out: Vec<Device> = Vec::new();
-        for l in text.lines() {
-            // Solo las líneas propias de cada salida: las de dentro llevan más sangría.
-            let Some(l) = l.strip_prefix('\t').filter(|l| !l.starts_with(['\t', ' '])) else { continue };
-            if let Some(id) = l.strip_prefix("Name: ") {
-                out.push(Device { id: id.trim().into(), name: id.trim().into() });
-            } else if let (Some(n), Some(d)) = (l.strip_prefix("Description: "), out.last_mut()) {
-                d.name = n.trim().into();
-            }
-        }
-        out.retain(|d| d.id != "auto_null"); // la de mentira que hay cuando no hay ninguna
-        out
+    pub(super) fn parse(all: &[Val]) -> Vec<Device> {
+        let one = |s: &[Val]| Device { id: s[1].text().into(), name: if s[2].text().is_empty() { s[1].text() } else { s[2].text() }.into() };
+        all.chunks_exact(pulse::DEVICE).map(one).filter(|d| d.id != "auto_null").collect() // esa es la de mentira que hay cuando no hay ninguna
     }
 
     pub fn set(to: &Device) -> Result<(), String> {
-        pactl(&["set-default-sink", &to.id]).map(|_| ()).ok_or_else(|| "no se ha podido cambiar la salida (hace falta «pactl»)".into())
+        Pulse::open()?.ask(pulse::DEFAULT_SINK, &[name(&to.id)]).map(|_| ())
     }
 }
 
@@ -251,8 +233,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn lista() {
-        let t = "Sink #56\n\tState: RUNNING\n\tName: alsa_output.pci\n\tDescription: Altavoces de casa\n\tPorts:\n\t\tName: no\n\nSink #57\n\tName: bluez\n\tDescription: Cascos: BT\nSink #1\n\tName: auto_null\n";
-        let l = os::parse(t);
-        assert_eq!(l.iter().map(|d| (d.id.as_str(), d.name.as_str())).collect::<Vec<_>>(), [("alsa_output.pci", "Altavoces de casa"), ("bluez", "Cascos: BT")]);
+        use crate::pulse::{name, Val};
+        let s = |id: &str, desc: Val| [vec![Val::Num(1), name(id), desc], vec![Val::Other; crate::pulse::DEVICE - 3]].concat();
+        let l = os::parse(&[s("alsa_output.pci", name("Altavoces de casa")), s("bluez", Val::Text(None)), s("auto_null", name("Dummy"))].concat());
+        assert_eq!(l.iter().map(|d| (d.id.as_str(), d.name.as_str())).collect::<Vec<_>>(), [("alsa_output.pci", "Altavoces de casa"), ("bluez", "bluez")]);
     }
 }
