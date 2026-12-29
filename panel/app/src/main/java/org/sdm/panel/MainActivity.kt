@@ -73,7 +73,7 @@ class MainActivity : Activity() {
         view.thumbs = Obs.thumbs
         Obs.onThumb = { view.postInvalidateOnAnimation() }
         view.levels = Obs.levels
-        view.onSlide = { _, k, v -> k.action?.optJSONObject("data")?.optString("inputName")?.let { local.volume(cfg(), it, v) } }
+        view.onSlide = { _, k, v -> k.action?.let { local.slide(cfg(), it, v) } }
         local.startScreen()
         // Varias acciones por tecla: doble toque y mantener pulsado (el temporizador se reinicia manteniéndolo).
         view.logicOf = { _, k -> Local.logic(k.action) }
@@ -395,7 +395,7 @@ class MainActivity : Activity() {
                 .put("system", when (os) { "mac" -> "Darwin"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "" })
                 .put("detected", HostDetect.host)
                 .put("obs", Obs.connected).put("net", HidOut.netUp)
-                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("copias", AgentLink.knows("copias")).put("build", AgentLink.build))
+                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("copias", AgentLink.knows("copias")).put("volumen", AgentLink.knows("volumen")).put("build", AgentLink.build))
                 .put("twitch", Twitch.status())
                 .put("update", JSONObject().put("latest", SelfUpdate.latest).put("state", SelfUpdate.state))
                 .put("app_version", appVersion()).put("app_name", packageManager.getPackageInfo(packageName, 0).versionName ?: "")
@@ -656,7 +656,7 @@ class MainActivity : Activity() {
             for (j in 0 until list.length()) apps.add(list.optString(j))
         }
         AgentLink.setWatch(apps.filter { it.isNotEmpty() })
-        AgentLink.setFollow(PcData.wanted(cfg()))
+        AgentLink.setFollow(PcData.wanted(cfg()), PcData.programs(cfg()))
     }
 
     private fun showSong() { view.cover = PcData.cover; view.paused = PcData.song?.playing == false }

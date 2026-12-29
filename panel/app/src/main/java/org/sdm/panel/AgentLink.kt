@@ -30,7 +30,7 @@ object AgentLink {
         private set
     @Volatile var build = 0
         private set
-    /** Lo que esta versión de la app sabe hacer además de lo de siempre («copias»). */
+    /** Lo que esta versión de la app sabe hacer además de lo de siempre («copias», «volumen»). */
     @Volatile private var can: Set<String> = emptySet()
     fun knows(what: String) = connected && what in can
     /** App que el ordenador tiene delante (para los perfiles automáticos): id y nombre. */
@@ -141,7 +141,7 @@ object AgentLink {
             Diag.log("SDM Escritorio conectado ($os, v$version, compilación $build)")
             Obs.poke() // la red del cable ya va: se busca OBS sin esperar a la siguiente vuelta
             send(watchMessage())
-            if (follow.isNotEmpty()) send(followMessage())
+            if (follow.isNotEmpty() || programs.isNotEmpty()) send(followMessage())
             thread(isDaemon = true) { sendSounds() }
             backup()
             val inp = java.io.BufferedInputStream(s.getInputStream(), 32 * 1024)
@@ -232,14 +232,24 @@ object AgentLink {
 
     @Volatile private var follow: Set<String> = emptySet()
 
-    /** Qué datos del ordenador enseñan las teclas («media», «stats», «output»). Con ninguno, no mira nada. */
-    fun setFollow(what: Set<String>) {
-        if (follow == what) return
-        follow = what
+    /** Qué datos del ordenador enseñan las teclas («media», «stats», «output») y qué programas tienen una de volumen. Con ninguno, no mira nada. */
+    fun setFollow(what: Set<String>, volumes: List<Pair<String, String>> = emptyList()) {
+        if (follow == what && programs == volumes) return
+        follow = what; programs = volumes
         if (connected) send(followMessage())
     }
 
-    private fun followMessage() = JSONObject().put("t", "follow").also { m -> for (k in follow) m.put(k, true) }
+    @Volatile private var programs: List<Pair<String, String>> = emptyList()
+    private fun followMessage() = JSONObject().put("t", "follow").also { m ->
+        for (k in follow) m.put(k, true)
+        if (programs.isNotEmpty()) m.put("volumes", org.json.JSONArray(programs.map { JSONObject().put("app", it.first).put("name", it.second) }))
+    }
+
+    /** El volumen de un programa del ordenador: cambiarlo o, sin «vol», silenciarlo y volver a oírlo. */
+    fun volume(app: String, name: String, vol: Double? = null) {
+        if (connected && !knows("volumen")) throw IllegalStateException(if (os == "mac") "en Mac no se puede cambiar el volumen de cada programa" else "actualiza SDM Escritorio en el ordenador para usar esta tecla")
+        must(JSONObject().put("t", "volume").put("app", app).put("name", name).also { if (vol != null) it.put("vol", vol) })
+    }
 
     /** Las primeras versiones de la app no saben hacer lo que piden algunas teclas. */
     fun needs(min: Int) { if (connected && build in 1 until min) throw IllegalStateException("actualiza SDM Escritorio en el ordenador para usar esta tecla") }

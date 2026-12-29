@@ -126,14 +126,14 @@ class DeckView(ctx: Context) : View(ctx) {
         val x0 = FloatArray(2); var moved = false; var lost = false; var pos = from
     }
     private val slides = HashMap<Int, Slide>()
-    /** Lo que se acaba de poner con el dedo manda un momento sobre lo que dice OBS: si no, la marca daría un salto atrás. */
+    /** Lo que se acaba de poner con el dedo manda un momento sobre lo que dicen OBS o el ordenador: si no, la marca daría un salto atrás. */
     private val volNow = HashMap<String, Pair<Float, Long>>()
     var onSlide: ((Int, Key, Float) -> Unit)? = null
 
     private fun slideStart(e: MotionEvent, i: Int, p: Int, k: Key): Boolean {
         val id = "$p:${k.pos}"
         val vol = volOf(id, states[id], SystemClock.uptimeMillis())
-        if (vol < 0f) return false // OBS no está: es una tecla normal, y al tocarla dirá por qué no va
+        if (vol < 0f) return false // OBS no está, o ese programa no suena: es una tecla normal, y al tocarla dirá por qué no va
         if (deck.pages[p].isFolder) useFolderArea() else useScreenArea()
         rectOf(k.pos, k.w, k.h, r)
         val across = r.width() > r.height() * 1.3f
@@ -255,7 +255,7 @@ class DeckView(ctx: Context) : View(ctx) {
         val input = obs?.takeIf { it.optString("request") in setOf("ToggleInputMute", "VolumeSlider") }?.optJSONObject("data")?.optString("inputName")
         /** Enseña lo que suena en el ordenador. */
         val song = PcData.opOf(k.action) == "song"
-        val slider = obs != null && obs.optString("request") == "VolumeSlider"
+        val slider = obs != null && obs.optString("request") == "VolumeSlider" || k.action?.optString("type") == "volume"
         val tint = d.skin.tint(k.color, k.textColor, base)
         val fill = tint.fill
         /** Su color, a oscuras (la base), con más luz (encendida) y con mucha (pulsada). */

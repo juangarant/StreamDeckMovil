@@ -51,6 +51,9 @@ echo "== El móvil y SDM Escritorio, por el cable"
 ip netns add movil 2>/dev/null && { ip link add sdm0 address 02:5d:4d:00:00:02 type veth peer name sdm1 netns movil; ip addr add 192.168.77.2/24 dev sdm0; ip link set sdm0 up
   ip netns exec movil ip addr add 192.168.77.1/24 dev sdm1; ip netns exec movil ip link set sdm1 up; ip netns exec movil ip link set lo up; }
 mkdir -p h/.local/share/applications junto; printf '[Desktop Entry]\nType=Application\nName=SDM Prueba\nExec=touch %s\n' "$T/junto/abierta" > h/.local/share/applications/org.sdm.prueba.desktop
+# Con un sonido que no se oye y un programa sonando («musica»), para la tecla de volumen.
+mkdir -p -m 700 pulso; export PULSE_SERVER=unix:$T/pulso/native; HOME=$T/pulso XDG_RUNTIME_DIR=$T/pulso pulseaudio -n --daemonize=no --exit-idle-time=-1 -L "module-native-protocol-unix socket=$T/pulso/native auth-anonymous=1" -L "module-null-sink sink_name=nada" 2> pulso.log & P=$!
+cp "$(command -v paplay)" musica; head -c 32M /dev/zero > musica.raw; for i in $(seq 1 50); do pactl info > /dev/null 2>&1 && break; sleep 0.2; done; ./musica --client-name=Musica musica.raw & M=$!
 python3 "$AQUI/obs_falso.py" 127.0.0.1 & O=$!; HOME=$T/h "$APP" & sleep 1
 nsenter --net=/var/run/netns/movil bash -c "movil junto" || { mal=1; echo "--- lo que ve la app:"; "$APP" --red; tail -n 8 h/.local/share/sdm/sdm.log; }
-kill $O; pkill -x sdm-escritorio; fin
+kill $O $M $P; pkill -x sdm-escritorio; fin

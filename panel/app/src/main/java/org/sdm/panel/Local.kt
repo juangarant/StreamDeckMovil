@@ -42,7 +42,7 @@ class Local(private val ctx: Context) {
          * Las que ya se mantienen (hablar, confirmar…) no pueden. Igual que en el editor (hasLogic).
          */
         fun logic(a: JSONObject?): Int {
-            if (a == null || a.optString("type") in setOf("", "none", "folder", "multi", "alterna")) return 0
+            if (a == null || a.optString("type") in setOf("", "none", "folder", "multi", "alterna", "volume")) return 0
             if (a.optBoolean("hold") || a.optBoolean("ptt") || a.optBoolean("confirm")) return 0
             if (a.optString("type") == "obs" && (a.optString("request") in DELICATE || a.optString("request") == "VolumeSlider")) return 0
             return (if (a.optJSONObject("doble") != null) 1 else 0) or
@@ -75,7 +75,7 @@ class Local(private val ctx: Context) {
     private fun laneOf(a: JSONObject): java.util.concurrent.Executor = when (a.optString("type")) {
         "obs" -> obs
         "sound" -> sounds
-        "app", "url" -> computer
+        "app", "url", "volume" -> computer
         "twitch" -> twitch
         "system" -> if (a.optString("op") == "lock") keyboard else computer
         "multi", "alterna" -> multi
@@ -159,11 +159,25 @@ class Local(private val ctx: Context) {
     // ---------------------------------------------------------------- mezclador
     private val wanted = ConcurrentHashMap<String, Float>()
 
-    /** Volumen de un audio de OBS mientras se arrastra: solo se manda lo último, aunque el dedo vaya más rápido que OBS. */
+    /** El dedo arrastra una tecla de volumen: la de un audio de OBS o la de un programa del ordenador. */
+    fun slide(cfg: JSONObject, a: JSONObject, pos: Float) {
+        if (a.optString("type") != "volume") return volume(cfg, a.optJSONObject("data")?.optString("inputName") ?: return, pos)
+        val app = a.optString("app"); val name = a.optString("name")
+        latest("app $app $name", pos, volumes) { p ->
+            // Aquí no hace falta el cubo: es el mismo recorrido que enseña el sistema.
+            try { AgentLink.volume(app, name, p) } catch (e: Throwable) { Diag.log("Volumen de «$name»: ${e.message}") }
+        }
+    }
+
+    /** Solo se manda lo último, aunque el dedo vaya más rápido que quien lo recibe. */
+    private fun latest(what: String, pos: Float, lane: java.util.concurrent.Executor, go: (Double) -> Unit) {
+        if (wanted.put(what, pos) != null) return // ya hay un envío esperando: se llevará este valor
+        lane.execute { wanted.remove(what)?.let { go(it.toDouble()) } }
+    }
+    private val volumes = lane("volumen") // aparte: abrir un programa tarda, y el dedo no puede esperar
+
     fun volume(cfg: JSONObject, input: String, pos: Float) {
-        if (wanted.put(input, pos) != null) return // ya hay un envío esperando: se llevará este valor
-        obs.execute {
-            val p = wanted.remove(input)?.toDouble() ?: return@execute
+        latest("obs $input", pos, obs) { p ->
             // El oído no es lineal: con el cubo, como el mando «cúbico» de OBS, la mitad del recorrido suena a la mitad.
             try { Obs.request(cfg, "SetInputVolume", JSONObject().put("inputName", input).put("inputVolumeMul", p * p * p), quick = true); Obs.poke() }
             catch (e: Throwable) { Diag.log("Volumen de «$input»: ${e.message}") }
@@ -289,6 +303,7 @@ class Local(private val ctx: Context) {
             }
             "url" -> if (a.optString("url").isBlank()) throw IllegalStateException("esta tecla no tiene dirección: escríbela en el editor")
                 else AgentLink.must(JSONObject().put("t", "url").put("url", a.optString("url")))
+            "volume" -> { if (a.optString("app").isEmpty()) throw IllegalStateException("esta tecla no tiene programa: elígelo en el editor"); AgentLink.volume(a.optString("app"), a.optString("name")) }
             "command" -> throw IllegalStateException("esta tecla es antigua: cámbiala por «Aplicación» en el editor")
             "system" -> when (a.optString("op")) {
                 "mic" -> AgentLink.must(JSONObject().put("t", "mic"))
@@ -387,6 +402,7 @@ class Local(private val ctx: Context) {
                 when (a.optString("type")) {
                     "counter" -> out[id] = KeyState(false, null, counter(idOf(a, id)).toString())
                     "alterna" -> if (counter(idOf(a, id)) == 1) out[id] = KeyState(true, null, null, alt = true)
+                    "volume" -> PcData.volume(a)?.let { out[id] = it }
                     "clock" -> out[id] = KeyState(false, null, hhmm)
                     "twitch" -> Twitch.state(a)?.let { out[id] = it }
                     "system" -> PcData.opOf(a)?.let { PcData.state(it) }?.let { out[id] = it }

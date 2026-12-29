@@ -7,7 +7,7 @@ import org.json.JSONObject
 
 /**
  * Lo que cuenta SDM Escritorio del ordenador para las teclas que lo enseñan: qué está sonando, cómo va de procesador,
- * memoria y temperatura, y por dónde sale el sonido. Solo lo manda si hay alguna de esas teclas.
+ * memoria y temperatura, por dónde sale el sonido y el volumen de los programas que tienen tecla. Solo lo manda si hay alguna de esas teclas.
  */
 object PcData {
     class Song(val title: String, val artist: String, val playing: Boolean)
@@ -38,11 +38,31 @@ object PcData {
         return out
     }
 
+    /** Los programas que tienen una tecla de volumen. */
+    fun programs(cfg: JSONObject): List<Pair<String, String>> {
+        val out = LinkedHashSet<Pair<String, String>>()
+        val pages = cfg.optJSONArray("pages") ?: return emptyList()
+        for (i in 0 until pages.length()) {
+            val keys = pages.optJSONObject(i)?.optJSONArray("keys") ?: continue
+            for (j in 0 until keys.length()) keys.optJSONObject(j)?.optJSONObject("action")?.takeIf { it.optString("type") == "volume" && it.optString("app").isNotEmpty() }?.let { out.add(program(it)) }
+        }
+        return out.toList()
+    }
+    private fun program(a: JSONObject) = a.optString("app") to a.optString("name")
+    @Volatile private var volumes: Map<Pair<String, String>, KeyState> = emptyMap()
+
+    /** Dónde está el volumen de ese programa, o null si no está sonando (es una tecla normal, y al tocarla lo dice). */
+    fun volume(a: JSONObject): KeyState? = volumes[program(a)]
+
     /** Un mensaje del ordenador. Devuelve si era de estos. */
     @Synchronized fun take(m: JSONObject): Boolean {
         when (m.optString("t")) {
             "stats" -> stats = m
             "output" -> output = m.optString("name")
+            "volumes" -> volumes = m.optJSONArray("apps")?.let { l -> (0 until l.length()).mapNotNull { l.optJSONObject(it) }.associate { a ->
+                val off = a.optBoolean("muted")
+                (a.optString("id") to a.optString("name")) to KeyState(false, if (off) "Silenciado" else null, null, off = off, vol = a.optDouble("vol", 0.0).toFloat().coerceAtLeast(0f))
+            } } ?: emptyMap()
             "media" -> {
                 val id = m.optLong("id")
                 if (id != songId) { songId = id; cover = null }
@@ -54,7 +74,7 @@ object PcData {
         return true
     }
 
-    @Synchronized fun clear() { song = null; cover = null; output = ""; stats = null; songId = 0 }
+    @Synchronized fun clear() { song = null; cover = null; output = ""; stats = null; volumes = emptyMap(); songId = 0 }
 
     /** La carátula, sin leerla más grande de lo que se ve: algunas son enormes. */
     private fun picture(b: ByteArray): Bitmap? = try {

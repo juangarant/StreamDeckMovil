@@ -26,6 +26,7 @@ Qué hace el Stream Deck de Elgato (software 7.x y su plugin de OBS) y cómo lo 
 | Abrir programas y webs | ✅ | Con SDM Escritorio (la app opcional del ordenador) |
 | Perfiles inteligentes (cambian según la app activa) | ✅ | Con SDM Escritorio |
 | Plugins de terceros (Spotify, Discord, Hue…) | ❌ | Necesitan programa en el ordenador; algunos se cubren con atajos/multimedia |
+| Volumen de cada programa (Volume Controller) | ✅ | Tecla «Volumen de un programa», en Windows y Linux con SDM Escritorio. En Mac no: macOS no deja |
 | Diales del Stream Deck + | ✅ | Tecla «Mezclador de volumen»: se arrastra el dedo para el volumen de cada audio de OBS; un toque lo silencia |
 | Qué está sonando, con su carátula | ✅ | Con SDM Escritorio. En Mac, solo Spotify y Música |
 | Procesador, memoria y temperatura | ✅ | Con SDM Escritorio. Windows no da la temperatura |

@@ -53,7 +53,7 @@ jobs:
         with:
           persist-credentials: false
       - if: matrix.navegador == 'chromium'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev && cargo build --release --locked
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pulseaudio pulseaudio-utils && cargo build --release --locked
         working-directory: desktop
       - run: npm install --no-save --ignore-scripts playwright@1.63.0
         working-directory: panel/pruebas/pc

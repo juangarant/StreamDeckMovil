@@ -108,7 +108,7 @@ fun editor(port: Int) {
     var n = 0; var tw = JSONObject(); var turn = 0
     EditorServer(Ctx(d), object : EditorServer.Api {
         override fun config() = cfg; override fun saved() = JSONObject(cfg).optLong("saved"); override fun saveConfig(json: JSONObject): String? { cfg = json.toString(); try { distinto(json)?.let { println("  ✗ PANEL DISTINTO: $it en ${cfg.take(700)}") } } catch (e: Error) { println("  ✗ PANEL DISTINTO: $e ${e.stackTrace.take(6)}") } catch (e: Exception) { println("(rara: $e en ${cfg.take(700)})") }; return null }
-        override fun status() = JSONObject("""{"connected":true,"phone":true,"hid":true,"net":true,"obs":true,"system":"Darwin","detected":"mac","app_version":170,"update":{"latest":170,"state":""},"agent":{"connected":true,"os":"mac","version":"0.1.0","build":14,"copias":true}}""").put("saved", saved()).put("twitch", tw)
+        override fun status() = JSONObject("""{"connected":true,"phone":true,"hid":true,"net":true,"obs":true,"system":"Darwin","detected":"mac","app_version":170,"update":{"latest":170,"state":""},"agent":{"connected":true,"os":"mac","version":"0.1.0","build":14,"copias":true,"volumen":false}}""").put("saved", saved()).put("twitch", tw)
         override fun test(a: JSONObject): String? { println("PRUEBA $a"); return null }
         override fun obs() = JSONObject("""{"scenes":["A"],"inputs":["Mic"],"texts":["Rotulo"],"filters":{}}"""); override fun setCounter(id: String, value: Int) {}
         override fun update(json: JSONObject) {}; override fun wifi() = JSONObject("""{"networks":[],"saved":["x"]}""")
@@ -126,6 +126,7 @@ fun editor(port: Int) {
         override fun pc(what: String): JSONObject {
             if (what == "backups") return JSONObject().put("ok", true).put("copias", org.json.JSONArray((0..5).map { JSONObject().put("name", if (it == 0) "2026-01-02 10-20-30" else "2025-12-0$it 08-00-00").put("size", 12345) }))
             if (what == "outputs") return JSONObject().put("ok", true).put("outputs", org.json.JSONArray(listOf("Altavoces del MacBook Pro", "Cascos", "Tele").mapIndexed { i, n -> JSONObject().put("id", "s$i").put("name", n).put("on", i == 0) }))
+            if (what == "volumes") return JSONObject().put("ok", true).put("volumes", org.json.JSONArray(listOf("spotify" to "Spotify", "eldenring" to "ELDEN RING", "discord" to "Discord").map { JSONObject().put("id", it.first).put("name", it.second).put("vol", 0.5).put("muted", false) }))
             val here = listOf("Calculadora", "Firefox", "Safari").map { JSONObject().put("id", "/Applications/$it.app").put("name", it) }; val same = JSONObject()
             val keys = Local(Ctx(d)).appKeys(JSONObject(cfg)); for (i in 0 until keys.length()) { val id = keys.getJSONObject(i).getString("app"); same.put(id, here.firstOrNull { it.getString("id") == id || it.getString("name") in keys.getJSONObject(i).getString("name") } ?: JSONObject.NULL) }
             return JSONObject().put("apps", org.json.JSONArray(here)).put("same", same)
@@ -431,6 +432,15 @@ fun junto() {
     check((AgentLink.request(JSONObject().put("t", "apps"))?.optJSONArray("apps")?.length() ?: 0) > 0, "lista de aplicaciones")
     AgentLink.setFollow(PcData.wanted(JSONObject("""{"pages":[{"keys":[{"action":{"type":"system","op":"cpu"}},{"action":{"type":"system","op":"lock"}}]}]}"""))); for (i in 0 until 80) { if (PcData.state("cpu") != null) break; Thread.sleep(50) }
     check(PcData.state("cpu")?.icon?.endsWith(" %") == true && PcData.state("song") == null, "la tecla del procesador enseña su uso", PcData.state("cpu")); AgentLink.setFollow(emptySet())
+    // El volumen de un programa: «musica» está sonando en el ordenador (la pone pruebas.sh).
+    val mus = JSONObject("""{"type":"volume","app":"musica","name":"Mi música"}"""); val vcfg = JSONObject("""{"pages":[{"keys":[{"pos":0,"action":$mus},{"pos":1,"action":{"type":"volume","app":"spotify","name":"Spotify"}},{"pos":2,"action":{"type":"volume","app":""}}]}]}"""); val vd = Deck.parse(vcfg.toString())
+    fun pwait(ms: Int = 3000, ok: () -> Boolean): Boolean { repeat(ms / 20) { if (ok()) return true; Thread.sleep(20) }; return ok() }; fun vs() = local.states(vd)["0:0"]
+    fun toca(a: JSONObject): String? { val q = java.util.concurrent.ArrayBlockingQueue<String>(1); local.run(a, vcfg, "down", "0:0") { q.offer(it ?: "") }; return q.poll(8, java.util.concurrent.TimeUnit.SECONDS) }
+    AgentLink.setFollow(emptySet(), PcData.programs(vcfg)); check(PcData.programs(vcfg).size == 2 && pwait { vs()?.vol == 1f } && local.states(vd)["0:1"] == null, "volumen de un programa: la tecla enseña dónde está, y la del que no suena es normal", vs())
+    val tv = System.nanoTime(); for (i in 1..400) local.slide(vcfg, mus, i / 400f * 0.3f); check(pwait { Math.abs((vs()?.vol ?: 0f) - 0.3f) < 0.001f }, "arrastrando deprisa, queda lo último", vs()); println("  · en verse: ${(System.nanoTime() - tv) / 1_000_000} ms")
+    val e1 = toca(mus); check(e1 == "" && pwait { vs()?.off == true && vs()?.label == "Silenciado" }, "un toque lo silencia", vs()); toca(mus); check(pwait { vs()?.off == false && Math.abs(vs()!!.vol - 0.3f) < 0.001f }, "y otro lo devuelve donde estaba", vs())
+    val e2 = toca(JSONObject("""{"type":"volume","app":"spotify","name":"Spotify"}""")); val e3 = toca(JSONObject("""{"type":"volume","app":""}""")); check("«Spotify» no está sonando" in e2.orEmpty() && "elígelo" in e3.orEmpty(), "si no está sonando, o no se ha elegido, lo dice", listOf(e2, e3))
+    AgentLink.setFollow(emptySet()); check(Local.logic(JSONObject("""{"type":"volume","doble":{}}""")) == 0, "y no tiene doble toque, como el mezclador")
     // Copias de seguridad: una al conectar, otra al cambiar algo (ninguna si no ha cambiado nada) y se leen enteras, aunque sean grandes.
     fun copies() = AgentLink.request(JSONObject().put("t", "backups"))?.optJSONArray("copias")?.let { l -> (0 until l.length()).map { l.getJSONObject(it).getString("name") } } ?: emptyList()
     val one = copies(); Thread.sleep(1100); AgentLink.backup(); Thread.sleep(700); val idem = copies(); cfg.put("fotos", JSONObject().put("f", "data:image/png;base64," + "A".repeat(1_400_000))); Thread.sleep(400); AgentLink.backup(); Thread.sleep(1500); val two = copies()

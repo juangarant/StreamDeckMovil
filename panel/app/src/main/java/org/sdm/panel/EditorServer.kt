@@ -186,6 +186,7 @@ class EditorServer(private val ctx: Context, private val api: Api) {
             }
             method == "GET" && path == "/api/pc/apps" -> reply(sock, 200, api.pc("apps").toString().toByteArray())
             method == "GET" && path == "/api/pc/outputs" -> reply(sock, 200, api.pc("outputs").toString().toByteArray())
+            method == "GET" && path == "/api/pc/volumes" -> reply(sock, 200, api.pc("volumes").toString().toByteArray())
             method == "GET" && path == "/api/pc/recent" -> reply(sock, 200, api.pc("recent").toString().toByteArray())
             method == "GET" && path == "/api/pc/copias" -> reply(sock, 200, api.pc("backups").toString().toByteArray())
             method == "GET" && path == "/api/pc/copia" -> reply(sock, 200, api.backup(query(req[1], "n")).toString().toByteArray())

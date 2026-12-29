@@ -111,6 +111,7 @@ Un fondo es una foto, `{"foto": "una", "velo": 0.25, "b": "#173047"}`, con su no
 | `app` | `app`, `name`, `en` | Abre una aplicación ▲. Vale para cualquier ordenador: se busca la equivalente. `en`: otra elegida a mano para un sistema, `{"mac": {"app": "…", "name": "…"}}` |
 | `url` | `url` | Abre una web `http(s)` ▲ |
 | `system` | `op`, `path`, `outs` | `lock` bloquea el ordenador · `mic` silencia el micrófono ▲ · `folder` abre la carpeta `path` ▲ · `output` pasa a la siguiente salida de sonido de `outs` (`[{"id", "name"}]`; sin ella, de todas) ▲ · `song` enseña lo que suena y lo pausa ▲ · `cpu`, `mem` y `temp` enseñan cómo va el ordenador ▲ |
+| `volume` | `app`, `name` | El volumen de un solo programa ▲ (Windows y Linux; macOS no deja): se arrastra el dedo, y un toque silencia. Si no está sonando, lo dice |
 | `twitch` | `op`, `seconds` | `clip`, `marker` o `ad` (de `seconds`: 30, 60, 90, 120 o 180). La cuenta se conecta en Ajustes → Twitch y se guarda aparte, no aquí |
 | `twitch` | `op`: `title` | Cambia `title` y la categoría (`game`, su número en Twitch, y `name`). Lo que falte no se toca |
 | `twitch` | `op`: `poll` o `prediction` | Encuesta o predicción: `title`, `choices` (2–5 o 2–10) y `seconds`. Con una en marcha, la tecla la enseña para terminarla |

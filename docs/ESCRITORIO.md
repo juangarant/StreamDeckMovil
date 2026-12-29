@@ -7,7 +7,7 @@ El móvil funciona solo, sin instalar nada. **SDM Escritorio** añade lo que el 
 - **Sonidos por tus auriculares** (la salida de audio por defecto), como la Soundboard de Elgato. Sin la app, suenan por OBS.
 - **Perfiles automáticos**: una página se muestra sola cuando tienes delante una app (un juego, Photoshop…).
 - **Micrófono del ordenador**: silenciar/activar con una tecla.
-
+- **Volumen de cada programa** (Windows y Linux): bajar el juego sin tocar la música, arrastrando el dedo por su tecla. macOS no deja.
 - **OBS aunque el firewall no deje**: si el móvil no llega a OBS, la app le lleva la conexión por dentro del ordenador.
 
 Consume muy poco: unos pocos MB, tanto en disco como en memoria, y 0 % de CPU en reposo (sin ventana ni motor web; Windows y macOS avisan
