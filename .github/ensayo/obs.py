@@ -60,25 +60,21 @@ w = until(link, 60); time.sleep(6); photo("obs")
 print("versión", {k: v for k, v in w.ask("GetVersion").items() if k in ("obsVersion", "obsWebSocketVersion", "platformDescription")}); print("clases", w.ask("GetInputKindList")); print("tiene", w.ask("GetInputList"), w.ask("GetSpecialInputs"))
 scene = w.ask("GetCurrentProgramScene")["currentProgramSceneName"]
 def make(name, kind="sck_audio_capture", **st): r = w.ask("CreateInput", sceneName=scene, inputName=name, inputKind=kind, inputSettings=st, sceneItemEnabled=True); print("crea", name, r, flush=True)
-def ins(n, st, **k): return w.ask("SetInputSettings", inputName=n, inputSettings=st, overlay=True)
-make("M", type=1, application=A); make("J", type=1, application=B); show(w, "dos fuentes, nadie bajado", 3)
-m = Movil(); until(lambda: A in m.now() and B in m.now())
-m.volume(A, 0.5); show(w, "SDM baja la música"); m.mute(A); show(w, "SDM silencia la música"); m.mute(A)
-w.ask("SetInputVolume", inputName="M", inputVolumeMul=0.3); show(w, "bajada en los dos (0.25 y 0.3)"); w.ask("SetInputVolume", inputName="M", inputVolumeMul=1)
-make("todo", type=0); show(w, "con todo el escritorio y la música bajada"); w.ask("SetInputMute", inputName="todo", inputMuted=True); show(w, "todo, silenciado")
-lost = 0
-for k in range(12):
-    m.volume(A, 0.5 if k % 2 else 1); time.sleep(1.2); n = w.now(); lost += n["M"][1] < 0.9 or n["J"][1] < 0.9
-print("RESUMEN subiendo y bajando 12 veces, se pierde", lost); show(w, "después")
-sh("pkill", "-f", "tono 440"); show(w, "música cerrada", 3); musica(); show(w, "música abierta otra vez", 5)
-print(w.ask("PressInputPropertiesButton", inputName="M", propertyName="reactivate_capture")); show(w, "tras «Reiniciar captura»", 2)
-sh("pkill", "-f", "tono 440"); time.sleep(2); musica(); time.sleep(3); print(ins("M", {"application": "org.nadie"})); time.sleep(0.5); ins("M", {"application": A}); show(w, "tras cambiar el programa y devolverlo", 2)
-sh("pkill", "-f", "tono 440"); time.sleep(2); musica(); time.sleep(3); ins("M", {"application": A}); show(w, "tras ponerle los mismos ajustes", 2)
-ins("M", {"application": "org.nadie"}); time.sleep(1); ins("M", {"application": A}); show(w, "y cambiándolos", 2)
-r = w.ask("RemoveInput", inputName="M"); time.sleep(0.5); make("M", type=1, application=A); show(w, "quitada y hecha otra vez", 2)
-sh("pkill", "-f", "tono 1000"); time.sleep(1); make("J2", type=1, application=B); time.sleep(2); juego(); show(w, "J2 estaba antes que el juego", 5); print(w.ask("PressInputPropertiesButton", inputName="J2", propertyName="reactivate_capture")); show(w, "J2 tras «Reiniciar captura»", 2)
-ins("J2", {"application": "org.nadie"}); time.sleep(0.5); ins("J2", {"application": B}); show(w, "J2 cambiando y devolviendo", 2); show(w, "a los 10 s", 10)
-# Minúsculas: SDM guarda así los nombres.
-make("m", type=1, application="ORG.SDM.PRUEBA.MUSICA"); show(w, "con otras mayúsculas", 3)
-print("escena", w.ask("CreateScene", sceneName="Otra"), w.ask("CreateSceneItem", sceneName="Otra", sourceName="M"), w.ask("SetCurrentProgramScene", sceneName="Otra")); show(w, "en otra escena, solo M", 2)
+def ins(n, st): return w.ask("SetInputSettings", inputName=n, inputSettings=st, overlay=True)
+make("M", type=1, application=A); make("J", type=1, application=B); show(w, "dos fuentes", 3)
+item = w.ask("GetSceneItemId", sceneName=scene, sourceName="M")["sceneItemId"]
+def seen(on): w.ask("SetSceneItemEnabled", sceneName=scene, sceneItemId=item, sceneItemEnabled=on)
+def otra(v): ins("M", {"application": "org.nadie"}); time.sleep(v); ins("M", {"application": A})
+def tipo(v): ins("M", {"type": 0}); time.sleep(v); ins("M", {"type": 1})
+def dos(): ins("M", {"application": "org.nadie"}); time.sleep(0.5); ins("M", {"application": "org.nadie2"}); time.sleep(0.5); ins("M", {"application": A})
+def ajena(): ins("M", {"application": B}); time.sleep(0.5); ins("M", {"application": A})
+ways = {"nada": lambda: 0, "apagar y encender": lambda: (seen(False), time.sleep(0.5), seen(True)), "otro programa 0": lambda: otra(0), "otro programa 3 s": lambda: otra(3), "dos veces otro": dos, "uno que existe": ajena, "tipo 0": lambda: tipo(0), "tipo 0,5": lambda: tipo(0.5), "marca": lambda: ins("M", {"sdm": 5})}
+res = {}
+for vuelta in range(3):
+    for n, f in ways.items():
+        sh("pkill", "-f", "tono 440"); until(lambda: w.now().get("M", [0, 9])[1] < 0.1, 3); time.sleep(0.7); musica(); until(lambda: (heard() or [0])[0] > 0.9, 8); time.sleep(2); a = w.now()["M"][1]; f(); t = time.time(); b = until(lambda: w.now()["M"][1] > 0.9, 4); t = time.time() - t; time.sleep(1)
+        res.setdefault(n, []).append(f"{a}→{w.now()['M'][1]} en {t:.1f}" ); print(n, res[n][-1], "J", w.now()["J"], flush=True)
+        if w.now()["M"][1] < 0.9: w.ask("RemoveInput", inputName="M"); time.sleep(0.5); make("M", type=1, application=A); time.sleep(1.5); item = w.ask("GetSceneItemId", sceneName=scene, sourceName="M")["sceneItemId"]; print("  rehecha:", w.now()["M"])
+for n, l in res.items(): print("RESUMEN", n, l)
+print(w.ask("GetInputSettings", inputName="M"))
 photo("fin"); logs = sorted((HOME / "logs").glob("*")); print(logs[-1].read_text()[-6000:] if logs else "sin registro"); print("FIN DEL ENSAYO", flush=True); os._exit(0)
