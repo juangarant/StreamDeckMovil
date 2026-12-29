@@ -1,7 +1,7 @@
 name: Ensayo del volumen en Mac
 on:
   push:
-    paths: [.github/workflows/ensayo-mac.yml]
+    paths: [.github/workflows/ensayo-mac.yml, ".github/ensayo/**"]
 permissions:
   contents: read
 jobs:
@@ -17,10 +17,4 @@ jobs:
           cd desktop; A=/Applications/SDM.app/Contents; mkdir -p $A/MacOS $A/Helpers; sed s/COMPILACION/900/ mac/Info.plist > $A/Info.plist
           for f in MacOS/sdm-escritorio Helpers/SDM; do cp target/aarch64-apple-darwin/release/sdm-escritorio $A/$f; done
           codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - $A/Helpers/SDM; codesign --force --options runtime -s - /Applications/SDM.app
-          sudo ifconfig lo0 alias 127.0.0.2; cd ..; python3 desktop/pruebas/volumen_mac.py /Applications/SDM.app
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: aviso
-          path: aviso.png
-          if-no-files-found: ignore
+          sudo ifconfig lo0 alias 127.0.0.2; cd ..; python3 .github/ensayo/volumen_mac.py /Applications/SDM.app

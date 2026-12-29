@@ -21,7 +21,7 @@ print(sh(str(tmp / "sonido"), "salida", "BlackHole").stdout)
 def app(name, *args):
     b = tmp / (name + ".app"); (b / "Contents/MacOS").mkdir(parents=True, exist_ok=True); shutil.copy(tmp / "sonido", b / "Contents/MacOS/sonido")
     (b / "Contents/Info.plist").write_text(f'<plist version="1.0"><dict><key>CFBundleName</key><string>{name}</string><key>CFBundleIdentifier</key><string>org.sdm.prueba.{name.lower()}</string><key>CFBundleExecutable</key><string>sonido</string><key>CFBundlePackageType</key><string>APPL</string><key>NSMicrophoneUsageDescription</key><string>x</string></dict></plist>')
-    sh("codesign", "--force", "-s", "-", str(b)); return lambda: print("  · abre", name, sh("open", "-n", str(b), "--args", *args).stderr, flush=True)
+    sh("codesign", "--force", "-s", "-", str(b)); return lambda: print("  · abre", name, sh("open", "-n", "--stdout", str(tmp / (name + ".txt")), "--stderr", str(tmp / (name + ".txt")), str(b), "--args", *args).stderr, flush=True)
 def permit(service, client):
     now = int(time.time()); q = f"INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier,flags,last_modified) VALUES ('{service}','{client}',0,2,4,1,'UNUSED',0,{now});"
     for db in (str(Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"), "/Library/Application Support/com.apple.TCC/TCC.db"): print("  · permiso", service, client, sh("sudo", "sqlite3", db, q).stderr or "puesto")
@@ -35,6 +35,12 @@ def heard():
 near = lambda a, b, d=0.05: abs(a - b) < d
 def sounds(a, b, limit=5): return until(lambda: (h := heard()) and near(h[0], a) and near(h[1], b) and h, limit)
 check(sounds(1, 1, 15), "se oyen los dos, enteros", heard())
+print(sh(str(tmp / "sonido"), "procesos").stdout, sh("bash", "-c", f"cat {tmp}/*.txt; ps -Ao pid,ppid,args | grep sonido; ls -t ~/Library/Logs/DiagnosticReports | head").stdout, flush=True)
+if bad:
+    sh("screencapture", "-x", "aviso.png"); sh("sips", "-Z", "1000", "-s", "format", "jpeg", "-s", "formatOptions", "40", "aviso.png", "--out", "aviso.jpg"); import base64; b = base64.b64encode(open("aviso.jpg", "rb").read()).decode(); print("FOTO", len(b)); [print("F:" + b[i:i + 900]) for i in range(0, len(b), 900)]
+    for f in sorted((Path.home() / "Library/Logs/DiagnosticReports").glob("sonido*"))[-1:]: print(f.read_text()[:3500])
+    for n in ("sonido",): sh("pkill", "-x", n)
+    sys.exit(1)
 
 srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(("127.0.0.2", 7881)); srv.listen(2); srv.settimeout(25)
 class Movil:
