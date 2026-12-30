@@ -1,4 +1,4 @@
-//! Los programas con sonido que están abiertos, aunque todavía no suene nada en ellos.
+//! Los programas con sonido que están abiertos, aunque todavía no suene nada en ellos, y cómo tienen el volumen.
 //!
 //! El sistema solo cuenta los que ya han abierto el sonido (mixer.rs). Aquí se añaden los demás que se sabe que suenan: los que
 //! ya lo han hecho alguna vez en este ordenador (se apuntan) y, sin esperar a eso, los navegadores, la música, las llamadas…

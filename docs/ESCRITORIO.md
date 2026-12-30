@@ -9,7 +9,7 @@ El móvil funciona solo, sin instalar nada. **SDM Escritorio** añade lo que el 
 - **Micrófono del ordenador**: silenciar/activar con una tecla.
 - **Volumen de cada programa**: bajar el juego sin tocar la música, arrastrando el dedo por su tecla. También hay una página que se
   llena sola con los programas con sonido que estén abiertos, suenen o no: salen al abrirlos y se van al cerrarlos.
-  Uno poco conocido sale cuando suena por primera vez, y desde entonces siempre que esté abierto. (En Mac, desde macOS 14.2: mira «Mac: el volumen de cada programa».)
+  Uno poco conocido sale cuando suena por primera vez, y desde entonces siempre que esté abierto. El volumen que se ve es el que tiene guardado el sistema: con el que volverá a sonar. (En Mac, desde macOS 14.2: mira «Mac: el volumen de cada programa».)
 - **El icono de cada programa**, el mismo que tiene en el ordenador, en sus teclas y en las listas del editor.
 - **OBS aunque el firewall no deje**: si el móvil no llega a OBS, la app le lleva la conexión por dentro del ordenador.
 
