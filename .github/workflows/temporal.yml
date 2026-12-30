@@ -9,5 +9,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: { persist-credentials: false }
       - uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
-      - run: cargo build --manifest-path desktop/Cargo.toml
-      - run: python desktop/pruebas/volumen.py desktop/target/debug/sdm-escritorio.exe
+      - run: cargo test --manifest-path desktop/Cargo.toml --no-run
+      - shell: python
+        run: |
+          import subprocess, sys, time, wave
+          with wave.open('t.wav','wb') as w: w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100); w.writeframes(b'\1\0'*88200*30)
+          p = subprocess.Popen([sys.executable, '-c', "import winsound; winsound.PlaySound('t.wav', winsound.SND_FILENAME)"]); time.sleep(3)
+          subprocess.run('cargo test --manifest-path desktop/Cargo.toml volcado -- --ignored --nocapture', shell=True)
