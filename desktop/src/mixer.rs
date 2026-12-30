@@ -49,6 +49,8 @@ pub struct App {
     pub open: bool,
     /// Abierto, pero sin haber abierto el sonido todavía (open.rs).
     pub idle: bool,
+    /// Dónde guarda el sistema su volumen para la próxima vez: en Linux, con qué nombre; en Windows, en qué salida.
+    pub kept: String,
 }
 
 /// Uno de los sonidos abiertos de un programa. `T` es con lo que se maneja en cada sistema.
@@ -121,9 +123,12 @@ fn look() -> Result<(Vec<App>, Vec<Stream<os::Handle>>), String> {
     }
     let mut apps = group(all.iter().map(|s| s.app.clone()));
     #[cfg(target_os = "macos")]
-    crate::open::add(&mut apps, |id| Some(os::now(id)));
+    crate::open::add(&mut apps, |id, _, _| Some(os::now(id)));
     #[cfg(not(target_os = "macos"))]
-    crate::open::add(&mut apps, |_| None);
+    {
+        let saved = std::cell::OnceCell::new();
+        crate::open::add(&mut apps, |id, name, kept| os::now(saved.get_or_init(os::saved), id, name, kept));
+    }
     Ok((apps, all))
 }
 
@@ -229,7 +234,7 @@ pub fn change(id: &str, name: &str, to: Change) -> Result<Value, String> {
 mod os {
     use super::{App, Stream};
     use windows::core::Interface;
-    use windows::Win32::Media::Audio::{eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE};
+    use windows::Win32::Media::Audio::{eMultimedia, eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IDeviceTopology, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE};
     use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 
     /// Mantiene COM en marcha mientras se usa lo que hay dentro: se suelta primero el volumen y después COM.
@@ -244,10 +249,13 @@ mod os {
             let c = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
             for d in 0..c.GetCount()? {
                 // Una salida que falla no quita las demás.
-                let Ok(m) = c.Item(d).and_then(|d| d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)) else { continue };
+                let Ok(d) = c.Item(d) else { continue };
+                let Ok(m) = d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
+                let out_at = wire(&d);
                 let Ok(l) = m.GetSessionEnumerator() else { continue };
                 for i in 0..l.GetCount().unwrap_or(0) {
-                    if let Ok(Some(s)) = l.GetSession(i).and_then(|s| read(&s.cast()?)) {
+                    if let Ok(Some(mut s)) = l.GetSession(i).and_then(|s| read(&s.cast()?)) {
+                        s.app.kept = out_at.clone();
                         out.push(s);
                     }
                 }
@@ -277,8 +285,79 @@ mod os {
             (id, title(&path).unwrap_or(stem))
         };
         let v: ISimpleAudioVolume = s.cast()?;
-        let app = App { id, name, vol: v.GetMasterVolume()?, muted: v.GetMute()?.as_bool(), origin: None, open: false, idle: false };
+        let app = App { id, name, vol: v.GetMasterVolume()?, muted: v.GetMute()?.as_bool(), origin: None, open: false, idle: false, kept: String::new() };
         Ok(Some(Stream { app, handle: Handle(v, crate::system::Com::new()) }))
+    }
+
+    /// Cómo llama Windows a una salida donde guarda los volúmenes («{2}.\\?\…»): no es su nombre de siempre.
+    unsafe fn wire(d: &IMMDevice) -> String {
+        static SEEN: std::sync::Mutex<std::collections::BTreeMap<String, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+        let text = |p: windows::core::PWSTR| {
+            let t = p.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(p.0 as *const _));
+            t
+        };
+        let Ok(id) = d.GetId().map(text) else { return String::new() };
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(w) = seen.get(&id) {
+            return w.clone();
+        }
+        let w = d.Activate::<IDeviceTopology>(CLSCTX_ALL, None).and_then(|t| t.GetConnector(0)).and_then(|c| c.GetDeviceIdConnectedTo()).map(text).unwrap_or_default();
+        seen.insert(id, w.clone());
+        w
+    }
+
+    /// Cómo dejó Windows el volumen de cada programa en cada salida, y si estaba silenciado: así volverá a sonar.
+    pub struct Saved {
+        /// Salida, programa, volumen y silencio.
+        all: Vec<(String, String, f32, bool)>,
+        /// La salida puesta ahora.
+        main: String,
+    }
+
+    pub fn saved() -> Saved {
+        use windows::core::{w, HSTRING, PWSTR};
+        use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_ANY, RRF_RT_REG_SZ};
+        let _com = crate::system::Com::new();
+        let mut out = Saved { all: Vec::new(), main: String::new() };
+        unsafe {
+            let main = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL).and_then(|e| e.GetDefaultAudioEndpoint(eRender, eMultimedia));
+            out.main = main.map(|d| wire(&d)).unwrap_or_default();
+            let mut store = HKEY::default();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Internet Explorer\\LowRegistry\\Audio\\PolicyConfig\\PropertyStore"), None, KEY_READ, &mut store).is_err() {
+                return out;
+            }
+            for i in 0.. {
+                let (mut name, mut n) = ([0u16; 256], 256u32);
+                if RegEnumKeyExW(store, i, Some(PWSTR(name.as_mut_ptr())), &mut n, None, None, None, None).is_err() {
+                    break;
+                }
+                let name = String::from_utf16_lossy(&name[..n as usize]);
+                let (mut text, mut size) = ([0u16; 1024], 2048u32);
+                if RegGetValueW(store, &HSTRING::from(&name), None, RRF_RT_REG_SZ, None, Some(text.as_mut_ptr() as _), Some(&mut size)).is_err() {
+                    continue;
+                }
+                let whole = String::from_utf16_lossy(&text[..(size as usize / 2).saturating_sub(1)]);
+                let Some((at, stem)) = whole.split_once('|').map(|w| w.0).zip(super::session_path(&whole).map(|p| crate::active::stem(&p).to_lowercase())) else { continue };
+                let inside = HSTRING::from(format!("{name}\\{{219ED5A0-9CBF-4F3A-B927-37C9E5C5F14F}}"));
+                let blob = |k: windows::core::PCWSTR| {
+                    let (mut b, mut size) = ([0u8; 64], 64u32);
+                    RegGetValueW(store, &inside, k, RRF_RT_ANY, None, Some(b.as_mut_ptr() as _), Some(&mut size)).is_ok().then(|| b[..size as usize].to_vec())
+                };
+                // El que nunca se ha tocado no lleva nada dentro: está entero.
+                let vol = blob(w!("3")).and_then(|b| super::kept_volume(&b)).unwrap_or(1.0);
+                let muted = blob(w!("5")).is_some_and(|b| super::kept_mute(&b));
+                out.all.push((at.to_string(), stem, vol, muted));
+            }
+            let _ = RegCloseKey(store);
+        }
+        out
+    }
+
+    /// El de uno que no suena: en la salida donde se le oyó o, si no, en la que está puesta.
+    pub fn now(s: &Saved, id: &str, _name: &str, kept: &str) -> Option<(f32, bool)> {
+        let at = if kept.is_empty() { &s.main } else { kept };
+        s.all.iter().find(|a| a.1 == id && !at.is_empty() && a.0.eq_ignore_ascii_case(at)).map(|a| (a.2, a.3))
     }
 
     /// El archivo de cada programa que ha sonado o ha estado delante, para su icono.
@@ -353,6 +432,17 @@ fn session_path(id: &str) -> Option<String> {
     p.to_ascii_lowercase().ends_with(".exe").then(|| p.to_string())
 }
 
+/// El volumen y el silencio como los guarda Windows en el registro: el tipo del dato (4: decimal; 11: sí o no) y, en el octavo, el dato.
+#[cfg(any(windows, test))]
+fn kept_volume(b: &[u8]) -> Option<f32> {
+    let v = f32::from_le_bytes(b.get(8..12)?.try_into().ok()?);
+    (b.starts_with(&[4, 0]) && (0.0..=1.0).contains(&v)).then_some(v)
+}
+#[cfg(any(windows, test))]
+fn kept_mute(b: &[u8]) -> bool {
+    b.starts_with(&[11, 0]) && b.get(8..10).is_some_and(|b| b != [0, 0])
+}
+
 // ---------------------------------------------------------------- Mac
 
 #[cfg(target_os = "macos")]
@@ -378,6 +468,57 @@ mod os {
         bin.is_empty() || bin == "java" || bin == "electron" || ["wine", "python", "pw-", "gst-", "gjs", "node"].iter().any(|p| bin.starts_with(p))
     }
 
+    fn inside(name: &str) -> Option<&str> {
+        ["ALSA plug-in [", "PipeWire ALSA ["].iter().find_map(|p| name.strip_prefix(p)?.strip_suffix(']'))
+    }
+
+    /// Cómo dejó el sistema el volumen de cada programa, y si estaba silenciado: así volverá a sonar. Lo guarda WirePlumber
+    /// (Ubuntu) en un archivo, un segundo después de cada cambio: «Output/Audio:application.name:Firefox={…}».
+    pub type Saved = Vec<(String, f32, bool)>;
+    pub fn saved() -> Saved {
+        let home = std::env::var_os("XDG_STATE_HOME").filter(|d| !d.is_empty()).map(std::path::PathBuf::from).or_else(|| Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".local/state")));
+        let Some(dir) = home.map(|h| h.join("wireplumber")) else { return Vec::new() };
+        // El segundo es el de las versiones 0.4 (Ubuntu 24.04). Si están los dos, es que se actualizó.
+        std::fs::read_to_string(dir.join("stream-properties")).map(|t| read_saved(&t)).or_else(|_| std::fs::read_to_string(dir.join("restore-stream")).map(|t| read_saved(&t))).unwrap_or_default()
+    }
+
+    pub(super) fn read_saved(t: &str) -> Saved {
+        let mut out: std::collections::BTreeMap<String, (Option<f32>, bool)> = Default::default();
+        for l in t.lines() {
+            let Some((key, value)) = l.strip_prefix("Output/Audio:").and_then(|l| l.split_once('=')) else { continue };
+            // Las letras que no caben en ese archivo: «\s» es un espacio, «\o» un corchete…
+            let mut plain = String::new();
+            let mut c = key.chars();
+            while let Some(x) = c.next() {
+                plain.push(if x != '\\' { x } else { match c.next() { Some('s') => ' ', Some('o') => '[', Some('c') => ']', Some('e') => '=', x => x.unwrap_or('\\') } });
+            }
+            let top = |l: &mut dyn Iterator<Item = f32>| l.reduce(f32::max);
+            if value.starts_with('{') {
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(value) else { continue };
+                let vol = v["channelVolumes"].as_array().and_then(|l| top(&mut l.iter().filter_map(|x| Some(x.as_f64()? as f32))));
+                out.insert(plain, (vol, v["mute"] == true));
+            } else if let Some(k) = plain.strip_suffix(":channelVolumes") {
+                out.entry(k.into()).or_default().0 = top(&mut value.split(';').filter_map(|x| x.trim().parse().ok()));
+            } else if let Some(k) = plain.strip_suffix(":mute") {
+                out.entry(k.into()).or_default().1 = value.trim() == "true";
+            }
+        }
+        // Lo que se guarda es la fuerza del sonido; lo que se enseña, su raíz cúbica.
+        out.into_iter().filter_map(|(k, (v, m))| Some((k, (v?.max(0.0).cbrt() * 100.0).round() / 100.0, m))).collect()
+    }
+
+    /// El de uno que no suena. Si aún no se le ha oído (`kept` vacío), se le busca por su nombre.
+    pub fn now(all: &Saved, id: &str, name: &str, kept: &str) -> Option<(f32, bool)> {
+        if !kept.is_empty() {
+            return all.iter().find(|s| s.0 == kept).map(|s| (s.1, s.2));
+        }
+        let apps: Vec<App> = all.iter().filter_map(|s| {
+            let n = s.0.strip_prefix("application.name:").map(|n| inside(n).unwrap_or(n)).or_else(|| s.0.strip_prefix("application.id:"))?;
+            Some(App { id: n.to_lowercase(), name: n.into(), vol: s.1, muted: s.2, origin: None, open: false, idle: false, kept: String::new() })
+        }).collect();
+        super::pick(&apps, id, name).map(|a| (a.vol, a.muted))
+    }
+
     pub(super) fn parse(all: &[Val], me: u32) -> Vec<Stream<Handle>> {
         let one = |s: &[Val]| {
             let (Val::Vol(vols), Val::Props(props)) = (&s[7], &s[13]) else { return None };
@@ -385,24 +526,30 @@ mod os {
             if prop("application.process.id") == me.to_string() {
                 return None;
             }
-            let bin = prop("application.process.binary");
+            // Así lo apunta WirePlumber: con lo primero que diga de esto.
+            let kept = ["media.role", "application.id", "application.name", "media.name", "node.name"].iter().find_map(|k| Some(format!("{k}:{}", props.get(*k)?))).unwrap_or_default();
+            let mut bin = prop("application.process.binary");
             let mut name = prop("application.name");
             // Los avisos y pitidos del escritorio (los toca «libcanberra»): duran un instante y no son de ningún programa.
             if prop("media.role") == "event" || [&bin, &name].iter().any(|t| t.to_lowercase().contains("canberra")) || crate::open::desktop(&bin.to_lowercase()) {
                 return None;
             }
-            // «ALSA plug-in [mpv]», y lo que dicen los programas que usan el sonido de Chrome por dentro, como Discord.
-            if let Some(n) = name.strip_prefix("ALSA plug-in [").and_then(|n| n.strip_suffix(']')) {
+            // «ALSA plug-in [mpv]» o «PipeWire ALSA [mpv]» (este no dice ni el proceso ni el archivo: solo queda el nombre),
+            // y lo que dicen los programas que usan el sonido de Chrome por dentro, como Discord.
+            if let Some(n) = inside(&name) {
                 name = n.to_string();
+                if bin.is_empty() {
+                    bin = name.clone();
+                }
             } else if (name.is_empty() || name.starts_with("WEBRTC") || name == "Chromium") && !vague(&bin.to_lowercase()) {
                 name = bin.clone();
             }
             let id = if vague(&bin.to_lowercase()) { name.to_lowercase() } else { bin.to_lowercase() };
-            if id.is_empty() {
-                return None; // no es de ningún programa (un cable virtual entre salidas)
+            if id.is_empty() || id.starts_with("sdm-escritorio") {
+                return None; // no es de ningún programa (un cable virtual entre salidas), o son los sonidos de SDM
             }
             let vol = (vols.iter().copied().max()? as f32 / pulse::FULL * 100.0).round() / 100.0;
-            Some(Stream { app: App { id, name, vol, muted: s[12].flag(), origin: None, open: false, idle: false }, handle: (s[0].num(), vols.clone()) })
+            Some(Stream { app: App { id, name, vol, muted: s[12].flag(), origin: None, open: false, idle: false, kept }, handle: (s[0].num(), vols.clone()) })
         };
         all.chunks_exact(pulse::STREAM).filter_map(one).collect()
     }
@@ -426,7 +573,7 @@ mod tests {
     use super::*;
 
     fn app(id: &str, name: &str, vol: f32, muted: bool) -> App {
-        App { id: id.into(), name: name.into(), vol, muted, origin: None, open: false, idle: false }
+        App { id: id.into(), name: name.into(), vol, muted, origin: None, open: false, idle: false, kept: String::new() }
     }
 
     #[test]
@@ -474,11 +621,36 @@ mod tests {
             v[13] = Val::Props([("application.name", name), ("application.process.binary", bin), ("application.process.id", &i.to_string())].map(|(k, t)| (k.to_string(), t.to_string())).into());
             v
         };
-        let t = [s(1, "Firefox", "firefox", 0.4, 0.5), s(2, "WEBRTC VoiceEngine", "Discord", 1.0, 1.0), s(3, "Hades.exe", "wine64-preloader", 0.0, 0.0), s(4, "ALSA plug-in [mpv]", "mpv", 1.2, 1.2), s(5, "SDM", "sdm-escritorio", 0.01, 0.01), s(6, "", "", 0.09, 0.09)].concat();
+        let t = [s(1, "Firefox", "firefox", 0.4, 0.5), s(2, "WEBRTC VoiceEngine", "Discord", 1.0, 1.0), s(3, "Hades.exe", "wine64-preloader", 0.0, 0.0), s(4, "ALSA plug-in [mpv]", "mpv", 1.2, 1.2), s(5, "SDM", "sdm-escritorio", 0.01, 0.01), s(6, "", "", 0.09, 0.09), s(7, "PipeWire ALSA [sdm-escritorio]", "", 1.0, 1.0), s(8, "PipeWire ALSA [Juego]", "", 1.0, 1.0)].concat();
         let l: Vec<App> = os::parse(&t, 5).into_iter().map(|s| s.app).collect();
-        assert_eq!(l, [app("firefox", "Firefox", 0.5, false), app("discord", "Discord", 1.0, false), app("hades.exe", "Hades.exe", 0.0, false), app("mpv", "mpv", 1.2, false)]);
+        assert_eq!(os::parse(&t, 5)[0].app.kept, "application.name:Firefox");
+        let l: Vec<App> = l.into_iter().map(|a| App { kept: String::new(), ..a }).collect();
+        assert_eq!(l, [app("firefox", "Firefox", 0.5, false), app("discord", "Discord", 1.0, false), app("hades.exe", "Hades.exe", 0.0, false), app("mpv", "mpv", 1.2, false), app("juego", "Juego", 1.0, false)]);
         assert!(os::parse(&[], 0).is_empty() && os::parse(&t[..5], 0).is_empty() && os::parse(&vec![Val::Other; 28], 0).is_empty());
         assert_eq!(os::scale(&[32768, 65536], 0.5), [16384, 32768]); // un lado más bajo que el otro: sigue igual
         assert_eq!(os::scale(&[0, 0], 1.0), [65536, 65536]);
+    }
+
+    /// Copiado del registro de un Windows, con un programa al 37 % y silenciado.
+    #[test]
+    fn registro_de_windows() {
+        assert_eq!(kept_volume(b"\x04\x00\x00\x00\x00\x00\x00\x00\xa4p\xbd>\x00\x00\x00\x00"), Some(0.37));
+        assert!(kept_mute(b"\x0b\x00\x00\x00\x00\x00\x00\x00\xff\xff\x00\x00") && !kept_mute(b"\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"));
+        assert!(kept_volume(b"\x04\x00").is_none() && kept_volume(b"\x04 \x00\x00\x00\x00\x00\x00\x18\x00\x00\x00").is_none() && !kept_mute(b""));
+        assert_eq!(session_path(r"{2}.\\?\root#media#{6994}\topo/00010001|\Device\HarddiskVolume3\Python\python.exe%b{0}").as_deref(), Some(r"\Device\HarddiskVolume3\Python\python.exe"));
+    }
+
+    /// Lo que guardan de verdad WirePlumber 0.5 (Ubuntu 26.04) y 0.4 (24.04).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn guardado() {
+        let s = os::read_saved("[stream-properties]\nAudio/Sink:node.name:nada={\"mute\":false, \"channelVolumes\":[1.000000]}\nOutput/Audio:application.name:Firefox={\"volume\":1.000000, \"channelMap\":[\"FL\", \"FR\"], \"mute\":true, \"channelVolumes\":[0.063997, 0.01]}\nOutput/Audio:application.name:Google\\sChrome={\"mute\":false, \"channelVolumes\":[0.125]}\nOutput/Audio:application.name:WEBRTC\\sVoiceEngine={\"mute\":false, \"channelVolumes\":[0.027]}\n");
+        assert_eq!(os::now(&s, "firefox", "Firefox", ""), Some((0.4, true)));
+        assert_eq!(os::now(&s, "chrome", "Google Chrome", ""), Some((0.5, false)));
+        assert_eq!(os::now(&s, "discord", "Discord", ""), None);
+        assert_eq!(os::now(&s, "discord", "Discord", "application.name:WEBRTC VoiceEngine"), Some((0.3, false)));
+        let s = os::read_saved("[restore-stream]\nOutput/Audio:application.name:PipeWire\\sALSA\\s\\ojuego\\c:channelVolumes=0.125;0.125;\nOutput/Audio:application.name:PipeWire\\sALSA\\s\\ojuego\\c:mute=true\n");
+        assert_eq!(os::now(&s, "juego", "Juego", ""), Some((0.5, true)));
+        assert!(os::read_saved("x\n=\nOutput/Audio:a={\nOutput/Audio:b\\").is_empty());
     }
 }

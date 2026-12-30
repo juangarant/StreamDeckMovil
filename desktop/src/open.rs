@@ -19,8 +19,15 @@ struct Open {
     likely: bool,
 }
 
-/// Lo apuntado de uno: su nombre, cómo tenía el volumen, y si se le ha cambiado sin estar sonando (se le pone al empezar).
-type Note = (String, f32, bool, bool);
+/// Lo apuntado de uno: su nombre, cómo tenía el volumen, si se le ha cambiado sin estar sonando (se le pone al empezar) y cómo
+/// lo llama el sistema (`App::kept`).
+type Note = (String, f32, bool, bool, String);
+
+/// Se lee uno a uno: los que apuntó una versión anterior no traen lo último.
+fn read(t: &[u8]) -> BTreeMap<String, Note> {
+    let all: BTreeMap<String, serde_json::Value> = serde_json::from_slice(t).unwrap_or_default();
+    all.into_iter().filter_map(|(id, n)| Some((id, (n[0].as_str()?.into(), n[1].as_f64()? as f32, n[2] == true, n[3] == true, n[4].as_str().unwrap_or("").into())))).collect()
+}
 
 #[derive(Default)]
 struct Memory {
@@ -28,6 +35,8 @@ struct Memory {
     /// Desde cuándo se oye a los que aún no están apuntados: un pitido suelto no cuenta.
     fresh: HashMap<String, Instant>,
     changed: Option<Instant>,
+    /// Cuándo ha sonado cada uno por última vez.
+    heard: HashMap<String, Instant>,
 }
 
 static MEMORY: Mutex<Option<Memory>> = Mutex::new(None);
@@ -38,7 +47,7 @@ fn file() -> std::path::PathBuf {
 
 fn memory<T>(f: impl FnOnce(&mut Memory) -> T) -> Option<T> {
     let mut g = MEMORY.lock().ok()?;
-    Some(f(g.get_or_insert_with(|| Memory { apps: std::fs::read(file()).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default(), ..Memory::default() })))
+    Some(f(g.get_or_insert_with(|| Memory { apps: std::fs::read(file()).ok().map(|t| read(&t)).unwrap_or_default(), ..Memory::default() })))
 }
 
 /// Navegadores, reproductores y programas para hablar. Los juegos no hacen falta: abren el sonido nada más empezar.
@@ -58,7 +67,7 @@ fn known(id: &str, name: &str) -> bool {
 
 /// Los que nunca se enseñan por estar abiertos: el escritorio, que lo está siempre, y OBS, que solo suena si se monitoriza.
 fn never(id: &str) -> bool {
-    desktop(id) || ["sonidos-del-sistema", "explorer", "com.apple.finder", "org.sdm.escritorio", "sdm-escritorio"].contains(&id) || id.starts_with("obs") || id.starts_with("com.obsproject")
+    desktop(id) || ["sonidos-del-sistema", "explorer", "com.apple.finder", "org.sdm.escritorio"].contains(&id) || id.starts_with("sdm-escritorio") || id.starts_with("obs") || id.starts_with("com.obsproject")
 }
 
 /// Los que forman parte del escritorio de Linux: lo que suena en ellos son avisos.
@@ -66,13 +75,14 @@ pub fn desktop(id: &str) -> bool {
     ["gnome-shell", "plasmashell", "cinnamon"].contains(&id) || id.starts_with("gsd-") || id.starts_with("speech-dispatcher") || id.starts_with("sd_")
 }
 
-/// A los que tienen el sonido abierto les añade los demás. `now`: el volumen de uno que no suena, si lo sabe SDM (en Mac).
-pub fn add(apps: &mut Vec<App>, now: impl Fn(&str) -> Option<(f32, bool)>) {
+/// A los que tienen el sonido abierto les añade los demás. `now`: cómo está uno que no suena, si se sabe: es como
+/// empezará (`id`, nombre y `App::kept`).
+pub fn add(apps: &mut Vec<App>, now: impl Fn(&str, &str, &str) -> Option<(f32, bool)>) {
     let open = running();
     memory(|m| join(apps, open, m, now));
 }
 
-fn join(apps: &mut Vec<App>, open: Vec<Open>, m: &mut Memory, now: impl Fn(&str) -> Option<(f32, bool)>) {
+fn join(apps: &mut Vec<App>, open: Vec<Open>, m: &mut Memory, now: impl Fn(&str, &str, &str) -> Option<(f32, bool)>) {
     m.fresh.retain(|id, _| apps.iter().any(|a| a.id == *id));
     for a in apps.iter_mut() {
         a.open = open.iter().any(|o| o.id == a.id);
@@ -80,7 +90,8 @@ fn join(apps: &mut Vec<App>, open: Vec<Open>, m: &mut Memory, now: impl Fn(&str)
             continue;
         }
         let since = *m.fresh.entry(a.id.clone()).or_insert_with(Instant::now);
-        let note: Note = (a.name.clone(), a.vol, a.muted, false);
+        m.heard.insert(a.id.clone(), Instant::now());
+        let note: Note = (a.name.clone(), a.vol, a.muted, false, a.kept.clone());
         match m.apps.get_mut(&a.id) {
             Some(n) if *n != note => *n = note,
             None if since.elapsed() >= Duration::from_secs(3) => drop(m.apps.insert(a.id.clone(), note)),
@@ -96,8 +107,13 @@ fn join(apps: &mut Vec<App>, open: Vec<Open>, m: &mut Memory, now: impl Fn(&str)
         if note.is_none() && !o.likely {
             continue;
         }
-        let (vol, muted) = now(&o.id).or(note.map(|n| (n.1, n.2))).unwrap_or((1.0, false));
-        apps.push(App { name: note.map_or(o.name, |n| n.0.clone()), id: o.id, vol, muted, origin: o.origin, open: true, idle: true });
+        // Manda lo que se le ha puesto sin sonar. Si no, lo que tiene guardado el sistema, que tarda un par de segundos en
+        // apuntarlo: hasta entonces, lo último que se le ha visto.
+        let mine = note.map(|n| (n.1, n.2));
+        let sure = note.is_some_and(|n| n.3) || m.heard.get(&o.id).is_some_and(|t| t.elapsed() < Duration::from_secs(4));
+        let real = || now(&o.id, note.map_or(&o.name, |n| &n.0), note.map_or("", |n| &n.4));
+        let (vol, muted) = mine.filter(|_| sure).or_else(real).or(mine).unwrap_or((1.0, false));
+        apps.push(App { name: note.map_or(o.name, |n| n.0.clone()), id: o.id, vol, muted, origin: o.origin, open: true, idle: true, kept: String::new() });
     }
     apps.sort_by_key(|a| a.name.to_lowercase());
     if m.changed.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
@@ -112,7 +128,8 @@ fn join(apps: &mut Vec<App>, open: Vec<Open>, m: &mut Memory, now: impl Fn(&str)
 #[cfg(not(target_os = "macos"))]
 pub fn want(a: &App, vol: f32, muted: bool) {
     memory(|m| {
-        m.apps.insert(a.id.clone(), (a.name.clone(), vol, muted, true));
+        let kept = m.apps.get(&a.id).map(|n| n.4.clone()).unwrap_or_default();
+        m.apps.insert(a.id.clone(), (a.name.clone(), vol, muted, true, kept));
         m.changed.get_or_insert_with(Instant::now);
     });
 }
@@ -278,7 +295,7 @@ mod tests {
     use super::*;
 
     fn app(id: &str, vol: f32) -> App {
-        App { id: id.into(), name: id.to_uppercase(), vol, muted: false, origin: None, open: false, idle: false }
+        App { id: id.into(), name: id.to_uppercase(), vol, muted: false, origin: None, open: false, idle: false, kept: String::new() }
     }
     fn open(id: &str) -> Open {
         Open { id: id.into(), name: id.into(), origin: None, likely: known(id, "") }
@@ -301,24 +318,41 @@ mod tests {
     #[test]
     fn abiertos_sin_sonar() {
         let mut m = Memory::default();
-        m.apps.insert("juego".into(), ("Mi juego".into(), 0.4, true, false));
+        m.apps.insert("juego".into(), ("Mi juego".into(), 0.4, true, false, String::new()));
         let mut l = vec![app("discord", 0.5)];
-        join(&mut l, vec![open("spotify"), open("juego"), open("notas"), open("discord"), open("gnome-shell"), open("obs")], &mut m, |_| None);
+        join(&mut l, vec![open("spotify"), open("juego"), open("notas"), open("discord"), open("gnome-shell"), open("obs")], &mut m, |_, _, _| None);
         let got: Vec<_> = l.iter().map(|a| (a.name.as_str(), a.vol, a.muted, a.open, a.idle)).collect();
         assert_eq!(got, [("DISCORD", 0.5, false, true, false), ("Mi juego", 0.4, true, true, true), ("spotify", 1.0, false, true, true)]);
         // Se cierran todos: no queda ninguno, ni los apuntados.
         let mut l = vec![];
-        join(&mut l, vec![open("notas")], &mut m, |_| None);
+        join(&mut l, vec![open("notas")], &mut m, |_, _, _| None);
         assert!(l.is_empty());
+    }
+
+    #[test]
+    fn como_esta_de_verdad() {
+        let mut m = Memory { apps: read(br#"{"juego":["Mi juego",0.4,true,false],"roto":[1]}"#), ..Memory::default() };
+        let see = |m: &mut Memory, now: Option<(f32, bool)>| {
+            let mut l = vec![];
+            join(&mut l, vec![open("juego"), open("spotify")], m, |id, _, _| now.filter(|_| id == "juego" || id == "spotify"));
+            l.iter().map(|a| (a.id.clone(), a.vol, a.muted)).collect::<Vec<_>>()
+        };
+        // Lo que tiene guardado el sistema; si no lo dice, lo último que se vio.
+        assert_eq!(see(&mut m, Some((0.7, false))), [("juego".into(), 0.7, false), ("spotify".into(), 0.7, false)]);
+        assert_eq!(see(&mut m, None), [("juego".into(), 0.4, true), ("spotify".into(), 1.0, false)]);
+        // Recién callado, el sistema aún no lo ha guardado. Y lo que se le deja puesto sin sonar manda siempre.
+        m.heard.insert("juego".into(), Instant::now());
+        m.apps.insert("spotify".into(), ("spotify".into(), 0.2, true, true, String::new()));
+        assert_eq!(see(&mut m, Some((0.7, false))), [("juego".into(), 0.4, true), ("spotify".into(), 0.2, true)]);
     }
 
     #[test]
     fn un_pitido_no_se_apunta() {
         let mut m = Memory::default();
-        join(&mut vec![app("terminal", 1.0)], vec![], &mut m, |_| None);
+        join(&mut vec![app("terminal", 1.0)], vec![], &mut m, |_, _, _| None);
         assert!(m.apps.is_empty());
         m.fresh.insert("terminal".into(), Instant::now() - Duration::from_secs(4));
-        join(&mut vec![app("terminal", 1.0)], vec![], &mut m, |_| None);
+        join(&mut vec![app("terminal", 1.0)], vec![], &mut m, |_, _, _| None);
         assert!(m.apps.contains_key("terminal"));
     }
 }

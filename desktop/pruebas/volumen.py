@@ -102,6 +102,26 @@ try:
     sound(); check(until(lambda: Q in (x := every()) and not x[Q].get("idle") and abs(now()[Q]["vol"] - 0.4) < 0.011, 12), "al ponerse a sonar, suena a ese", (every().get(Q), pactl("list", "sink-inputs")[-900:] if SYS == "linux" else ""))
     [p.kill() for p in open_ if p is q or p.args[0].endswith("/spotify")]; t = time.time(); check(until(lambda: Q not in every(), 6), "al cerrarlo, se va solo (s)", round(time.time() - t, 1))
     if SYS == "linux": m_.kill()
+    # Uno que SDM no tiene apuntado (suena muy poco): cerrado y abierto otra vez, se ve como lo tiene guardado el sistema y no al 100 %.
+    if SYS == "windows" or "pipewire" in sys.argv:
+        if SYS == "windows":
+            ff = str(tmp / "firefox.exe"); shutil.copy(shutil.which("powershell"), ff); ps = lambda c: run(ff, "-NoProfile", "-Command", c); player = f"(New-Object Media.SoundPlayer '{tmp / 'tono.wav'}')"
+            x = ps(player + ".PlaySync()"); idle = lambda: ps(f"Add-Type -A System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = 'Prueba'; $t = New-Object Windows.Forms.Timer; $t.Interval = 100; $t.add_Tick({{ if (Test-Path '{tmp / 'ya2'}') {{ $t.Stop(); {player}.Play() }} }}); $t.Start(); $f.ShowDialog()"); again = lambda: (tmp / "ya2").touch()
+        else: x = play("firefox"); idle = lambda: quiet("firefox"); again = lambda: play("firefox")
+        until(lambda: "firefox" in now()); ask(t="volume", app="firefox", name="", vol=0.35); ask(t="volume", app="firefox", name=""); time.sleep(1.4); x.kill(); check(until(lambda: "firefox" not in every(), 6), "suena un momento y se cierra", every().get("firefox"))
+        idle(); f1 = until(lambda: every().get("firefox"), 20) or {}; check(f1.get("idle") and f1["muted"] and abs(f1["vol"] - 0.35) < 0.011, "al volver a abrirlo sale como se quedó, no al 100 %", f1)
+        again(); until(lambda: (y := every().get("firefox")) and not y.get("idle"), 12); time.sleep(1.2); f2 = every().get("firefox", {}); check(not f2.get("idle") and f2["muted"] == f1.get("muted") and abs(f2["vol"] - f1.get("vol", 9)) < 0.011, "y al sonar, está igual que se veía", f2)
+        [p.kill() for p in open_ if "firefox" in p.args[0]]
+    # Los sonidos del propio SDM no son un programa más. Y los que suenan por ALSA, con su nombre (así los llama PipeWire: «PipeWire ALSA [juego]»).
+    if "pipewire" in sys.argv and shutil.which("aplay"):
+        import http.server; (tmp / "web/sonidos").mkdir(parents=True); shutil.copy(tmp / "tono.wav", tmp / "web/sonidos/tono.wav")
+        class Web(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a): super().__init__(*a, directory=str(tmp / "web"))
+            def log_message(self, *a): pass
+        web = http.server.ThreadingHTTPServer(("127.0.0.2", 7880), Web); threading.Thread(target=web.serve_forever, daemon=True).start()
+        r = ask(t="sound", file="tono.wav", size=(tmp / "tono.wav").stat().st_size, mod=1, volume=0.2); shutil.copy(shutil.which("aplay"), tmp / "hades"); run("bash", "-c", f"exec -a aplay {tmp / 'hades'} -D pipewire {tmp / 'tono.wav'}")
+        both = until(lambda: "ALSA [sdm-escritorio" in (s := pactl("list", "sink-inputs")) and "ALSA [hades" in s); check(both, "suenan SDM y un programa, los dos por ALSA", (r, "" if both else pactl("list", "sink-inputs")[-1500:]))
+        time.sleep(1.5); l = every(); check(l.get("hades", {}).get("name", "").lower() == "hades" and not any("sdm" in k or "alsa" in k for k in l), "SDM no sale en las barras, y el otro sale con su nombre", l)
     time.sleep(3); k = len(said); time.sleep(2.5); check(len(said) == k, "si nada cambia, no manda nada")
 except SystemExit: pass
 finally:
