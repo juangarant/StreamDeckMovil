@@ -302,7 +302,7 @@ mod os {
         if let Some(w) = seen.get(&id) {
             return w.clone();
         }
-        let w = d.Activate::<IDeviceTopology>(CLSCTX_ALL, None).and_then(|t| t.GetConnector(0)).and_then(|c| c.GetDeviceIdConnectedTo()).map(text).unwrap_or_default();
+        let w = d.Activate::<IDeviceTopology>(CLSCTX_ALL, None).and_then(|t| t.GetConnector(0)).and_then(|c| c.GetConnectorIdConnectedTo()).map(text).unwrap_or_default();
         seen.insert(id, w.clone());
         w
     }
