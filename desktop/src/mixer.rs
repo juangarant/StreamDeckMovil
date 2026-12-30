@@ -354,26 +354,6 @@ mod os {
         out
     }
 
-    #[cfg(test)]
-    pub fn dump() -> String {
-        let _com = crate::system::Com::new();
-        let s = saved();
-        let mut out = format!("salida puesta: {:?}\nguardado: {:#?}\n", s.main, s.all);
-        unsafe {
-            let d = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL).and_then(|e| e.GetDefaultAudioEndpoint(eRender, eMultimedia));
-            let t = d.as_ref().map_err(|e| e.clone()).and_then(|d| d.Activate::<IDeviceTopology>(CLSCTX_ALL, None));
-            let c = t.as_ref().map_err(|e| e.clone()).and_then(|t| t.GetConnector(0));
-            out += &format!("topología: {:?}\nconector: {:?}\n", t.as_ref().err(), c.as_ref().err());
-            if let Ok(c) = c {
-                out += &format!("de conector: {:?}\nde aparato: {:?}\n", c.GetConnectorIdConnectedTo().map(|p| p.to_string()), c.GetDeviceIdConnectedTo().map(|p| p.to_string()));
-            }
-        }
-        for s in streams().unwrap_or_default() {
-            out += &format!("suena: {:?}\n", s.app);
-        }
-        out
-    }
-
     /// El de uno que no suena: en la salida donde se le oyó o, si no, en la que está puesta.
     pub fn now(s: &Saved, id: &str, _name: &str, kept: &str) -> Option<(f32, bool)> {
         let at = if kept.is_empty() { &s.main } else { kept };
@@ -670,14 +650,6 @@ mod tests {
         let (own, noted) = (r"{2}.\\?\root#media#0000#{6994AD04}\out1_topo/00010001", r"{2}.\\?\root#media#{6994ad04}\out1_topo/00010001");
         assert!(port(own) == port(noted) && port(own) != port(r"{2}.\\?\root#media#0000#{6994ad04}\out2_topo/00010001") && port("").is_empty());
         assert_eq!(session_path(r"{2}.\\?\root#media#{6994}\topo/00010001|\Device\HarddiskVolume3\Python\python.exe%b{0}").as_deref(), Some(r"\Device\HarddiskVolume3\Python\python.exe"));
-    }
-
-    /// Para mirar en un Windows lo que se lee: `cargo test volcado -- --ignored --nocapture`.
-    #[cfg(windows)]
-    #[test]
-    #[ignore]
-    fn volcado() {
-        println!("{}", os::dump());
     }
 
     /// Lo que guardan de verdad WirePlumber 0.5 (Ubuntu 26.04) y 0.4 (24.04).
