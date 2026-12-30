@@ -377,7 +377,8 @@ mod os {
     /// El de uno que no suena: en la salida donde se le oyó o, si no, en la que está puesta.
     pub fn now(s: &Saved, id: &str, _name: &str, kept: &str) -> Option<(f32, bool)> {
         let at = if kept.is_empty() { &s.main } else { kept };
-        s.all.iter().find(|a| a.1 == id && !at.is_empty() && a.0.eq_ignore_ascii_case(at)).map(|a| (a.2, a.3))
+        let at = super::port(at);
+        s.all.iter().find(|a| a.1 == id && !at.is_empty() && super::port(&a.0) == at).map(|a| (a.2, a.3))
     }
 
     /// El archivo de cada programa que ha sonado o ha estado delante, para su icono.
@@ -457,6 +458,15 @@ fn session_path(id: &str) -> Option<String> {
 fn kept_volume(b: &[u8]) -> Option<f32> {
     let v = f32::from_le_bytes(b.get(8..12)?.try_into().ok()?);
     (b.starts_with(&[4, 0]) && (0.0..=1.0).contains(&v)).then_some(v)
+}
+/// Una salida, sin qué número de aparato es: «{2}.\\?\root#media#0000#{…}\topo/1» → «{2}.\\?\root#media#{…}\topo/1». Así la apunta el registro.
+#[cfg(any(windows, test))]
+fn port(id: &str) -> String {
+    let mut parts: Vec<&str> = id.split('#').collect();
+    if parts.len() > 3 && parts[3].starts_with('{') {
+        parts.remove(2);
+    }
+    parts.join("#").to_lowercase()
 }
 #[cfg(any(windows, test))]
 fn kept_mute(b: &[u8]) -> bool {
@@ -657,6 +667,8 @@ mod tests {
         assert_eq!(kept_volume(b"\x04\x00\x00\x00\x00\x00\x00\x00\xa4p\xbd>\x00\x00\x00\x00"), Some(0.37));
         assert!(kept_mute(b"\x0b\x00\x00\x00\x00\x00\x00\x00\xff\xff\x00\x00") && !kept_mute(b"\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"));
         assert!(kept_volume(b"\x04\x00").is_none() && kept_volume(b"\x04 \x00\x00\x00\x00\x00\x00\x18\x00\x00\x00").is_none() && !kept_mute(b""));
+        let (own, noted) = (r"{2}.\\?\root#media#0000#{6994AD04}\out1_topo/00010001", r"{2}.\\?\root#media#{6994ad04}\out1_topo/00010001");
+        assert!(port(own) == port(noted) && port(own) != port(r"{2}.\\?\root#media#0000#{6994ad04}\out2_topo/00010001") && port("").is_empty());
         assert_eq!(session_path(r"{2}.\\?\root#media#{6994}\topo/00010001|\Device\HarddiskVolume3\Python\python.exe%b{0}").as_deref(), Some(r"\Device\HarddiskVolume3\Python\python.exe"));
     }
 
