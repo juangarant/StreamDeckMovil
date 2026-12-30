@@ -60,7 +60,7 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSObject", "NSProcessInfo", "NSFileManager", "NSNotification", "NSDistributedNotificationCenter", "NSDictionary", "NSGeometry", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSObject", "NSProcessInfo", "NSFileManager", "NSNotification", "NSDistributedNotificationCenter", "NSDictionary", "NSGeometry", "objc2-core-foundation"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSMenu", "NSMenuItem", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSRunningApplication", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSGraphicsContext", "NSPopover", "NSViewController", "NSTextField", "NSFont", "NSColor", "NSColorSpace", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

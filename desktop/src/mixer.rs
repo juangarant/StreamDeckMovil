@@ -45,6 +45,10 @@ pub struct App {
     pub muted: bool,
     /// En Mac, cómo se llama de verdad la app (con sus mayúsculas) y qué proceso es: con eso la recoge OBS (Directo.kt).
     pub origin: Option<(String, i32)>,
+    /// Se sabe que el programa está abierto: cuando deje de salir, es que se ha cerrado.
+    pub open: bool,
+    /// Abierto, pero sin haber abierto el sonido todavía (open.rs).
+    pub idle: bool,
 }
 
 /// Uno de los sonidos abiertos de un programa. `T` es con lo que se maneja en cada sistema.
@@ -85,17 +89,48 @@ fn pick<'a>(apps: &'a [App], id: &str, name: &str) -> Option<&'a App> {
 
 fn row(a: &App) -> Value {
     let mut r = json!({ "id": a.id, "name": a.name, "vol": (a.vol as f64 * 1000.0).round() / 1000.0, "muted": a.muted });
-    if let Some((bundle, pid)) = &a.origin {
+    if a.open {
+        r["open"] = json!(true);
+    }
+    if a.idle {
+        r["idle"] = json!(true); // sin decir quién es: OBS no lo puede recoger hasta que suene
+    } else if let Some((bundle, pid)) = &a.origin {
         r["bundle"] = json!(bundle);
         r["pid"] = json!(pid);
     }
     r
 }
 
-/// Los programas con sonido, para elegirlos en el editor.
+/// ¿Hay alguno al que cambiarle el volumen en cuanto suene?
+pub fn waiting() -> bool {
+    crate::open::waiting()
+}
+
+/// Los programas con sonido que están abiertos, suenen o no, y lo que tiene abierto cada uno.
+fn look() -> Result<(Vec<App>, Vec<Stream<os::Handle>>), String> {
+    #[cfg_attr(target_os = "macos", allow(unused_mut))]
+    let mut all = os::streams()?;
+    // El que se cambió antes de sonar, en cuanto suena se pone como se dejó.
+    #[cfg(not(target_os = "macos"))]
+    for s in &mut all {
+        if let Some((vol, muted)) = crate::open::wanted(&s.app.id) {
+            if os::set_volume(&s.handle, vol).and_then(|_| os::set_mute(&s.handle, muted)).is_ok() {
+                (s.app.vol, s.app.muted) = (vol, muted);
+            }
+        }
+    }
+    let mut apps = group(all.iter().map(|s| s.app.clone()));
+    #[cfg(target_os = "macos")]
+    crate::open::add(&mut apps, |id| Some(os::now(id)));
+    #[cfg(not(target_os = "macos"))]
+    crate::open::add(&mut apps, |_| None);
+    Ok((apps, all))
+}
+
+/// Para elegirlos en el editor.
 pub fn list() -> Value {
-    match os::streams() {
-        Ok(l) => json!({ "ok": true, "volumes": group(l.into_iter().map(|s| s.app)).iter().map(row).collect::<Vec<_>>() }),
+    match look() {
+        Ok((l, _)) => json!({ "ok": true, "volumes": l.iter().map(row).collect::<Vec<_>>() }),
         Err(e) => json!({ "error": e }),
     }
 }
@@ -103,7 +138,7 @@ pub fn list() -> Value {
 /// Para las teclas. `keys` son los programas que tienen una: cada uno va con el nombre que lleva en el móvil. Con `all`,
 /// van también todos los que hay, con el suyo: para la página que se llena sola.
 pub fn message(keys: &[(String, String)], all: bool) -> Value {
-    let apps = group(os::streams().unwrap_or_default().into_iter().map(|s| s.app));
+    let apps = look().map(|l| l.0).unwrap_or_default();
     let found = keys.iter().filter_map(|(id, name)| {
         let mut r = row(pick(&apps, id, name)?);
         r["id"] = json!(id);
@@ -115,6 +150,12 @@ pub fn message(keys: &[(String, String)], all: bool) -> Value {
         m["all"] = apps.iter().map(row).collect();
     }
     m
+}
+
+/// Cómo se llama a sí mismo un programa.
+#[cfg(windows)]
+pub fn title(path: &str) -> Option<String> {
+    os::title(path)
 }
 
 /// Dónde está un programa que se ha visto, para poder dar su icono.
@@ -136,7 +177,7 @@ pub fn icon(id: &str, name: &str) -> Option<Vec<u8>> {
     }
     #[cfg(target_os = "macos")]
     {
-        let apps = group(os::streams().unwrap_or_default().into_iter().map(|s| s.app));
+        let apps = look().map(|l| l.0).unwrap_or_default();
         pick(&apps, id, name).and_then(|a| crate::icon::running(a.origin.as_ref()?.1)).or_else(installed)
     }
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -144,14 +185,24 @@ pub fn icon(id: &str, name: &str) -> Option<Vec<u8>> {
 }
 
 pub fn change(id: &str, name: &str, to: Change) -> Result<Value, String> {
-    let all = os::streams()?;
-    let apps = group(all.iter().map(|s| s.app.clone()));
+    let (apps, all) = look()?;
     let label = if name.is_empty() { id } else { name };
-    let app = pick(&apps, id, name).ok_or_else(|| format!("«{label}» no está sonando en el ordenador"))?;
+    let app = pick(&apps, id, name).ok_or_else(|| format!("«{label}» no está abierto en el ordenador, o aún no ha sonado"))?;
     let muted = match to {
         Change::Toggle => !app.muted,
         Change::Volume(_) => app.muted,
     };
+    if app.idle {
+        #[cfg(target_os = "macos")]
+        match to {
+            Change::Volume(v) => os::set_volume(&app.id, if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 }),
+            Change::Toggle => os::set_mute(&app.id, muted),
+        }?;
+        #[cfg(not(target_os = "macos"))]
+        crate::open::want(app, if let Change::Volume(v) = to { if v.is_finite() { v.clamp(0.0, 1.5) } else { 1.0 } } else { app.vol }, muted);
+        crate::live::poke();
+        return Ok(json!({ "ok": true, "muted": muted }));
+    }
     let mut last = Ok(());
     let mut done = false;
     for s in all.iter().filter(|s| s.app.id == app.id) {
@@ -226,7 +277,7 @@ mod os {
             (id, title(&path).unwrap_or(stem))
         };
         let v: ISimpleAudioVolume = s.cast()?;
-        let app = App { id, name, vol: v.GetMasterVolume()?, muted: v.GetMute()?.as_bool(), origin: None };
+        let app = App { id, name, vol: v.GetMasterVolume()?, muted: v.GetMute()?.as_bool(), origin: None, open: false, idle: false };
         Ok(Some(Stream { app, handle: Handle(v, crate::system::Com::new()) }))
     }
 
@@ -251,7 +302,7 @@ mod os {
     }
 
     /// El nombre que se pone el propio programa («OBS Studio», no «obs64»). Mirarlo abre el archivo: solo la primera vez.
-    fn title(path: &str) -> Option<String> {
+    pub(super) fn title(path: &str) -> Option<String> {
         use std::collections::HashMap;
         static SEEN: std::sync::Mutex<Option<HashMap<String, Option<String>>>> = std::sync::Mutex::new(None);
         let mut g = SEEN.lock().ok()?;
@@ -336,6 +387,10 @@ mod os {
             }
             let bin = prop("application.process.binary");
             let mut name = prop("application.name");
+            // Los avisos y pitidos del escritorio (los toca «libcanberra»): duran un instante y no son de ningún programa.
+            if prop("media.role") == "event" || [&bin, &name].iter().any(|t| t.to_lowercase().contains("canberra")) || crate::open::desktop(&bin.to_lowercase()) {
+                return None;
+            }
             // «ALSA plug-in [mpv]», y lo que dicen los programas que usan el sonido de Chrome por dentro, como Discord.
             if let Some(n) = name.strip_prefix("ALSA plug-in [").and_then(|n| n.strip_suffix(']')) {
                 name = n.to_string();
@@ -347,7 +402,7 @@ mod os {
                 return None; // no es de ningún programa (un cable virtual entre salidas)
             }
             let vol = (vols.iter().copied().max()? as f32 / pulse::FULL * 100.0).round() / 100.0;
-            Some(Stream { app: App { id, name, vol, muted: s[12].flag(), origin: None }, handle: (s[0].num(), vols.clone()) })
+            Some(Stream { app: App { id, name, vol, muted: s[12].flag(), origin: None, open: false, idle: false }, handle: (s[0].num(), vols.clone()) })
         };
         all.chunks_exact(pulse::STREAM).filter_map(one).collect()
     }
@@ -371,7 +426,7 @@ mod tests {
     use super::*;
 
     fn app(id: &str, name: &str, vol: f32, muted: bool) -> App {
-        App { id: id.into(), name: name.into(), vol, muted, origin: None }
+        App { id: id.into(), name: name.into(), vol, muted, origin: None, open: false, idle: false }
     }
 
     #[test]

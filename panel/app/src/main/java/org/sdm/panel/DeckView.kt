@@ -917,7 +917,7 @@ class DeckView(ctx: Context) : View(ctx) {
             if (f != null && fl != null) drawKey(canvas, f, fl, now) else drawKey(canvas, k, look, now)
             canvas.restore()
         }
-        if (keys.isEmpty()) if (deck.pages[p].volumes) drawTip(canvas, "No suena ningún programa", noSound) else drawTip(canvas, if (deck.pages[p].isFolder) "Carpeta vacía" else "Página vacía", "Toca aquí para crear la primera tecla.")
+        if (keys.isEmpty()) if (deck.pages[p].volumes) drawTip(canvas, "No hay ningún programa con sonido", noSound) else drawTip(canvas, if (deck.pages[p].isFolder) "Carpeta vacía" else "Página vacía", "Toca aquí para crear la primera tecla.")
     }
 
     private val tip = RectF()

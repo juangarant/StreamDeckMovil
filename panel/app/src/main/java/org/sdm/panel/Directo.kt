@@ -243,7 +243,7 @@ object Directo {
     private fun quiet(cfg: JSONObject, n: String) = tryR(cfg, "GetInputMute", named(n))?.optBoolean("inputMuted") == true
 
     @Synchronized private fun add(cfg: JSONObject, id: String) {
-        val app = programs().firstOrNull { it.optString("id") == id } ?: throw IllegalStateException("ese programa no está sonando ahora: ponlo a sonar y vuelve a intentarlo")
+        val app = programs().firstOrNull { it.optString("id") == id && !it.optBoolean("idle") } ?: throw IllegalStateException("ese programa no está sonando ahora: ponlo a sonar y vuelve a intentarlo")
         if (app.optString("bundle").isEmpty()) throw IllegalStateException("OBS no puede recoger el sonido de «${app.optString("name")}»")
         look(cfg)
         if (id in sources) return

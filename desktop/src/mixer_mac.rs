@@ -137,7 +137,7 @@ fn owner(pid: i32) -> Option<App> {
         }
         let bundle = app.bundleIdentifier().map(|b| b.to_string());
         let id = bundle.as_ref().unwrap_or(&name).to_lowercase();
-        Some(App { id, name, vol: 1.0, muted: false, origin: bundle.map(|b| (b, p)) })
+        Some(App { id, name, vol: 1.0, muted: false, origin: bundle.map(|b| (b, p)), open: false, idle: false })
     };
     // Si no está en el Dock y trabaja para otra app, cuenta como ella. Si esa otra no tiene nombre, el suyo es mejor que nada.
     app(pid, true).or_else(|| app(boss?, false)).or_else(|| app(pid, false))
@@ -588,7 +588,15 @@ fn ready() {
     });
 }
 
-pub fn streams() -> Result<Vec<Stream<String>>, String> {
+pub type Handle = String;
+
+/// Cómo está el volumen de uno, suene o no.
+pub fn now(id: &str) -> (f32, bool) {
+    let l = level(id);
+    (l.vol, l.muted)
+}
+
+pub fn streams() -> Result<Vec<Stream<Handle>>, String> {
     if !here() {
         return Err(OLD.into());
     }

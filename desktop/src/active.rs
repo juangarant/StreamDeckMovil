@@ -95,22 +95,27 @@ pub fn front(window: windows::Win32::Foundation::HWND) -> bool {
 
 #[cfg(windows)]
 fn app_of(hwnd: windows::Win32::Foundation::HWND) -> Option<(String, String)> {
+    let path = path_of(hwnd)?;
+    let name = stem(&path);
+    crate::mixer::remember(&name.to_lowercase(), &path); // para su icono
+    Some((name.to_lowercase(), name))
+}
+
+/// El archivo del programa de una ventana.
+#[cfg(windows)]
+pub fn path_of(hwnd: windows::Win32::Foundation::HWND) -> Option<String> {
     use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
-    unsafe {
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == std::process::id() {
-            return None; // un aviso de la propia app
-        }
-        let mut path = exe_path(pid)?;
-        // Las apps de la Store van dentro de un marco común de Windows: la app de verdad es la ventana de dentro.
-        if stem(&path).eq_ignore_ascii_case("ApplicationFrameHost") {
-            path = exe_path(inner_pid(hwnd, pid)?)?;
-        }
-        let name = stem(&path);
-        crate::mixer::remember(&name.to_lowercase(), &path); // para su icono
-        Some((name.to_lowercase(), name))
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == std::process::id() {
+        return None; // un aviso de la propia app
     }
+    let mut path = exe_path(pid)?;
+    // Las apps de la Store van dentro de un marco común de Windows: la app de verdad es la ventana de dentro.
+    if stem(&path).eq_ignore_ascii_case("ApplicationFrameHost") {
+        path = exe_path(inner_pid(hwnd, pid)?)?;
+    }
+    Some(path)
 }
 
 /// El archivo del programa de un proceso.

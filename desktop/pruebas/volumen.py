@@ -65,7 +65,7 @@ try:
     last = lambda: next((m["apps"] for m in reversed(said) if m["t"] == "volumes"), None)
     check(until(lambda: last() is not None) and [(a["id"], a["name"]) for a in last()] == [(A, "Mi música")], "manda al móvil solo los que tienen tecla, con su nombre de allí", last())
     t = time.time(); r = ask(t="volume", app=A, name="Mi música", vol=0.3); ms = (time.time() - t) * 1000; l = now()
-    check(r.get("ok") and abs(l[A]["vol"] - 0.3) < 0.011 and l[B] == before, "baja uno y el otro sigue igual", (r, l)); check(ms < 200, "al momento (ms)", round(ms))
+    check(r.get("ok") and abs(l[A]["vol"] - 0.3) < 0.011 and all(l[B][k] == before[k] for k in ('vol', 'muted')), "baja uno y el otro sigue igual", (r, l)); check(ms < 200, "al momento (ms)", round(ms))
     check(until(lambda: abs(last()[0]["vol"] - 0.3) < 0.011, 3), "y se ve en la tecla", last())
     r = ask(t="volume", app=A, name=""); l = now(); check(r.get("muted") is True and l[A]["muted"] and not l[B]["muted"] and abs(l[A]["vol"] - 0.3) < 0.011, "un toque lo silencia, sin perder el volumen", (r, l))
     r = ask(t="volume", app=A, name=""); check(r.get("muted") is False and not now()[A]["muted"], "y otro lo devuelve", r)
@@ -74,18 +74,35 @@ try:
     ask(t="volume", app=A, name="", vol=0); check(now()[A]["vol"] == 0, "hasta el cero"); ask(t="volume", app=A, name="", vol=0.6)
     if SYS == "linux":
         t = pactl("list", "sink-inputs"); check("60%" in t.split("Musica")[0] + t and t.count("60%") >= 1 and "100%" in t, "el sistema dice lo mismo")
-        play("musica"); check(until(lambda: pactl("list", "short", "sink-inputs").count("\n") == 3), "el mismo programa, sonando dos veces"); ask(t="volume", app=A, name="", vol=0.2); check(pactl("list", "sink-inputs").count(" 20%") == 4 and len(now()) == 2, "cuenta como uno, y cambian los dos", now())
+        play("musica"); check(until(lambda: pactl("list", "short", "sink-inputs").count("\n") == 3), "el mismo programa, sonando dos veces"); ask(t="volume", app=A, name="", vol=0.2); check(pactl("list", "sink-inputs").count(" 20%") == 4 and sum(not a.get("idle") for a in now().values()) == 2, "cuenta como uno, y cambian los dos", now())
         o = ask(t="outputs")["outputs"]; check({x["name"]: x["on"] for x in o} == {"Nada": True, "Cascos": False}, "ve las salidas y cuál está puesta", o)
         send(t="follow", output=True); heard = lambda n: until(lambda: any(m["t"] == "output" and m["name"] == n for m in said)); check(heard("Nada"), "la dice en la tecla")
         r = ask(t="output", outs=[]); check(r.get("name") == "Cascos" and until(lambda: "Default Sink: cascos" in pactl("info")), "cambia de salida", r); check(heard("Cascos"), "y la tecla se entera", said[-3:]); send(t="follow", volumes=[{"app": A, "name": "Mi música"}])
         for on in True, False: r = ask(t="mic"); check(r.get("muted") is on and until(lambda: f"Mute: {'yes' if on else 'no'}" in pactl("get-source-mute", "nada.monitor")), f"micrófono {'silenciado' if on else 'abierto'}", r)
         n_ = sum("volumes" not in ask(t="volumes") for _ in range(600)); check(n_ == 0, "600 preguntas seguidas, ninguna sin respuesta", n_)
     r = [ask(t="icon", app=x, name=l[x]["name"], sound=True) for x in (A, B)]; check(all("error" in x or x.get("png", "").startswith("iVBOR") for x in r) and (SYS != "windows" or "png" in r[0]), "su icono, si lo tiene", [list(x)[1:] for x in r])
-    r = ask(t="volume", app="no-existe", name="Spotify", vol=0.5); check("«Spotify» no está sonando" in r.get("error", ""), "si no está sonando, lo dice", r)
+    r = ask(t="volume", app="no-existe", name="Spotify", vol=0.5); check("«Spotify» no está abierto" in r.get("error", ""), "si no está abierto, lo dice", r)
+    time.sleep(3.2)  # lo que tarda en apuntarse que ese programa suena
     for p in open_[2:] if SYS == "linux" else [pa]: 
         if p.args[0].endswith("musica") or p is pa: p.kill(); p.wait()
     check(until(lambda: last() == [], 6), "al cerrarlo, la tecla se entera", last())
-    k = len(said); time.sleep(2.5); check(len(said) == k, "si nada cambia, no manda nada")
+    # Abiertos sin sonar: salen igual, se les puede dejar el volumen puesto, y se van al cerrarlos.
+    if SYS == "linux":
+        def quiet(name): shutil.copy(shutil.which("sleep"), tmp / ("q" + name)); (tmp / "q").mkdir(exist_ok=True); shutil.move(tmp / ("q" + name), tmp / "q" / name); return run(str(tmp / "q" / name), "60")
+        Q, q = "spotify", quiet("spotify"); m_ = quiet("musica"); quiet("notas"); sound = lambda: play("spotify")
+        pit = run("paplay", "--client-name=libcanberra", "--property=media.role=event", str(tmp / "tono.wav")); until(lambda: "libcanberra" in pactl("list", "sink-inputs"))
+        l = until(lambda: (x := now()) and "spotify" in x and "musica" in x and x) or now(); check(l.get("musica", {}).get("idle") is True and "notas" not in l, "el que ya ha sonado sale con solo estar abierto; uno sin sonido, no", l)
+        check(not any("canberra" in str(a) for a in l.values()) and "paplay" not in l, "los pitidos del sistema no salen", list(l)); pit.kill()
+    else:
+        Q = B; [p.kill() for p in open_ if p.args[0] == sys.executable]; until(lambda: B not in now())
+        q = run(sys.executable, "-c", f"import tkinter, winsound, os; t = tkinter.Tk(); t.title('Prueba'); f = lambda: winsound.PlaySound(r'{tmp / 'tono.wav'}', winsound.SND_FILENAME | winsound.SND_ASYNC) if os.path.exists(r'{tmp / 'ya'}') else t.after(100, f); f(); t.mainloop()"); sound = lambda: (tmp / "ya").touch()
+    send(t="follow", all_volumes=True); every = lambda: next(({a["id"]: a for a in m["all"]} for m in reversed(said) if "all" in m), {})
+    check(until(lambda: every().get(Q, {}).get("idle") and every()[Q].get("open")), "un programa abierto que no suena sale solo en la página", every())
+    r = ask(t="volume", app=Q, name="", vol=0.4); check(r.get("ok") and until(lambda: abs(every()[Q]["vol"] - 0.4) < 0.011, 3), "y se le puede dejar el volumen puesto", (r, every().get(Q)))
+    sound(); check(until(lambda: Q in (x := every()) and not x[Q].get("idle") and abs(now()[Q]["vol"] - 0.4) < 0.011, 12), "al ponerse a sonar, suena a ese", (every().get(Q), pactl("list", "sink-inputs")[-900:] if SYS == "linux" else ""))
+    [p.kill() for p in open_ if p is q or p.args[0].endswith("/spotify")]; t = time.time(); check(until(lambda: Q not in every(), 6), "al cerrarlo, se va solo (s)", round(time.time() - t, 1))
+    if SYS == "linux": m_.kill()
+    time.sleep(3); k = len(said); time.sleep(2.5); check(len(said) == k, "si nada cambia, no manda nada")
 except SystemExit: pass
 finally:
     for p in reversed(open_): p.kill()

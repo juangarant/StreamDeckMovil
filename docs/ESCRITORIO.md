@@ -8,7 +8,8 @@ El móvil funciona solo, sin instalar nada. **SDM Escritorio** añade lo que el 
 - **Perfiles automáticos**: una página se muestra sola cuando tienes delante una app (un juego, Photoshop…).
 - **Micrófono del ordenador**: silenciar/activar con una tecla.
 - **Volumen de cada programa**: bajar el juego sin tocar la música, arrastrando el dedo por su tecla. También hay una página que se
-  llena sola con los que suenan. (En Mac, desde macOS 14.2: mira «Mac: el volumen de cada programa».)
+  llena sola con los programas con sonido que estén abiertos, suenen o no: salen al abrirlos y se van al cerrarlos.
+  Uno poco conocido sale cuando suena por primera vez, y desde entonces siempre que esté abierto. (En Mac, desde macOS 14.2: mira «Mac: el volumen de cada programa».)
 - **El icono de cada programa**, el mismo que tiene en el ordenador, en sus teclas y en las listas del editor.
 - **OBS aunque el firewall no deje**: si el móvil no llega a OBS, la app le lleva la conexión por dentro del ordenador.
 

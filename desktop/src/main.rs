@@ -31,6 +31,7 @@ mod log;
 mod media;
 mod mixer;
 mod net;
+mod open;
 mod output;
 #[cfg(target_os = "linux")]
 mod pulse;

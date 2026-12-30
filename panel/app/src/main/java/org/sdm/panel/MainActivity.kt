@@ -319,12 +319,12 @@ class MainActivity : Activity() {
     private fun fillVolumes() {
         val d = deck ?: return
         if (shown != null && view.touching) return // con el dedo puesto no se mueve nada: lo hará el siguiente segundo
-        val full = volumePages.fill(d, PcData.apps(), view.page) { Iconos.of(it.id, it.name) }
+        val full = volumePages.fill(d, PcData.apps()) { Iconos.of(it.id, it.name) }
         if (full !== shown) { shown = full; view.deck = full }
         view.noSound = when {
             !AgentLink.connected -> "Hace falta SDM Escritorio en el ordenador."
             !AgentLink.knows("volumenes") -> if (AgentLink.os == "mac") "El Mac necesita macOS 14.2 o posterior." else "Actualiza SDM Escritorio en el ordenador."
-            else -> "Pon algo a sonar y saldrá aquí."
+            else -> "Abre uno en el ordenador y saldrá aquí."
         }
     }
 

@@ -98,8 +98,11 @@ try:
     # Los navegadores suenan desde un proceso suyo que no tiene nombre ni icono: tienen que salir con el del navegador.
     (tmp / "tono.html").write_text("<button onclick='suena()' style='width:300px;height:200px'>Suena</button><script>function suena() { const c = new AudioContext(), o = c.createOscillator(), g = c.createGain(); o.frequency.value = 440; g.gain.value = 0.2; o.connect(g).connect(c.destination); o.start(); document.title = c.state; } if (location.search) suena();</script>")
     extra.append(subprocess.Popen([sys.executable, "-m", "http.server", "4446", "-b", "127.0.0.1", "-d", str(tmp)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    # Abierto sin que suene nada: sale igual, se le puede cambiar el volumen y se va al cerrarlo.
+    sh("open", "-g", "-a", "Safari"); ok = until(lambda: m.now().get("com.apple.safari", {}).get("idle"), 20); check(ok, "Safari, abierto sin sonar, sale", m.now())
+    r = m.volume("com.apple.safari", 0.5); check(r.get("ok") and m.now().get("com.apple.safari", {}).get("vol") == 0.5, "y se le cambia el volumen", r); m.volume("com.apple.safari", 1); sh("pkill", "-x", "Safari"); t = time.time(); check(until(lambda: "com.apple.safari" not in m.now(), 5), "al cerrarlo, se va (s)", round(time.time() - t, 1)); time.sleep(1)
     def browser(name, id):
-        ok = until(lambda: id in m.now(), 30) and sounds(1, 0, 8) and m.now().get(id, {}).get("name") == name
+        ok = until(lambda: id in (x := m.now()) and not x[id].get("idle"), 30) and sounds(1, 0, 8) and m.now().get(id, {}).get("name") == name
         if not check(ok, f"{name}: sale con su nombre", (heard(), m.now())): print(sh(TOOL, "procesos").stdout, sh("bash", "-c", "ps -Ao pid,ppid,etime,pcpu,args | grep -i 'chrome\\|safari' | cut -c1-230").stdout); photo(name.split()[-1].lower())
         r = m.volume(id, 0.5); check(r.get("ok") and sounds(0.25, 0), "y se baja", (r, heard())); m.volume(id, 1)
     sh("sudo", "xattr", "-dr", "com.apple.quarantine", "/Applications/Google Chrome.app"); t = time.time()

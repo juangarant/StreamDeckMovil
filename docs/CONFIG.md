@@ -60,7 +60,7 @@ El móvil cambia al momento. Guarda siempre también la versión anterior, por s
 | `folder` | `true`: es una carpeta (se abre encima desde una tecla `folder` y no tiene pestaña) |
 | `perfil` | Aplicaciones que la muestran sola al usarlas (necesita SDM Escritorio) |
 | `fondo` | Su propio fondo, distinto del de las demás ([abajo](#aspecto)) |
-| `volumenes` | `true`: se llena sola con el volumen de cada programa que suena ▲. No lleva `keys` |
+| `volumenes` | `true`: se llena sola con el volumen de cada programa con sonido abierto ▲. No lleva `keys` |
 | `donde` | En esa página, qué cambian sus teclas en Mac: nada (lo que se oye y el directo), `"yo"` o `"directo"` ▲ |
 | `ocultos` | En una página de volúmenes, los programas que no salen: `{"discord": "Discord"}` |
 | `id` | Lo pone el editor, y no cambia: así puede juntar lo que se edita a la vez en el móvil y en el ordenador. A mano no hace falta |

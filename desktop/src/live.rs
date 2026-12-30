@@ -77,6 +77,7 @@ fn watch() {
     let mut player = media::Player::new();
     let mut stats_at = Instant::now();
     loop {
+        let wait = Duration::from_millis(if mixer::waiting() { 200 } else { 1000 });
         let want = {
             let Ok(mut s) = STATE.lock() else { return };
             if s.want == Want::default() {
@@ -85,7 +86,7 @@ fn watch() {
                     s = next;
                 }
             } else if !s.poke && s.asked == asked {
-                let Ok((next, _)) = CHANGED.wait_timeout(s, Duration::from_secs(1)) else { return };
+                let Ok((next, _)) = CHANGED.wait_timeout(s, wait) else { return };
                 s = next;
             }
             s.poke = false;

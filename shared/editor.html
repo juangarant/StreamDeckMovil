@@ -1542,7 +1542,7 @@ function goPage(i) { const looking = sheetMode === "look"; if (!looking) shut(tr
 function drawTip() {
   const t = $("#tip"), off = !loaded, vols = isVols(cfg.pages[page]), empty = loaded && !keys().length && !isOpen() && !(vols && $("#grid .key"));
   t.hidden = !off && !empty; if (t.hidden) return;
-  if (empty && vols) return t.replaceChildren(h("div", {}, icon("sliders-horizontal"), h("span", {}, h("b", {}, "Se llena sola"), h("small", {}, "En el móvil, aquí sale el volumen de cada programa que suene.")), wide.matches ? null : button("Elegir programas", openPage, { cls: "btn primary" })));
+  if (empty && vols) return t.replaceChildren(h("div", {}, icon("sliders-horizontal"), h("span", {}, h("b", {}, "Se llena sola"), h("small", {}, "En el móvil, aquí sale el volumen de cada programa con sonido que tengas abierto.")), wide.matches ? null : button("Elegir programas", openPage, { cls: "btn primary" })));
   t.replaceChildren(h("div", { style: empty ? "cursor:pointer" : null, onclick: empty ? e => { if (!e.target.closest("button")) newKey(0); } : null }, icon(off ? "cable" : "plus"), h("span", {}, h("b", {}, off ? (APP ? "Un momento…" : "No encuentro el móvil") : isFolderPage(page) ? "Carpeta vacía" : "Página vacía"),
     h("small", {}, off ? (APP ? "El panel está arrancando." : "Enchúfalo al ordenador y el editor sigue solo.") : "Toca un hueco para crear una tecla.")),
     empty && obsLive && !isFolderPage(page) ? button("Llenarla con mi OBS", () => obsPage(true), { cls: "btn primary" }) : null, empty && !wide.matches && !isFolderPage(page) ? button("Volumen de cada programa", volsPage) : null));
@@ -2292,7 +2292,7 @@ function directoPart() {
   const fill = () => {
     if (!obsLive) return box.replaceChildren(note("Con OBS abierto y conectado, aquí eliges qué programas salen en el directo."));
     if (!dirAll) return box.replaceChildren(note("Mirando tu OBS…"));
-    const mine = dirAll.programs || [], l = pcVols && pcVols.ok ? pcVols.volumes : [], all = [...mine, ...l.filter(o => !mine.some(m => m.id === o.id))].sort((a, b) => a.name.localeCompare(b.name)), whole = dirAll.whole || [];
+    const mine = dirAll.programs || [], l = pcVols && pcVols.ok ? pcVols.volumes.filter(o => !o.idle) : [], all = [...mine, ...l.filter(o => !mine.some(m => m.id === o.id))].sort((a, b) => a.name.localeCompare(b.name)), whole = dirAll.whole || [];
     box.replaceChildren(...all.map(o => progRow(o, busy === o.id ? "Un momento…" : null, mine.some(m => m.id === o.id), on => go({ action: on ? "add" : "remove", id: o.id, name: o.name }), !!busy)),
       note(all.length ? "¿No está el tuyo? Ponlo a sonar un momento y saldrá aquí. Elige solo los que uses en el directo." : "Ahora no suena ningún programa. Pon a sonar el que quieras y saldrá aquí."),
       ...(whole.length ? [h("h3", {}, "Fuentes con todo el sonido del Mac"), ...whole.map(o => toggle(o.name, o.on ? "Encendida: los programas se oirán dos veces" : "Silenciada para que los programas no se oigan dos veces", o.on, on => go({ action: "whole", name: o.name, on }), !!busy))] : []),
@@ -2309,7 +2309,7 @@ function volumeDetail(k, a) {
     box.replaceChildren(...(all.length ? [chips(all.map(o => ({ n: o.name, o, pic: appPic(o, true) })), x => x.o.id === a.app, x => { if (x.o.id === a.app) return; const tag = "prog" + ++gives;
         upd(() => { const was = a.name; Object.assign(k.action, { app: x.o.id, name: x.o.name }); if (!editingStep) nameIt(k, x.o.name, was && shortName(was)); }, tag); wearProg(k, tag); })] : []),
       note(!agentOn ? "Con SDM Escritorio conectado, aquí eliges de qué programa." : !pcVols ? "Mirando qué programas suenan…" : !pcVols.ok ? "No se han podido leer los programas: " + pcVols.error + "."
-        : a.app && !here ? `«${a.name || a.app}» no está sonando ahora. La tecla funcionará cuando suene.` : l.length ? "¿No está el tuyo? Ponlo a sonar un momento y saldrá aquí." : "Ahora no suena ningún programa. Pon a sonar el que quieras y saldrá aquí."));
+        : a.app && !here ? `«${a.name || a.app}» no está abierto ahora. La tecla funcionará cuando lo abras.` : l.length ? "¿No está el tuyo? Ponlo a sonar un momento y saldrá aquí." : "Ahora no hay ningún programa con sonido abierto. Abre el que quieras y saldrá aquí."));
   };
   fill(); if (volsOk()) watchVols(box, fill);
   return h("div", {}, h("h3", {}, "Programa"), agentOn && !agentInfo.volumen ? null : box, a.app && ownIcon(k) ? h("div", { class: "btns" }, ownIcon(k)) : null, note(WIDE_NOTE), a.app ? wherePart(a, v => upd(() => setWhere(k.action, v))) : null, volsNeed());
@@ -2342,7 +2342,7 @@ function drawVols(mirar) {
 }
 function volsPage() {
   change(() => { const p = cfg.pages[page]; p.volumenes = true; if (/^Página \d+$/.test(p.name || "")) p.name = "Volumen"; });
-  closeSheet(true); toast("Aquí saldrán los programas que suenen", ["Deshacer", undo]);
+  closeSheet(true); toast("Aquí saldrán los programas con sonido que abras", ["Deshacer", undo]);
 }
 function volsParts(p) {
   const box = h("div", {}), hide = () => cfg.pages[page].ocultos || {};
@@ -2350,7 +2350,7 @@ function volsParts(p) {
     const off = hide(), l = pcVols && pcVols.ok ? pcVols.volumes : [], all = [...l, ...Object.keys(off).filter(id => !l.some(o => o.id === id)).map(id => ({ id, name: off[id] }))].sort((a, b) => a.name.localeCompare(b.name));
     box.replaceChildren(...all.map(o => progRow(o, null, !Object.hasOwn(off, o.id), on => {
       change(() => { const p = cfg.pages[page], n = { ...p.ocultos }; if (on) delete n[o.id]; else n[o.id] = o.name; if (Object.keys(n).length) p.ocultos = n; else delete p.ocultos; }); fill(); })),
-      note(all.length ? "Quita los que no quieras ver en la página." : volsOk() && !pcVols ? "Mirando qué programas suenan…" : pcVols && !pcVols.ok && agentOn ? "No se han podido leer los programas: " + pcVols.error + "." : "Ahora no suena ningún programa. Cuando suene alguno, saldrá aquí."));
+      note(all.length ? "Salen al abrirlos y se van al cerrarlos. Quita los que no quieras ver. ¿Falta alguno? Ponlo a sonar unos segundos y SDM lo recordará." : volsOk() && !pcVols ? "Mirando qué programas suenan…" : pcVols && !pcVols.ok && agentOn ? "No se han podido leer los programas: " + pcVols.error + "." : "Ahora no hay ningún programa con sonido abierto. Al abrir uno, saldrá aquí."));
   };
   fill(); if (volsOk()) watchVols(box, () => { fill(); drawVols(); if (sheetMode === "page") drawThumb(); });
   return [h("h3", {}, "Programas que salen"), box, wherePart(p, v => { change(() => setWhere(cfg.pages[page], v)); redrawPage(); }), volsNeed(agentInfo.volumenes)].filter(Boolean);

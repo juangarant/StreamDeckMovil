@@ -51,15 +51,16 @@ object PcData {
     /** ¿Hay una página que los enseña todos? */
     fun all(cfg: JSONObject): Boolean { val p = cfg.optJSONArray("pages") ?: return false; return (0 until p.length()).any { i -> p.optJSONObject(i)?.let { Deck.auto(it) } == true } }
 
-    /** Un programa del ordenador que está sonando. */
-    class App @JvmOverloads constructor(val id: String, val name: String, val state: KeyState, /** Cómo lo llama macOS y qué proceso es, para que OBS lo recoja. */ val bundle: String = "", val pid: Long = 0) { internal var gone = 0L; val here get() = gone == 0L }
+    /** Un programa con sonido del ordenador. [open]: el ordenador sabe si está abierto, así que si deja de salir es que se ha cerrado. */
+    class App @JvmOverloads constructor(val id: String, val name: String, val state: KeyState, /** Cómo lo llama macOS y qué proceso es, para que OBS lo recoja. */ val bundle: String = "", val pid: Long = 0, val open: Boolean = false) { internal var gone = 0L; val here get() = gone == 0L }
     private val heard = LinkedHashMap<String, App>()
     private const val STAY = 8000L
-    /** Los que suenan ahora. Entre una canción y otra hay un silencio: el que se calla sigue aquí unos segundos. */
+    /** Los que hay ahora. De los que no se sabe si están abiertos, entre una canción y otra hay un silencio: siguen aquí unos segundos. */
     @Synchronized fun apps(now: Long = System.nanoTime() / 1_000_000): List<App> { heard.values.removeAll { it.gone != 0L && now - it.gone > STAY }; return heard.values.sortedBy { it.id == "sonidos-del-sistema" } }
     private fun hear(l: org.json.JSONArray) {
         val now = System.nanoTime() / 1_000_000; val here = HashSet<String>()
-        for (i in 0 until l.length()) { val a = l.optJSONObject(i) ?: continue; val id = a.optString("id"); if (id.isEmpty() || !here.add(id)) continue; if (Directo.on && a.optLong("pid") != heard[id]?.takeIf { it.here }?.pid) Directo.poke(); heard[id] = App(id, a.optString("name").ifEmpty { id }, level(a), a.optString("bundle"), a.optLong("pid")) }
+        for (i in 0 until l.length()) { val a = l.optJSONObject(i) ?: continue; val id = a.optString("id"); if (id.isEmpty() || !here.add(id)) continue; if (Directo.on && a.optLong("pid") != heard[id]?.takeIf { it.here }?.pid) Directo.poke(); heard[id] = App(id, a.optString("name").ifEmpty { id }, level(a), a.optString("bundle"), a.optLong("pid"), a.optBoolean("open") || heard[id]?.open == true) }
+        heard.values.removeAll { it.id !in here && it.open }
         for (a in heard.values) if (a.id !in here && a.gone == 0L) a.gone = now
     }
     private fun level(a: JSONObject): KeyState { val off = a.optBoolean("muted"); return KeyState(false, if (off) "Silenciado" else null, null, off = off, vol = a.optDouble("vol", 0.0).toFloat().coerceAtLeast(0f)) }
