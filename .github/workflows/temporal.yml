@@ -1,0 +1,29 @@
+name: Temporal, dónde guarda Windows el volumen
+on: { push: { paths: [.github/workflows/temporal.yml] } }
+permissions: {}
+jobs:
+  mira:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, windows-11-arm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - shell: python
+        run: |
+          import subprocess, sys, time, winreg, math, struct, wave
+          subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'pycaw'])
+          with wave.open('t.wav','wb') as w: w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100); w.writeframes(b'\1\0'*88200*30)
+          p = subprocess.Popen([sys.executable, '-c', "import winsound; winsound.PlaySound('t.wav', winsound.SND_FILENAME)"]); time.sleep(4)
+          from pycaw.pycaw import AudioUtilities
+          for s in AudioUtilities.GetAllSessions():
+              if s.Process and 'python' in s.Process.name().lower(): s.SimpleAudioVolume.SetMasterVolume(0.37, None); s.SimpleAudioVolume.SetMute(1, None); print('puesto', s.Identifier)
+          def vuelca(que):
+              print('==', que)
+              for base in (r'Software\Microsoft\Internet Explorer\LowRegistry\Audio\PolicyConfig\PropertyStore', r'Software\Microsoft\Multimedia\Audio\PolicyConfig\PropertyStore'):
+                  try: k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, base)
+                  except OSError as e: print(base, e); continue
+                  for i in range(winreg.QueryInfoKey(k)[0]):
+                      n = winreg.EnumKey(k, i); s = winreg.OpenKey(k, n); print(base[-40:], n, repr(winreg.QueryValue(k, n)))
+                      for j in range(winreg.QueryInfoKey(s)[0]):
+                          g = winreg.EnumKey(s, j); u = winreg.OpenKey(s, g)
+                          for v in range(winreg.QueryInfoKey(u)[1]): print('   ', g, winreg.EnumValue(u, v))
+          vuelca('al momento'); time.sleep(3); vuelca('a los 3 s'); p.kill(); time.sleep(3); vuelca('cerrado')
