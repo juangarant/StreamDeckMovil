@@ -1,0 +1,51 @@
+name: Temporal, volumen en Windows 11
+on: { push: { paths: [.github/workflows/temporal.yml] } }
+permissions: {}
+jobs:
+  mira:
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    steps:
+      - uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
+      - shell: python
+        run: |
+          import subprocess, sys, time, winreg, struct, wave
+          subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'pycaw'])
+          with wave.open('t.wav','wb') as w: w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100); w.writeframes(b'\1\0'*88200*30)
+          p = subprocess.Popen([sys.executable, '-c', "import winsound; winsound.PlaySound('t.wav', winsound.SND_FILENAME)"]); time.sleep(4)
+          from pycaw.pycaw import AudioUtilities
+          print(sys.getwindowsversion())
+          for s in AudioUtilities.GetAllSessions():
+              if s.Process and 'python' in s.Process.name().lower(): s.SimpleAudioVolume.SetMasterVolume(0.37, None); s.SimpleAudioVolume.SetMute(1, None); print('puesto', s.Identifier)
+          V = struct.pack('<f', 0.37)
+          def busca(raiz, nombre, base):
+              def anda(ruta):
+                  try: k = winreg.OpenKey(raiz, ruta)
+                  except OSError: return
+                  sub, vals, _ = winreg.QueryInfoKey(k)
+                  for i in range(vals):
+                      try: n, v, t = winreg.EnumValue(k, i)
+                      except OSError: continue
+                      b = v if isinstance(v, bytes) else b''
+                      s = f'{n} {v}' if not b else n
+                      if 'python.exe' in s.lower() and ('audio' in ruta.lower() or '%b{' in s) or V in b: print(nombre, ruta, '|', repr(n), repr(v)[:300], t)
+                  for i in range(sub):
+                      try: n = winreg.EnumKey(k, i)
+                      except OSError: break
+                      if '%b{' in n or 'python.exe' in n.lower() and 'audio' in ruta.lower(): print(nombre, 'CLAVE', ruta, n)
+                      anda(ruta + '\\' + n if ruta else n)
+              anda(base)
+          time.sleep(3)
+          for que in ('sonando', 'cerrado'):
+              print('==', que); busca(winreg.HKEY_CURRENT_USER, 'HKCU', 'Software'); busca(winreg.HKEY_LOCAL_MACHINE, 'HKLM', r'SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices'); p.kill(); time.sleep(4)
+          base = r'Software\Microsoft\Internet Explorer\LowRegistry\Audio\PolicyConfig\PropertyStore'
+          print('== el sitio de siempre')
+          try:
+              k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, base)
+              for i in range(winreg.QueryInfoKey(k)[0]):
+                  n = winreg.EnumKey(k, i); print(n, repr(winreg.QueryValue(k, n)))
+                  s = winreg.OpenKey(k, n)
+                  for j in range(winreg.QueryInfoKey(s)[0]):
+                      g = winreg.EnumKey(s, j); u = winreg.OpenKey(s, g)
+                      for v in range(winreg.QueryInfoKey(u)[1]): print('   ', g, winreg.EnumValue(u, v))
+          except OSError as e: print(e)
