@@ -88,7 +88,7 @@ try:
     check(until(lambda: last() == [], 6), "al cerrarlo, la tecla se entera", last())
     # Abiertos sin sonar: salen igual, se les puede dejar el volumen puesto, y se van al cerrarlos.
     if SYS == "linux":
-        def quiet(name): shutil.copy(shutil.which("sleep"), tmp / ("q" + name)); (tmp / "q").mkdir(exist_ok=True); shutil.move(tmp / ("q" + name), tmp / "q" / name); return run(str(tmp / "q" / name), "60")
+        def quiet(name): shutil.copy(shutil.which("bash"), tmp / ("q" + name)); (tmp / "q").mkdir(exist_ok=True); shutil.move(tmp / ("q" + name), tmp / "q" / name); return run(str(tmp / "q" / name), "-c", "read x", stdin=subprocess.PIPE)
         Q, q = "spotify", quiet("spotify"); m_ = quiet("musica"); quiet("notas"); sound = lambda: play("spotify")
         pit = run("paplay", "--client-name=libcanberra", "--property=media.role=event", str(tmp / "tono.wav")); until(lambda: "libcanberra" in pactl("list", "sink-inputs"))
         l = until(lambda: (x := now()) and "spotify" in x and "musica" in x and x) or now(); check(l.get("musica", {}).get("idle") is True and "notas" not in l, "el que ya ha sonado sale con solo estar abierto; uno sin sonido, no", l)
