@@ -1,23 +1,17 @@
-name: Temporal, volumen en Windows 11
+name: Temporal, volumen en Windows
 on: { push: { paths: [.github/workflows/temporal.yml] } }
 permissions: {}
 jobs:
   mira:
-    runs-on: windows-11-arm
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, windows-11-arm] } }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: { persist-credentials: false }
-      - run: powershell -NoProfile -ExecutionPolicy Bypass -File desktop/pruebas/windows11.ps1 -Sonido
-      - run: cargo test --manifest-path desktop/Cargo.toml --no-run
-      - shell: python
-        run: |
-          import subprocess, sys, time, wave
-          with wave.open('t.wav','wb') as w: w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100); w.writeframes(b'\1\0'*88200*30)
-          subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'pycaw'])
-          p = subprocess.Popen([sys.executable, '-c', "import winsound; winsound.PlaySound('t.wav', winsound.SND_FILENAME)"]); time.sleep(3)
-          from pycaw.pycaw import AudioUtilities
-          for s in AudioUtilities.GetAllSessions():
-              if s.Process and 'python' in s.Process.name().lower(): s.SimpleAudioVolume.SetMasterVolume(0.37, None); s.SimpleAudioVolume.SetMute(1, None); print('puesto', s.Identifier, flush=True)
-          for i in range(2):
-              subprocess.run('cargo test --manifest-path desktop/Cargo.toml volcado -- --ignored --nocapture', shell=True); subprocess.run(r'reg query "HKCU\Software\Microsoft\Internet Explorer\LowRegistry\Audio\PolicyConfig\PropertyStore" /s', shell=True); p.kill(); time.sleep(3)
+      - if: matrix.os == 'windows-latest'
+        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
+      - if: matrix.os != 'windows-latest'
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File desktop/pruebas/windows11.ps1 -Sonido
+      - run: cargo build --manifest-path desktop/Cargo.toml
+      - run: python desktop/pruebas/volumen.py desktop/target/debug/sdm-escritorio.exe

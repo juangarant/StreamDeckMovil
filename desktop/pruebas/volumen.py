@@ -106,9 +106,11 @@ try:
     if SYS == "windows" or "pipewire" in sys.argv:
         if SYS == "windows":
             ff = str(tmp / "firefox.exe"); shutil.copy(shutil.which("powershell"), ff); ps = lambda c: run(ff, "-NoProfile", "-Command", c); player = f"(New-Object Media.SoundPlayer '{tmp / 'tono.wav'}')"
+            for d in "a", "b", "c":  # otros con el mismo nombre en otras carpetas, que se quedan al 100 %
+                (tmp / d).mkdir(); shutil.copy(ff, tmp / d / "firefox.exe"); x = run(str(tmp / d / "firefox.exe"), "-NoProfile", "-Command", player + ".PlaySync()"); until(lambda: "firefox" in now() and not now().get("firefox", {}).get("idle"), 15); x.kill(); until(lambda: "firefox" not in now())
             x = ps(player + ".PlaySync()"); idle = lambda: ps(f"Add-Type -A System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = 'Prueba'; $t = New-Object Windows.Forms.Timer; $t.Interval = 100; $t.add_Tick({{ if (Test-Path '{tmp / 'ya2'}') {{ $t.Stop(); {player}.Play() }} }}); $t.Start(); $f.ShowDialog()"); again = lambda: (tmp / "ya2").touch()
         else: x = play("firefox"); idle = lambda: quiet("firefox"); again = lambda: play("firefox")
-        until(lambda: "firefox" in now()); ask(t="volume", app="firefox", name="", vol=0.35); ask(t="volume", app="firefox", name=""); time.sleep(1.4); x.kill(); check(until(lambda: "firefox" not in every(), 6), "suena un momento y se cierra", every().get("firefox"))
+        until(lambda: "firefox" in now() and not now().get("firefox", {}).get("idle"), 15); ask(t="volume", app="firefox", name="", vol=0.35); ask(t="volume", app="firefox", name=""); time.sleep(1.4); x.kill(); check(until(lambda: "firefox" not in every(), 6), "suena un momento y se cierra", every().get("firefox"))
         idle(); f1 = until(lambda: every().get("firefox"), 20) or {}; check(f1.get("idle") and f1["muted"] and abs(f1["vol"] - 0.35) < 0.011, "al volver a abrirlo sale como se quedó, no al 100 %", f1)
         again(); until(lambda: (y := every().get("firefox")) and not y.get("idle"), 12); time.sleep(1.2); f2 = every().get("firefox", {}); check(not f2.get("idle") and f2["muted"] == f1.get("muted") and abs(f2["vol"] - f1.get("vol", 9)) < 0.011, "y al sonar, está igual que se veía", f2)
         [p.kill() for p in open_ if "firefox" in p.args[0]]

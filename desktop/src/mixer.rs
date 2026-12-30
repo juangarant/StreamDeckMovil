@@ -309,7 +309,7 @@ mod os {
 
     /// Cómo dejó Windows el volumen de cada programa en cada salida, y si estaba silenciado: así volverá a sonar.
     pub struct Saved {
-        /// Salida, programa, volumen y silencio.
+        /// Salida, archivo del programa, volumen y silencio.
         all: Vec<(String, String, f32, bool)>,
         /// La salida puesta ahora.
         main: String,
@@ -338,7 +338,7 @@ mod os {
                     continue;
                 }
                 let whole = String::from_utf16_lossy(&text[..(size as usize / 2).saturating_sub(1)]);
-                let Some((at, stem)) = whole.split_once('|').map(|w| w.0).zip(super::session_path(&whole).map(|p| crate::active::stem(&p).to_lowercase())) else { continue };
+                let Some((at, file)) = whole.split_once('|').map(|w| w.0).zip(super::session_path(&whole)) else { continue };
                 let inside = HSTRING::from(format!("{name}\\{{219ED5A0-9CBF-4F3A-B927-37C9E5C5F14F}}"));
                 let blob = |k: windows::core::PCWSTR| {
                     let (mut b, mut size) = ([0u8; 64], 64u32);
@@ -347,29 +347,9 @@ mod os {
                 // El que nunca se ha tocado no lleva nada dentro: está entero.
                 let vol = blob(w!("3")).and_then(|b| super::kept_volume(&b)).unwrap_or(1.0);
                 let muted = blob(w!("5")).is_some_and(|b| super::kept_mute(&b));
-                out.all.push((at.to_string(), stem, vol, muted));
+                out.all.push((at.to_string(), file, vol, muted));
             }
             let _ = RegCloseKey(store);
-        }
-        out
-    }
-
-    #[cfg(test)]
-    pub fn dump() -> String {
-        let _com = crate::system::Com::new();
-        let s = saved();
-        let mut out = format!("salida puesta: {:?}\nguardado: {:#?}\n", s.main, s.all);
-        unsafe {
-            let d = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL).and_then(|e| e.GetDefaultAudioEndpoint(eRender, eMultimedia));
-            let t = d.as_ref().map_err(|e| e.clone()).and_then(|d| d.Activate::<IDeviceTopology>(CLSCTX_ALL, None));
-            let c = t.as_ref().map_err(|e| e.clone()).and_then(|t| t.GetConnector(0));
-            out += &format!("topología: {:?}\nconector: {:?}\n", t.as_ref().err(), c.as_ref().err());
-            if let Ok(c) = c {
-                out += &format!("de conector: {:?}\nde aparato: {:?}\n", c.GetConnectorIdConnectedTo().map(|p| p.to_string()), c.GetDeviceIdConnectedTo().map(|p| p.to_string()));
-            }
-        }
-        for s in streams().unwrap_or_default() {
-            out += &format!("suena: {:?}\n", s.app);
         }
         out
     }
@@ -378,7 +358,11 @@ mod os {
     pub fn now(s: &Saved, id: &str, _name: &str, kept: &str) -> Option<(f32, bool)> {
         let at = if kept.is_empty() { &s.main } else { kept };
         let at = super::port(at);
-        s.all.iter().find(|a| a.1 == id && !at.is_empty() && super::port(&a.0) == at).map(|a| (a.2, a.3))
+        let same: Vec<_> = s.all.iter().filter(|a| !at.is_empty() && super::port(&a.0) == at && crate::active::stem(&a.1).eq_ignore_ascii_case(id)).collect();
+        // Puede haber otro que se llame igual, o el mismo en la carpeta de una versión anterior: cada uno tiene el suyo.
+        let own = path(id).map(|p| super::tail(&p));
+        let one = same.iter().find(|a| own.as_ref() == Some(&super::tail(&a.1))).or(if same.len() == 1 { same.first() } else { None });
+        one.map(|a| (a.2, a.3))
     }
 
     /// El archivo de cada programa que ha sonado o ha estado delante, para su icono.
@@ -467,6 +451,12 @@ fn port(id: &str) -> String {
         parts.remove(2);
     }
     parts.join("#").to_lowercase()
+}
+/// Un archivo sin decir en qué disco: «C:\Juegos\juego.exe» y «\Device\HarddiskVolume3\Juegos\juego.exe» son el mismo.
+#[cfg(any(windows, test))]
+fn tail(p: &str) -> String {
+    let p = p.to_lowercase();
+    if p.starts_with("\\device\\") { p.split('\\').skip(3).collect::<Vec<_>>().join("\\") } else { p.split_once(":\\").map_or(p.as_str(), |x| x.1).to_string() }
 }
 #[cfg(any(windows, test))]
 fn kept_mute(b: &[u8]) -> bool {
@@ -667,17 +657,11 @@ mod tests {
         assert_eq!(kept_volume(b"\x04\x00\x00\x00\x00\x00\x00\x00\xa4p\xbd>\x00\x00\x00\x00"), Some(0.37));
         assert!(kept_mute(b"\x0b\x00\x00\x00\x00\x00\x00\x00\xff\xff\x00\x00") && !kept_mute(b"\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"));
         assert!(kept_volume(b"\x04\x00").is_none() && kept_volume(b"\x04 \x00\x00\x00\x00\x00\x00\x18\x00\x00\x00").is_none() && !kept_mute(b""));
+        assert_eq!(tail(r"C:\Juegos\Juego.exe"), tail(r"\Device\HarddiskVolume3\juegos\juego.exe"));
+        assert_ne!(tail(r"C:\Discord\app-1\Discord.exe"), tail(r"\Device\HarddiskVolume3\Discord\app-2\Discord.exe"));
         let (own, noted) = (r"{2}.\\?\root#media#0000#{6994AD04}\out1_topo/00010001", r"{2}.\\?\root#media#{6994ad04}\out1_topo/00010001");
         assert!(port(own) == port(noted) && port(own) != port(r"{2}.\\?\root#media#0000#{6994ad04}\out2_topo/00010001") && port("").is_empty());
         assert_eq!(session_path(r"{2}.\\?\root#media#{6994}\topo/00010001|\Device\HarddiskVolume3\Python\python.exe%b{0}").as_deref(), Some(r"\Device\HarddiskVolume3\Python\python.exe"));
-    }
-
-    /// Para mirar en un Windows lo que se lee: `cargo test volcado -- --ignored --nocapture`.
-    #[cfg(windows)]
-    #[test]
-    #[ignore]
-    fn volcado() {
-        println!("{}", os::dump());
     }
 
     /// Lo que guardan de verdad WirePlumber 0.5 (Ubuntu 26.04) y 0.4 (24.04).
