@@ -49,12 +49,16 @@ def stop():
     except OSError: pass
     return wait(lambda: not copies(), 10)
 def hello(timeout=20):
-    """Hace de móvil un momento: ¿qué compilación llama?"""
+    """Hace de móvil un momento: ¿qué compilación llama? Como él, si una cuelga sin decir nada (la que se está cerrando), espera a la siguiente."""
     with socket.socket() as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((PHONE, 7881)); s.listen(2); s.settimeout(timeout)
-        try:
-            c, _ = s.accept(); c.settimeout(10); m = json.loads(c.makefile("rb").readline()); c.close(); return m["build"]
-        except (OSError, ValueError): return None
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((PHONE, 7881)); s.listen(2); end = time.time() + timeout
+        while (left := end - time.time()) > 0:
+            s.settimeout(left)
+            try: c, _ = s.accept()
+            except OSError: return None
+            try: c.settimeout(10); return json.loads(c.makefile("rb").readline())["build"]
+            except (OSError, ValueError): pass
+            finally: c.close()
 def offer(build, data, sums=None):
     files.clear(); files.update({"build-escritorio.txt": f"{build}\n".encode(), ASSET: data, "sumas-escritorio.txt": f"{sums or hashlib.sha256(data).hexdigest()}  {ASSET}\n".encode()})
 

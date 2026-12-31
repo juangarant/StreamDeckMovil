@@ -1045,9 +1045,26 @@ class DeckView(ctx: Context) : View(ctx) {
     /** ¿Las tapas de este estilo no llevan su color, sino uno neutro? */
     private val darkCap get() = skin.style == Style.NEON || skin.style == Style.PLAIN
 
-    /** Mezclador: la tecla se llena hasta donde está el volumen, con una raya en el borde. */
-    private fun drawVolume(canvas: Canvas, k: Key, vol: Float, m: Mold, muted: Boolean, look: Look, vararg words: RectF) {
-        val v = vol.coerceIn(0f, 1f)
+    /** Cuánto suena el programa de una tecla de volumen: de 0 a 1, [PcData.CALLADO] o [PcData.NI_IDEA]. */
+    var sound: ((Key) -> Float)? = null
+    /** Lo que se ve de cada una: el sonido sube de golpe y baja poco a poco, y la que se calla se va apagando ([dim]). */
+    private class Meter(var level: Float, var dim: Float, var at: Long, var known: Boolean = false)
+    private val meters = HashMap<String, Meter>()
+    private fun meterOf(id: String, k: Key, muted: Boolean, now: Long): Meter? {
+        val s = sound?.invoke(k) ?: return null
+        val to = if (muted) 0f else s.coerceAtLeast(0f); val rest = if (s == PcData.CALLADO && !muted) 1f else 0f
+        val m = meters.getOrPut(id) { Meter(to, rest, now) }; m.known = s != PcData.NI_IDEA && !muted
+        val t = (now - m.at) / 1000f; m.at = now
+        if (t > 0.6f || still) { m.level = to; m.dim = rest; return m } // no se estaba viendo
+        m.level = if (to > m.level) m.level + (to - m.level) * (t * 20).coerceAtMost(1f) else (m.level - t * 1.3f).coerceAtLeast(to)
+        m.dim = if (rest > m.dim) (m.dim + t * 2f).coerceAtMost(rest) else (m.dim - t * 5f).coerceAtLeast(rest)
+        if (abs(m.level - to) > 0.004f || m.dim != rest) animSlow = true
+        return m
+    }
+
+    /** Mezclador: la tecla se llena hasta donde está el volumen, con una raya en el borde. Por dentro de lo lleno sube y baja lo que suena. */
+    private fun drawVolume(canvas: Canvas, k: Key, vol: Float, m: Mold, muted: Boolean, look: Look, vararg words: RectF): Float {
+        val v = vol.coerceIn(0f, 1f); val s = meterOf(look.id, k, muted, SystemClock.uptimeMillis()); val dim = s?.dim ?: 0f
         canvas.save()
         canvas.clipPath(m.outline)
         val across = lies(k)
@@ -1055,16 +1072,23 @@ class DeckView(ctx: Context) : View(ctx) {
         // En las teclas que ya son oscuras se llena de color lo que hay; en las demás, se apaga lo que falta.
         dst.set(r)
         if (darkCap) { if (across) dst.right = at else dst.top = at } else if (across) dst.left = at else dst.bottom = at
-        fill.color = if (darkCap) alpha(look.fill, 0.62f) else 0x80000000.toInt(); canvas.drawRect(dst, fill)
+        fill.color = if (darkCap) alpha(look.fill, 0.62f - 0.34f * dim) else 0x80000000.toInt(); canvas.drawRect(dst, fill)
+        // De lo que está lleno, lo que suena brilla y lo demás se queda un poco más oscuro.
+        if (s != null && s.known) {
+            if (across) dst.set(r.left + r.width() * v * s.level, r.top, at, r.bottom) else dst.set(r.left, at, r.right, r.bottom - r.height() * v * s.level)
+            fill.color = alpha(Color.BLACK, 0.26f * (1f - dim)); canvas.drawRect(dst, fill)
+        }
+        if (dim > 0f && !darkCap) { fill.color = alpha(Color.BLACK, 0.5f * dim); canvas.drawRect(r, fill) }
         val t = 1.5f * dp
         if (across) { val x = at.coerceIn(r.left + t, r.right - t); dst.set(x - t, r.top, x + t, r.bottom) } else { val y = at.coerceIn(r.top + t, r.bottom - t); dst.set(r.left, y - t, r.right, y + t) }
-        fill.color = if (darkCap) alpha(look.tint.ink, if (muted) 0.5f else 1f) else if (muted) 0x80FFFFFF.toInt() else Color.WHITE
+        fill.color = alpha(if (darkCap) look.tint.ink else Color.WHITE, if (muted) 0.5f else 1f - 0.45f * dim)
         // Si la raya pasa por detrás de algo escrito, se corta ahí: si no, no se leería. [words] va de izquierda a derecha y de arriba abajo.
         for (w in words) if (dst.right > w.left && dst.left < w.right && dst.bottom > w.top && dst.top < w.bottom) {
             if (across) { canvas.drawRect(dst.left, dst.top, dst.right, w.top, fill); dst.top = w.bottom } else { canvas.drawRect(dst.left, dst.top, w.left, dst.bottom, fill); dst.left = w.right }
         }
         if (dst.right > dst.left && dst.bottom > dst.top) canvas.drawRect(dst, fill)
         canvas.restore()
+        return dim
     }
 
     private val number = RectF()
@@ -1092,23 +1116,25 @@ class DeckView(ctx: Context) : View(ctx) {
         named.set(cx - nw / 2 - 6 * dp, foot + name.size * 0.2f, cx + nw / 2 + 6 * dp, r.bottom - skin.foot * dp + name.size * 0.25f)
         val gap = if (k.image != null) 0f else 5 * dp // la inicial va en un cuadro que deja ver lo de detrás
         tile.set(ix - side / 2 - gap, iy - side / 2 - gap, ix + side / 2 + gap, iy + side / 2 + gap)
-        if (tall) drawVolume(canvas, k, vol, m, off, look, number, tile, named) else drawVolume(canvas, k, vol, m, off, look, tile, number, named)
+        val dim = if (tall) drawVolume(canvas, k, vol, m, off, look, number, tile, named) else drawVolume(canvas, k, vol, m, off, look, tile, number, named)
+        val soft = 1f - 0.35f * dim
         text.typeface = f.face; text.textSize = f.size
         if (look.pale) { text.color = 0x4D000000; canvas.drawText(f.lines[0], tx, ty + dp, text) }
-        text.color = if (off) alpha(ink, 0.82f) else ink; canvas.drawText(f.lines[0], tx, ty, text)
-        drawProgram(canvas, k, look, ix, iy, side, off)
-        drawName(canvas, name, ink, look.pale, r.bottom - skin.foot * dp)
+        text.color = alpha(ink, if (off) 0.82f else soft); canvas.drawText(f.lines[0], tx, ty, text)
+        drawProgram(canvas, k, look, ix, iy, side, off, soft)
+        drawName(canvas, name, alpha(ink, soft), look.pale, r.bottom - skin.foot * dp)
     }
 
     /** El icono de un programa. Si su ordenador no lo da, la inicial en un cuadro; para los sonidos del sistema, un altavoz. */
-    private fun drawProgram(canvas: Canvas, k: Key, look: Look, cx: Float, cy: Float, side: Float, off: Boolean) {
+    private fun drawProgram(canvas: Canvas, k: Key, look: Look, cx: Float, cy: Float, side: Float, off: Boolean, soft: Float) {
         dst.set(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
         if (off) canvas.saveLayerAlpha(dst, 130)
-        if (k.image != null) canvas.drawBitmap(k.image, null, dst, bmpPaint)
+        val ink = alpha(look.tint.ink, soft)
+        if (k.image != null) { bmpPaint.alpha = (255 * soft).toInt(); canvas.drawBitmap(k.image, null, dst, bmpPaint); bmpPaint.alpha = 255 }
         else {
             fill.color = if (look.pale) 0x33FFFFFF else 0x24000000; canvas.drawRoundRect(dst, side * 0.24f, side * 0.24f, fill)
-            if (k.action?.optString("app") == "sonidos-del-sistema") { val z = side * 0.62f; canvas.save(); canvas.translate(cx - z / 2, cy - z / 2); canvas.scale(z / 24, z / 24); fill.color = look.tint.ink; canvas.drawPath(glyphs.getValue("oferta"), fill); canvas.restore() }
-            else { text.typeface = bold[0]; text.textSize = side * 0.56f; text.color = look.tint.ink; canvas.drawText(k.label.trim().take(1).uppercase(), cx, cy + side * 0.2f, text) }
+            if (k.action?.optString("app") == "sonidos-del-sistema") { val z = side * 0.62f; canvas.save(); canvas.translate(cx - z / 2, cy - z / 2); canvas.scale(z / 24, z / 24); fill.color = ink; canvas.drawPath(glyphs.getValue("oferta"), fill); canvas.restore() }
+            else { text.typeface = bold[0]; text.textSize = side * 0.56f; text.color = ink; canvas.drawText(k.label.trim().take(1).uppercase(), cx, cy + side * 0.2f, text) }
         }
         val d = side * 0.42f
         if (off) { eraser.strokeWidth = side * 0.22f; canvas.drawLine(cx - d, cy - d, cx + d, cy + d, eraser); canvas.restore(); ring.strokeWidth = side * 0.08f; ring.color = look.tint.ink; canvas.drawLine(cx - d, cy - d, cx + d, cy + d, ring) }

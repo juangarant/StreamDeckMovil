@@ -50,7 +50,13 @@ fn watch() {
                 break;
             }
             drop(on);
-            let Some(all) = meter.read() else { continue }; // ahora no se puede saber
+            let Some(all) = meter.read() else {
+                // Ahora no se puede saber: que no se quede con lo último que se oyó.
+                if sent.take().is_some() {
+                    crate::link::send(&json!({ "t": "levels" }));
+                }
+                continue;
+            };
             let now: Map<String, Value> = all.into_iter().filter_map(|(id, peak)| Some((id, json!(height(peak)?)))).collect();
             if sent.as_ref() != Some(&now) {
                 crate::link::send(&json!({ "t": "levels", "l": now }));

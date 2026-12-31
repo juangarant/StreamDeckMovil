@@ -14,7 +14,7 @@ public class Canvas { public boolean isHardwareAccelerated() { return false; }
     public int saveLayerAlpha(RectF r, int a) { return 1; }
     public void restoreToCount(int n) {}
     public void drawRect(float a, float b, float c, float d, Paint p) {}
-    public void drawRect(RectF r, Paint p) {}
+    public static java.util.ArrayList<float[]> rects; public void drawRect(RectF r, Paint p) { if (rects != null) rects.add(new float[] { r.left, r.top, r.right, r.bottom }); }
     public void drawRoundRect(float a, float b, float c, float d, float x, float y, Paint p) {}
     public void drawRoundRect(RectF r, float x, float y, Paint p) {}
     public void drawCircle(float x, float y, float r, Paint p) {}

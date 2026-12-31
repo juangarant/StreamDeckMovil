@@ -48,6 +48,7 @@ El móvil cambia al momento. Guarda siempre también la versión anterior, por s
 | `avisos_twitch` | De qué no avisar: `{"seguidor": false, "suscripcion": false, "bits": false, "raid": false}` | de todo |
 | `avisos` | Avisar en directo si algo va mal: fotogramas perdidos, conexión que no da, micro silenciado | sí |
 | `gesto_paginas` | Cambiar de página deslizando con dos dedos | sí |
+| `niveles` | Las barras de volumen se mueven con lo que suena, y las de los programas callados se apagan un poco ▲ | sí |
 | `twitch` | `channel`: canal que se propone en las teclas de chat | |
 | `mis_iconos` | Imágenes propias guardadas en el editor (`data:image/…`) | |
 | `aspecto` | Cómo se ve el panel ([abajo](#aspecto)). Lo que se elige en «Personalizar» | el clásico |

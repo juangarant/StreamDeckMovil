@@ -39,6 +39,9 @@ object AgentLink {
     /** Ha llegado algo para las teclas que enseñan datos del ordenador (PcData). */
     var onData: (() -> Unit)? = null
 
+    /** Ha cambiado cuánto suena algún programa. */
+    var onLevels: (() -> Unit)? = null
+
     private val lock = Any()
     private var writer: BufferedWriter? = null
     @Volatile private var current: Socket? = null
@@ -142,6 +145,7 @@ object AgentLink {
             Obs.poke() // la red del cable ya va: se busca OBS sin esperar a la siguiente vuelta
             send(watchMessage())
             if (follow.isNotEmpty() || programs.isNotEmpty() || every) send(followMessage())
+            if (levels && knows("niveles")) send(levelsMessage())
             thread(isDaemon = true) { sendSounds() }
             backup()
             val inp = java.io.BufferedInputStream(s.getInputStream(), 32 * 1024)
@@ -151,6 +155,7 @@ object AgentLink {
                 val m = try { JSONObject(line) } catch (_: Exception) { continue }
                 when (m.optString("t")) {
                     "reply" -> waiting[m.optString("id")]?.offer(m)
+                    "levels" -> { PcData.hearLevels(m.optJSONObject("l")); onLevels?.invoke() }
                     "active" -> onActive?.invoke(m.optString("app"), m.optString("name"))
                     else -> if (PcData.take(m)) onData?.invoke()
                 }
@@ -164,6 +169,13 @@ object AgentLink {
             }
         }
     }
+
+    /**
+     * Lo que se le pide según lo que hay en pantalla. Sale por su propio hilo: en el de la pantalla, Android no deja usar la red
+     * (daba error, y la conexión se cortaba y se volvía a hacer).
+     */
+    private val out = java.util.concurrent.Executors.newSingleThreadExecutor { thread(start = false, name = "sdm-agente-envio", isDaemon = true) { it.run() } }
+    private fun tell(m: () -> JSONObject) { if (connected) out.execute { if (connected) send(m()) } }
 
     /** Se ha soltado el cable: la conexión no se entera sola (tardaba más de 30 s en darse por perdida), así que se cierra ya. */
     fun drop() { try { current?.close() } catch (_: Exception) {} }
@@ -227,7 +239,7 @@ object AgentLink {
     fun setWatch(apps: List<String>) {
         if (watch == apps) return
         watch = apps
-        if (connected) send(watchMessage())
+        tell { watchMessage() }
     }
 
     @Volatile private var follow: Set<String> = emptySet()
@@ -236,7 +248,7 @@ object AgentLink {
     fun setFollow(what: Set<String>, volumes: List<Pair<String, String>> = emptyList(), all: Boolean = false) {
         if (follow == what && programs == volumes && every == all) return
         follow = what; programs = volumes; every = all
-        if (connected) send(followMessage())
+        tell { followMessage() }
     }
 
     /** Hay una página que los enseña todos. */
@@ -247,6 +259,15 @@ object AgentLink {
         if (every) m.put("all_volumes", true)
         if (programs.isNotEmpty()) m.put("volumes", org.json.JSONArray(programs.map { JSONObject().put("app", it.first).put("name", it.second) }))
     }
+
+    @Volatile private var levels = false
+    /** ¿Hay en pantalla alguna barra de volumen? Solo entonces mide el ordenador cuánto suena cada programa. */
+    fun setLevels(on: Boolean) {
+        if (levels == on) return
+        levels = on; PcData.followLevels(on)
+        if (knows("niveles")) tell { levelsMessage() }
+    }
+    private fun levelsMessage() = JSONObject().put("t", "levels").put("on", levels)
 
     /** El volumen de un programa del ordenador: cambiarlo o, sin «vol», silenciarlo y volver a oírlo. */
     fun volume(app: String, name: String, vol: Double? = null): JSONObject {

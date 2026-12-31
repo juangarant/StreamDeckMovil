@@ -73,6 +73,8 @@ class MainActivity : Activity() {
         view.thumbs = Obs.thumbs
         Obs.onThumb = { view.postInvalidateOnAnimation() }
         view.levels = Obs.levels
+        view.sound = { k -> k.action?.let { PcData.sound(it) } ?: PcData.NI_IDEA }
+        AgentLink.onLevels = { view.postInvalidateOnAnimation() }
         view.onOffer = { askOffer() }
         Directo.onChange = { main.post { updateWatch(); refreshStates() } }
         view.onSlide = { _, k, v -> k.action?.let { local.slide(cfg(), it, v, ::say) } }
@@ -257,12 +259,25 @@ class MainActivity : Activity() {
         }
         return out
     }
+    private var barsAt = 0L
+    private var hushed = emptySet<String>()
+    /** Con alguna barra de volumen a la vista, el ordenador va diciendo cuánto suena cada programa. Al quitarla se espera un poco: se puede estar pasando de página. */
+    private fun checkLevels() {
+        val now = SystemClock.elapsedRealtime()
+        val seen = front && !view.sleeping && listOfNotNull(view.page, view.folder).any { p -> (shown ?: deck)?.pages?.getOrNull(p)?.keys?.any { it.action?.optString("type") == "volume" } == true }
+        if (seen) barsAt = now
+        AgentLink.setLevels(barsAt != 0L && now - barsAt < 3000 && cfg().optBoolean("niveles", true))
+        if (!seen) return
+        val h = PcData.hushed()
+        if (h != hushed) { hushed = h; view.invalidate() }
+    }
     private var levelsSeen = 0L
     /** 4 veces por segundo: reloj, contadores y tiempo de grabación/directo sin saltos. Solo se redibuja si algo cambia. */
     private val fastTick = object : Runnable {
         override fun run() {
             refreshStates()
             Obs.visibleScenes = visibleScenes()
+            checkLevels()
             view.alert = Obs.alert
             offer = Directo.missing(); view.offer = offer?.let { "«${it.name}» no sale en el directo" }
             if (view.showBar && !view.sleeping) view.updateBar()
@@ -414,7 +429,7 @@ class MainActivity : Activity() {
                 .put("system", when (os) { "mac" -> "Darwin"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "" })
                 .put("detected", HostDetect.host)
                 .put("obs", Obs.connected).put("net", HidOut.netUp)
-                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("copias", AgentLink.knows("copias")).put("volumen", AgentLink.knows("volumen")).put("volumenes", AgentLink.knows("volumenes")).put("directo", AgentLink.knows("directo")).put("descargar", AgentLink.knows("descargar")).put("iconos", AgentLink.knows("iconos")).put("build", AgentLink.build))
+                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("copias", AgentLink.knows("copias")).put("volumen", AgentLink.knows("volumen")).put("volumenes", AgentLink.knows("volumenes")).put("directo", AgentLink.knows("directo")).put("niveles", AgentLink.knows("niveles")).put("descargar", AgentLink.knows("descargar")).put("iconos", AgentLink.knows("iconos")).put("build", AgentLink.build))
                 .put("twitch", Twitch.status())
                 .put("update", JSONObject().put("latest", SelfUpdate.latest).put("state", SelfUpdate.state))
                 .put("app_version", appVersion()).put("app_name", packageManager.getPackageInfo(packageName, 0).versionName ?: "")
@@ -512,8 +527,13 @@ class MainActivity : Activity() {
             .no("Más tarde").yes("Actualizar") { SelfUpdate.install(this); showUpdateProgress(v) }.show()
     }
 
+    /** El panel está delante; no, por ejemplo, con el editor abierto. */
+    private var front = true
+    override fun onPause() { super.onPause(); front = false }
+
     override fun onResume() {
         super.onResume()
+        front = true
         Kiosk.enter(this)
         // Al volver del editor, el panel enseña la página (o carpeta) que se estaba editando.
         val p = EditorActivity.lastPage

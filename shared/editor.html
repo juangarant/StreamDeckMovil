@@ -984,7 +984,7 @@ async function status() {
     if (s.build) { if (build && s.build !== build) pendingReload = true; build = s.build; }
     if (pendingReload && calm() && !isOpen()) { location.reload(); return; }
     // SDM Escritorio (app opcional del ordenador) u OBS: al conectarse o desconectarse se redibuja lo abierto.
-    const ag = s.agent || {}, other = agentOn !== !!ag.connected || (agentOn && (ag.os !== agentInfo.os || ag.volumen !== agentInfo.volumen || ag.volumenes !== agentInfo.volumenes || ag.descargar !== agentInfo.descargar || ag.directo !== agentInfo.directo || ag.iconos !== agentInfo.iconos));
+    const ag = s.agent || {}, other = agentOn !== !!ag.connected || (agentOn && (ag.os !== agentInfo.os || ag.volumen !== agentInfo.volumen || ag.volumenes !== agentInfo.volumenes || ag.descargar !== agentInfo.descargar || ag.directo !== agentInfo.directo || ag.niveles !== agentInfo.niveles || ag.iconos !== agentInfo.iconos));
     if (other) { pcApps = pcVols = dirAll = null; worn.clear(); } // quizá es otro ordenador: tiene otras aplicaciones
     if (other || obsOn !== !!s.net || obsLive !== !!s.obs) stale = true;
     // Mientras el móvil pide el código, que un estado de antes no lo dé por no pedido.
@@ -2359,7 +2359,10 @@ function volsParts(p) {
       note(all.length ? "Salen al abrirlos y se van al cerrarlos. Quita los que no quieras ver. ¿Falta alguno? Ponlo a sonar unos segundos y SDM lo recordará." : volsOk() && !pcVols ? "Mirando qué programas suenan…" : pcVols && !pcVols.ok && agentOn ? "No se han podido leer los programas: " + pcVols.error + "." : "Ahora no hay ningún programa con sonido abierto. Al abrir uno, saldrá aquí."));
   };
   fill(); if (volsOk()) watchVols(box, () => { fill(); drawVols(); if (sheetMode === "page") drawThumb(); });
-  return [h("h3", {}, "Programas que salen"), box, wherePart(p, v => { change(() => setWhere(cfg.pages[page], v)); redrawPage(); }), volsNeed(agentInfo.volumenes)].filter(Boolean);
+  // Lo mide el ordenador, y solo con la página a la vista. En Ubuntu, a quien graba lo que suena le ponen el icono del micrófono.
+  const moves = !agentOn || !agentInfo.volumenes || agentInfo.niveles ? "Para ver de un vistazo cuál es el que molesta. Los que callan se apagan un poco." + (agentInfo.os === "mac" ? " Mientras miras las barras, el Mac enseña arriba un punto morado: es SDM, que mide el sonido. No graba nada." : "")
+    : agentInfo.os === "linux" ? "En Ubuntu, no: habría que grabar lo que suena y saldría el icono del micrófono. Ahí solo se apagan los que están en pausa." : "Para verlo, actualiza SDM Escritorio en el ordenador.";
+  return [h("h3", {}, "Programas que salen"), box, toggle("Las barras se mueven con el sonido", moves, cfg.niveles !== false, on => change(() => { if (on) delete cfg.niveles; else cfg.niveles = false; })), wherePart(p, v => { change(() => setWhere(cfg.pages[page], v)); redrawPage(); }), volsNeed(agentInfo.volumenes)].filter(Boolean);
 }
 let appAll = null; // al elegir otra: { a: acción, all: en todos los ordenadores o solo en este }
 // Abrir una aplicación. La tecla guarda el identificador del ordenador donde se creó. En otro, SDM Escritorio busca

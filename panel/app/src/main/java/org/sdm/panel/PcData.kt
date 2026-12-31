@@ -63,6 +63,56 @@ object PcData {
         heard.values.removeAll { it.id !in here && it.open }
         for (a in heard.values) if (a.id !in here && a.gone == 0L) a.gone = now
     }
+    /** Cuánto suena cada uno, de 0 a 1 y antes de su volumen, por su nombre en el ordenador. Los que no están es que callan. */
+    private var levels: Map<String, Float> = emptyMap()
+    /** Se piden solo con alguna barra a la vista (AgentLink.setLevels); lo que llegue después no vale. */
+    private var following = false
+    /** ¿Está diciendo cuánto suenan? Si no puede (Ubuntu, o un Mac sin el permiso), solo se sabe cuáles están en pausa. */
+    private var metered = false
+    /** Desde cuándo está callado cada uno; 0 si suena o no se sabe. */
+    private val hush = HashMap<String, Long>()
+    /** Los que están en pausa, o abiertos sin sonar. */
+    private var asleep: Set<String> = emptySet()
+    /** Cómo se llama en este ordenador el programa de una tecla, si no es como en la tecla. */
+    private var here: Map<Pair<String, String>, String> = emptyMap()
+    /** Lo que tarda en apagarse la barra de uno que se calla: entre dos frases, no. */
+    const val HUSH = 4000L
+    /** Lo que devuelve [sound] de uno que lleva un rato callado, y de uno del que no se sabe. */
+    const val CALLADO = -2f; const val NI_IDEA = -1f
+
+    private fun rest(rows: List<JSONObject>, now: Long) {
+        val ids = HashSet<String>(); val off = HashSet<String>()
+        for (a in rows) {
+            val id = a.optString("here").ifEmpty { a.optString("id") }; if (id.isEmpty() || !ids.add(id)) continue
+            val was = hush[id]
+            hush[id] = if (a.optBoolean("quiet") || a.optBoolean("idle")) { off.add(id); if (was == null) now - HUSH - 1 else if (was == 0L) now else was }
+                else if (!metered || (levels[id] ?: 0f) > 0f) 0L
+                else if (was == null || was == 0L) now else was
+        }
+        asleep = off; hush.keys.retainAll(ids)
+    }
+
+    @Synchronized fun hearLevels(l: JSONObject?, now: Long = System.nanoTime() / 1_000_000) {
+        if (!following) return
+        if (l == null) return dropLevels() // ya no lo puede saber
+        // Recién abierta la página no se sabe desde cuándo callan: con un momento basta.
+        val since = if (metered) now else now - HUSH + 1500
+        metered = true
+        levels = l.keys().asSequence().associateWith { (l.optDouble(it, 0.0) / 100).toFloat().coerceIn(0f, 1f) }
+        for (e in hush) { if ((levels[e.key] ?: 0f) > 0f) e.setValue(0L) else if (e.value == 0L) e.setValue(since) }
+    }
+    @Synchronized fun followLevels(on: Boolean) { following = on; if (!on) dropLevels() }
+    private fun dropLevels() { levels = emptyMap(); metered = false; for (e in hush) if (e.key !in asleep) e.setValue(0L) }
+
+    /** Cuánto suena ahora el programa de una tecla de volumen: de 0 a 1, [CALLADO] o [NI_IDEA]. */
+    @Synchronized fun sound(a: JSONObject, now: Long = System.nanoTime() / 1_000_000): Float {
+        val id = here[program(a)] ?: a.optString("app")
+        val h = hush[id] ?: return NI_IDEA
+        return if (h != 0L && now - h > HUSH) CALLADO else if (metered) levels[id] ?: 0f else NI_IDEA
+    }
+    /** Los que llevan un rato callados: cuando cambia, hay que volver a pintar. */
+    @Synchronized fun hushed(now: Long = System.nanoTime() / 1_000_000): Set<String> = hush.filterValues { it != 0L && now - it > HUSH }.keys.toSet()
+
     private fun level(a: JSONObject): KeyState { val off = a.optBoolean("muted"); return KeyState(false, if (off) "Silenciado" else null, null, off = off, vol = a.optDouble("vol", 0.0).toFloat().coerceAtLeast(0f)) }
     private fun program(a: JSONObject) = a.optString("app") to a.optString("name")
     @Volatile private var volumes: Map<Pair<String, String>, KeyState> = emptyMap()
@@ -76,8 +126,12 @@ object PcData {
             "stats" -> stats = m
             "output" -> output = m.optString("name")
             "volumes" -> {
-                volumes = m.optJSONArray("apps")?.let { l -> (0 until l.length()).mapNotNull { l.optJSONObject(it) }.associate { a -> (a.optString("id") to a.optString("name")) to level(a) } } ?: emptyMap()
-                hear(m.optJSONArray("all") ?: org.json.JSONArray())
+                val keys = m.optJSONArray("apps")?.let { l -> (0 until l.length()).mapNotNull { l.optJSONObject(it) } } ?: emptyList()
+                val all = m.optJSONArray("all") ?: org.json.JSONArray()
+                volumes = keys.associate { a -> (a.optString("id") to a.optString("name")) to level(a) }
+                here = keys.filter { it.has("here") }.associate { a -> (a.optString("id") to a.optString("name")) to a.optString("here") }
+                rest(keys + (0 until all.length()).mapNotNull { all.optJSONObject(it) }, System.nanoTime() / 1_000_000)
+                hear(all)
             }
             "media" -> {
                 val id = m.optLong("id")
@@ -90,7 +144,7 @@ object PcData {
         return true
     }
 
-    @Synchronized fun clear() { song = null; cover = null; output = ""; stats = null; volumes = emptyMap(); heard.clear(); songId = 0 }
+    @Synchronized fun clear() { song = null; cover = null; output = ""; stats = null; volumes = emptyMap(); heard.clear(); songId = 0; levels = emptyMap(); metered = false; hush.clear(); asleep = emptySet(); here = emptyMap() }
 
     /** La carátula, sin leerla más grande de lo que se ve: algunas son enormes. */
     internal fun picture(b: ByteArray): Bitmap? = try {

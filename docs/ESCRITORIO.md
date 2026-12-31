@@ -10,6 +10,11 @@ El móvil funciona solo, sin instalar nada. **SDM Escritorio** añade lo que el 
 - **Volumen de cada programa**: bajar el juego sin tocar la música, arrastrando el dedo por su tecla. También hay una página que se
   llena sola con los programas con sonido que estén abiertos, suenen o no: salen al abrirlos y se van al cerrarlos.
   Uno poco conocido sale cuando suena por primera vez, y desde entonces siempre que esté abierto. El volumen que se ve es el que tiene guardado el sistema: con el que volverá a sonar. (En Mac, desde macOS 14.2: mira «Mac: el volumen de cada programa».)
+- **Ver qué programa suena**: su barra se mueve, y las de los que callan se apagan un poco. Se mide solo mientras hay alguna barra en
+  la pantalla del móvil. En Windows lo dice el sistema. En Mac lo mide SDM con el mismo permiso que usa para el volumen, y mientras
+  tanto macOS enseña un punto morado junto al Centro de control; se quita en las opciones de la página de volúmenes. En Ubuntu habría
+  que grabar lo que suena y saldría el icono del micrófono todo el rato: allí las barras no se mueven, y solo se apagan las de los
+  programas en pausa.
 - **El icono de cada programa**, el mismo que tiene en el ordenador, en sus teclas y en las listas del editor.
 - **OBS aunque el firewall no deje**: si el móvil no llega a OBS, la app le lleva la conexión por dentro del ordenador.
 
