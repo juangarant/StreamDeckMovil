@@ -213,8 +213,10 @@ object Obs {
                 main.request(cfg, "StartReplayBuffer", null, false)
                 throw ObsError("la repetición estaba parada: ya está en marcha, y desde ahora esta tecla guarda lo último que ha pasado")
             }
-            "ToggleStream", "ToggleRecord" -> return main.request(cfg, type, data, quick).also { if (it.optBoolean("outputActive")) starting[type] = SystemClock.elapsedRealtime() else starting.remove(type) }
-            "StartStream" -> return main.request(cfg, type, data, quick).also { starting["ToggleStream"] = SystemClock.elapsedRealtime() }
+            "ToggleStream", "ToggleRecord", "StartStream" -> {
+                val at = SystemClock.elapsedRealtime(); val what = if (type == "StartStream") "ToggleStream" else type
+                return main.request(cfg, type, data, quick).also { if (type == "StartStream" || it.optBoolean("outputActive")) asked(what, at) else starting.remove(what) }
+            }
             "CreateText" -> return createText(cfg, data?.optString("inputName").orEmpty(), data?.optString("text").orEmpty())
             "StopSounds" -> {
                 AgentLink.send(JSONObject().put("t", "stop_sounds")) // también los que suenan por el ordenador
@@ -244,8 +246,14 @@ object Obs {
 
     /** Directo o grabación que se acaban de pedir, y cuándo: OBS dice que sí, y luego puede no arrancar (sin internet, con otra clave…). */
     private val starting = ConcurrentHashMap<String, Long>()
+    /** Lo último que ha avisado OBS de cada uno (si está en marcha), y cuándo. */
+    private val heard = ConcurrentHashMap<String, Pair<Boolean, Long>>()
     /** Algo que se había pedido no ha salido bien, y ya no hay ninguna tecla esperando la respuesta. */
     var onTrouble: ((String) -> Unit)? = null
+
+    /** OBS ha dicho que sí a lo que se le pidió en [at]. El aviso de que ya está, o de que no ha podido, puede haber llegado antes que esa respuesta. */
+    private fun asked(type: String, at: Long) { starting[type] = at; heard[type]?.let { if (it.second >= at) started(type, it.first, true) } }
+    private fun hear(type: String, active: Boolean) { heard[type] = active to SystemClock.elapsedRealtime(); started(type, active, true) }
 
     /** Lo que se ha pedido, ¿ha arrancado ya? [over]: OBS avisa de que ha terminado. */
     private fun started(type: String, active: Boolean, over: Boolean = false) {
@@ -665,6 +673,9 @@ object Obs {
         val st = try { bg.request(cfg, "GetStreamStatus", null, true) } catch (e: ObsError) { JSONObject() }
         val rc = try { bg.request(cfg, "GetRecordStatus", null, true) } catch (e: ObsError) { JSONObject() }
         val live = st.optBoolean("outputActive")
+        // Aquí, y no solo al mirar sus teclas: se puede haber empezado desde una de varias acciones.
+        if (st.has("outputActive")) started("ToggleStream", live)
+        if (rc.has("outputActive")) started("ToggleRecord", rc.optBoolean("outputActive"))
         var dropped = 0L; var total = 0L
         if (live) {
             dropped = st.optLong("outputSkippedFrames"); total = st.optLong("outputTotalFrames")
@@ -721,8 +732,10 @@ object Obs {
                         val o = JSONObject(m); if (o.optInt("op") != 5) continue
                         poke(); if (Directo.on) Directo.poke()
                         val d = o.optJSONObject("d")
-                        if (d?.optJSONObject("eventData")?.optString("outputState") == "OBS_WEBSOCKET_OUTPUT_STOPPED") when (d.optString("eventType")) {
-                            "StreamStateChanged" -> started("ToggleStream", false, true); "RecordStateChanged" -> started("ToggleRecord", false, true)
+                        val what = when (d?.optString("eventType")) { "StreamStateChanged" -> "ToggleStream"; "RecordStateChanged" -> "ToggleRecord"; else -> continue }
+                        when (d.optJSONObject("eventData")?.optString("outputState")) {
+                            "OBS_WEBSOCKET_OUTPUT_STARTED" -> hear(what, true)
+                            "OBS_WEBSOCKET_OUTPUT_STOPPED" -> hear(what, false)
                         }
                     }
                 } catch (_: Exception) {

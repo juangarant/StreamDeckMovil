@@ -1,7 +1,7 @@
 # OBS WebSocket v5 simulado (puerto 4455) y un mando para las pruebas (4456):  obs_falso.py <dirección>
 import asyncio,base64,hashlib,json,struct,sys,time
 ADDR=sys.argv[1]
-S={"mute":False,"rec":False,"scene":"Otra","mute2":True,"vol":0.125,"textos":{"Rotulo":""},"live":False,"total":0,"perdidos":0,"kind":"","transicion":0,"fin":0,"tarda":False}
+S={"mute":False,"rec":False,"scene":"Otra","mute2":True,"vol":0.125,"textos":{"Rotulo":""},"live":False,"total":0,"perdidos":0,"kind":"","transicion":0,"fin":0,"tarda":False,"niega":False}
 DIARIO=[] # lo que se le ha mandado hacer, en orden
 # Escenas con sus elementos y fuentes de audio, para los programas que salen en el directo (Directo.kt).
 X={"escenas":{"Otra":["Con chat","Pantalla"],"Juego":[],"Con chat":[],"Pausa":[]},"audios":{"Pantalla":{"kind":"screen_capture","set":{},"mute":False,"vol":1.0},"Cascos":{"kind":"sck_audio_capture","set":{"type":0},"mute":True,"vol":1.0}},"slot":None}
@@ -104,7 +104,7 @@ async def client(r,w):
             elif q=="SetCurrentProgramScene" and a["sceneName"]=="Borrada": ok=False
             elif q=="SetCurrentProgramScene": S["scene"]=a["sceneName"]; S["fin"]=time.time()+S["transicion"]
             elif q=="GetCurrentSceneTransitionCursor": out={"transitionCursor":1.0 if time.time()>=S["fin"] else 0.4}
-            elif q=="StartStream" and not S["live"]: S["live"]="si"
+            elif q=="StartStream" and not S["live"]: S["live"]=False if S["niega"] else "si" # «niega»: dice que sí, pero no arranca (sin internet, con otra clave…)
             elif q=="StopStream" and S["live"]: S["live"]="si" if S["tarda"] else False # «tarda»: dice que sí, pero sigue emitiendo
             elif q in("StartStream","StopStream"): ok=False; code=500 if q=="StartStream" else 501
             elif q=="GetSpecialInputs": out={"desktop1":"Audio","desktop2":None,"mic1":"Mic","mic2":None,"mic3":None,"mic4":None}
@@ -115,8 +115,12 @@ async def client(r,w):
             else: ok=False
             if slow and q.startswith("Toggle"): slow=False; await asyncio.sleep(3.6)
             if hung: continue
+            state=lambda: event("StreamStateChanged",64,{"outputActive":bool(S["live"]),"outputState":"OBS_WEBSOCKET_OUTPUT_"+("STARTED" if S["live"] else "STOPPED")})
+            changed=q in("StartStream","StopStream") and ok and not S["tarda"]
+            if changed and S["niega"]: await state(); await asyncio.sleep(0.05) # el aviso llega antes que la respuesta
             await send(w,{"op":7,"d":{"requestType":q,"requestId":x["requestId"],"requestStatus":{"result":ok,"code":100 if ok else code,"comment":"no"},"responseData":out}})
             if q=="ToggleInputMute": await event("InputMuteStateChanged",8,{"inputName":"Mic","inputMuted":S["mute"]})
+            if changed and not S["niega"]: await state()
     except Exception: pass
     finally:
         conns.discard(w); subs.discard(me)

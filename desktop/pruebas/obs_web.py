@@ -30,4 +30,9 @@ class Web:
 def level(p, hz, rate):
     """Cuánto suena un tono: 1 si suena tal cual lo tocan los programas de prueba."""
     n = len(p); return math.hypot(sum(x * math.cos(2 * math.pi * hz * i / rate) for i, x in enumerate(p)), sum(x * math.sin(2 * math.pi * hz * i / rate) for i, x in enumerate(p))) * 2 / n / 0.2
+def steady(p, hz, rate):
+    """Lo mismo en toda una grabación: lo que suena casi todo el rato. Los huecos de una máquina de prueba que no da abasto no cuentan, pero se dicen."""
+    n = rate // 10; l = [level(p[i:i + n], hz, rate) for i in range(0, len(p) - n + 1, n)]; m = sorted(l)[len(l) // 2] if l else 0.0; gaps = sum(x < m * 0.7 for x in l[2:-2])
+    if m > 0.1 and gaps: print(f"  · grabación con huecos: {gaps} de {len(l)} décimas de segundo ({hz} Hz)", flush=True)
+    return m
 def near(got, want, room=0.08): return len(got) == 2 and all(isinstance(g, float) and abs(g - x) <= room for g, x in zip(got, want))

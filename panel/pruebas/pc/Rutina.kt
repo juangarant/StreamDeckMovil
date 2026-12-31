@@ -79,6 +79,11 @@ fun rutinas(host: String) {
     broken = "SDM Escritorio no responde"; val e5 = run(with(2, "mic" to "on", "vols" to v0, "scene" to ""), "0:2"); broken = null; val d5 = did()
     check("el directo empieza, pero los volúmenes" in e5.orEmpty() && d5 == "SetInputMute Mic false · StartStream true", "que fallen los volúmenes no lo impide, y puede empezar con el micro abierto", "$e5 / $d5"); ask("pon S.update(scene='Juego')")
 
+    // Empezado sin ninguna tecla a la vista que lo enseñe, por ejemplo desde una de varias acciones.
+    val shown = Obs.deckCfg; ask("directo no"); done.clear(); Obs.deckCfg = JSONObject(cfg.toString()).also { it.getJSONArray("pages").getJSONObject(0).put("keys", JSONArray().put(keys.getJSONObject(5))) }
+    val plain = JSONObject("""{"type":"multi","actions":[{"type":"obs","request":"StartStream"}]}"""); run(plain, "9:9"); Thread.sleep(1500); Obs.request(cfg, "StopStream"); Thread.sleep(700); check(done.isEmpty(), "al terminar un directo que ha ido bien, no dice que no ha empezado", done)
+    ask("pon S.update(niega=True)"); run(plain, "9:9"); check(wait(3000) { done.isNotEmpty() } && "no ha empezado" in done.peek().orEmpty(), "si no arranca, sí lo dice", done.poll()); ask("pon S.update(niega=False)"); Obs.deckCfg = shown; ask("directo si"); ask("diario")
+
     // ---- Ahora vuelvo
     val e6 = tap(3); check(e6 == "" && did() == "SetInputMute Mic true · SetCurrentProgramScene Pausa" && lit(3)?.let { it.on && it.label == "Tocar para volver" && it.icon == "0:00" } == true, "ahora vuelvo: cierra el micro y cambia de escena", "$e6 ${lit(3)}")
     tap(3); check(did() == "SetInputMute Mic false · SetCurrentProgramScene Juego" && lit(3) == null, "otro toque: el micro y la escena, como estaban"); tap(3); ask("pon S.update(scene='Charla')"); ask("diario"); tap(3); check(did() == "SetInputMute Mic false", "si se ha cambiado de escena a mano, se queda esa")

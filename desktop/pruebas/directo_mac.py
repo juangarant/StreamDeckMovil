@@ -5,7 +5,7 @@
 Se comprueba lo que oye quien está en el ordenador y lo que sale en el directo, que se graba con OBS y se mide."""
 import sys, wave, struct, math, re
 from pathlib import Path
-from obs_web import Web, level, near
+from obs_web import Web, near, steady
 from rutinas import rutinas
 V = Path(__file__).with_name("volumen_mac.py").resolve(); CLASES = Path(sys.argv[2]).resolve(); __file__ = str(V)
 exec(V.read_text().split('permit("kTCCServiceMicrophone"')[0])  # lo mismo que allí: los tonos, el oído y los permisos
@@ -19,8 +19,8 @@ def on_air():  # lo que oiría quien ve el directo: se graba un momento y se mid
     w.ask("StartRecord"); time.sleep(3); f = w.ask("StopRecord").get("outputPath"); out = tmp / "aire.wav"; r = None
     def ready(): nonlocal r; time.sleep(0.8); r = sh("afconvert", "-f", "WAVE", "-d", "LEI16@48000", str(f), str(out)); return not r.returncode  # OBS tarda en cerrar el archivo
     if not until(ready, 8): return ("no se ha podido leer", f, r.stderr[-200:])
-    with wave.open(str(out)) as x: n, ch = x.getnframes(), x.getnchannels(); x.setpos(max(0, n // 2 - 4800)); p = [v / 32768 for v in struct.unpack(f"<{9600 * ch}h", x.readframes(9600))[::ch]]
-    return round(level(p, 440, 48000), 2), round(level(p, 1000, 48000), 2)
+    with wave.open(str(out)) as x: n, ch = x.getnframes(), x.getnchannels(); p = [v / 32768 for v in struct.unpack(f"<{n * ch}h", x.readframes(n))[::ch]]
+    return round(steady(p, 440, 48000), 2), round(steady(p, 1000, 48000), 2)
 def airs(a, b, what): g = on_air(); return check(near(g, (a, b)) or near(g := on_air(), (a, b)), what, g)
 
 for s in ("kTCCServiceScreenCapture", "kTCCServiceAudioCapture", "kTCCServiceMicrophone"): permit(s, OBS)

@@ -6,7 +6,7 @@ Que cada tecla ha hecho lo suyo se mira en OBS, no en el móvil. El directo va a
 Linux el volumen de cada programa lo cambia el sistema: se comprueba que también se nota en lo que recoge OBS."""
 import json, math, os, platform, queue, shutil, socket, struct, subprocess, sys, tempfile, threading, time, wave
 from pathlib import Path
-from obs_web import Web, level, near
+from obs_web import Web, near, steady
 from rutinas import rutinas
 
 WIN = platform.system() == "Windows"; APP, CLASES = (Path(a).resolve() for a in sys.argv[1:3]); PARTE = sys.argv[3] if len(sys.argv) > 3 else ""; CLAVE = "Clave ñ 1"; tmp = Path(tempfile.mkdtemp()); env = dict(os.environ); open_ = []; bad = 0
@@ -74,8 +74,8 @@ def video(f):  # el sonido de un vídeo, a mitad: cuánto hay de cada tono
     w_ = tmp / "aire.wav"; r = sh(FF, "-y", "-v", "error", "-i", f, "-vn", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", w_)
     if r.returncode or not w_.exists(): return None
     with wave.open(str(w_)) as x:
-        n = x.getnframes(); x.setpos(max(0, n // 2 - 4800)); p = [v / 32768 for v in struct.unpack(f"<{min(9600, n)}h", x.readframes(9600))] if n > 9600 else []
-    return (round(level(p, 440, 48000), 2), round(level(p, 1000, 48000), 2)) if p else None
+        n = x.getnframes(); x.setpos(max(0, n // 2 - 72000)); b = x.readframes(144000); p = [v / 32768 for v in struct.unpack(f"<{len(b) // 2}h", b)] if n > 9600 else []
+    return (round(steady(p, 440, 48000), 2), round(steady(p, 1000, 48000), 2)) if p else None
 def server(): return run_(FF, "-y", "-v", "error", "-f", "flv", "-listen", "1", "-i", "rtmp://127.0.0.1:1935/live/clave", "-c", "copy", tmp / "directo.flv")
 def on_air(): w.ask("StartRecord"); time.sleep(3); f = w.ask("StopRecord").get("outputPath"); return until(lambda: time.sleep(0.7) or video(f), 10) or ("no se ha podido leer", f)
 def airs(a, b, what): g = on_air(); return check(near(g, (a, b)) or near(g := on_air(), (a, b)), what, g)
