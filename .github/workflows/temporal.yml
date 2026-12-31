@@ -1,0 +1,42 @@
+name: Temporal
+on:
+  push:
+    paths: [".github/workflows/temporal.yml"]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: (for i in 1 2 3; do brew install --cask blackhole-2ch && break; sleep 10; done; sudo killall coreaudiod) > brew.log 2>&1 &
+          rustup update stable --no-self-update && rustup default stable; cd desktop; cargo build --release --locked; wait; tail -3 ../brew.log
+          mkdir -p SDM.app/Contents/MacOS SDM.app/Contents/Helpers SDM.app/Contents/Resources; cp ../assets/icono/sdm.icns SDM.app/Contents/Resources/sdm.icns
+          cp target/release/sdm-escritorio SDM.app/Contents/MacOS/sdm-escritorio; cp target/release/sdm-escritorio SDM.app/Contents/Helpers/SDM
+          codesign --force --options runtime --identifier org.sdm.escritorio.programa -s - SDM.app/Contents/Helpers/SDM
+          sed "s/COMPILACION/1/" mac/Info.plist > SDM.app/Contents/Info.plist; codesign --force --options runtime -s - SDM.app; cp -R SDM.app /Applications/; sudo ifconfig lo0 alias 127.0.0.2
+        env:
+          SDM_BUILD: "1"
+      - run: |
+          cat > desktop/pruebas/t.py <<'P'
+          import sys; from pathlib import Path
+          exec(compile((Path("desktop/pruebas/volumen_mac.py").read_text().split("\nextra = []")[0]).replace("__file__", "'desktop/pruebas/volumen_mac.py'"), "x", "exec"))
+          def top(): return sh("bash", "-c", "top -l 2 -s 8 -stats command,cpu | grep -E '^(SDM |coreaudiod|WindowServer|ControlCenter|sonido|tccd)'").stdout.splitlines()
+          def bar(n): sh("screencapture", "-x", "-R900,0,1020,40", f"{tmp}/{n}.png"); print(f"F:{n}:" + base64.b64encode((tmp / f"{n}.png").read_bytes()).decode())
+          try:
+              print(sh("sw_vers").stdout, sounds(1, 1, 15)); others = [app(f"Otra{i}", "tono", str(2000 + i * 300)) for i in range(3)]; [o() for o in others]; permit("kTCCServiceAudioCapture", "org.sdm.escritorio")
+              m = Movil(); print(until(lambda: len(x := m.now()) >= 5 and x, 15)); time.sleep(3); bar("antes"); print("SIN MIRAR\n" + "\n".join(top())); 
+              m.levels(True); time.sleep(3); print(m.lv); bar("durante"); k = m.got; print("MIRANDO CINCO\n" + "\n".join(top()), m.got - k); m.levels(False); time.sleep(6); bar("despues"); m.volume(A, 0.5); time.sleep(2); print("UNO BAJADO, SIN MIRAR\n" + "\n".join(top())); bar("bajado")
+              photo("pantalla")
+          finally:
+              for n in ("sonido", "sdm-escritorio", "SDM"): sh("pkill", "-x", n)
+              print("".join(open(LOG).readlines()[-15:]))
+          P
+          python3 desktop/pruebas/t.py /Applications/SDM.app

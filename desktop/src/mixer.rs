@@ -7,14 +7,6 @@
 use crate::same::{same, who};
 use serde_json::{json, Value};
 
-/// ¿Este sistema deja cambiarlo?
-pub fn here() -> bool {
-    #[cfg(target_os = "macos")]
-    return os::here();
-    #[cfg(not(target_os = "macos"))]
-    true
-}
-
 /// Al abrir SDM. En Windows y Linux, el volumen de cada programa lo recuerda el sistema; en Mac, SDM.
 pub fn start() {
     #[cfg(target_os = "macos")]
@@ -24,15 +16,20 @@ pub fn start() {
 /// Lo que sabe hacer, para que el móvil no ofrezca lo que aquí no se puede. «descargar»: hay que volver a descargar la app.
 pub fn can() -> &'static [&'static str] {
     #[cfg(target_os = "macos")]
-    if os::old_app() {
-        return &["volumen", "volumenes", "directo", "descargar"];
-    }
-    #[cfg(target_os = "macos")]
-    if here() {
-        return &["volumen", "volumenes", "directo"];
-    }
-    if here() { &["volumen", "volumenes"] } else { &[] }
+    return match (os::here(), os::old_app()) {
+        (false, _) => &[],
+        (_, true) => &["volumen", "volumenes", "directo", "descargar"],
+        _ => &["volumen", "volumenes", "directo", "niveles"],
+    };
+    #[cfg(windows)]
+    return &["volumen", "volumenes", "niveles"];
+    #[cfg(target_os = "linux")]
+    &["volumen", "volumenes"]
 }
+
+/// Mide cuánto suena cada programa (levels.rs).
+#[cfg(not(target_os = "linux"))]
+pub use os::Meter;
 
 /// Un programa que tiene sonido abierto (aunque ahora esté callado). Puede tener varios a la vez, como las pestañas del
 /// navegador: aquí van juntos.
@@ -49,6 +46,8 @@ pub struct App {
     pub open: bool,
     /// Abierto, pero sin haber abierto el sonido todavía (open.rs).
     pub idle: bool,
+    /// En pausa: el sonido lo tiene abierto, pero no está mandando nada.
+    pub quiet: bool,
     /// Dónde guarda el sistema su volumen para la próxima vez: en Linux, con qué nombre; en Windows, en qué salida.
     pub kept: String,
 }
@@ -74,6 +73,7 @@ fn group(all: impl Iterator<Item = App>) -> Vec<App> {
             Some(o) => {
                 o.vol = o.vol.max(a.vol);
                 o.muted &= a.muted;
+                o.quiet &= a.quiet;
                 o.origin = o.origin.take().into_iter().chain(a.origin).min_by_key(|(_, pid)| *pid); // siempre el mismo
             }
             None => out.push(a),
@@ -93,6 +93,9 @@ fn row(a: &App) -> Value {
     let mut r = json!({ "id": a.id, "name": a.name, "vol": (a.vol as f64 * 1000.0).round() / 1000.0, "muted": a.muted });
     if a.open {
         r["open"] = json!(true);
+    }
+    if a.quiet {
+        r["quiet"] = json!(true);
     }
     if a.idle {
         r["idle"] = json!(true); // sin decir quién es: OBS no lo puede recoger hasta que suene
@@ -145,7 +148,11 @@ pub fn list() -> Value {
 pub fn message(keys: &[(String, String)], all: bool) -> Value {
     let apps = look().map(|l| l.0).unwrap_or_default();
     let found = keys.iter().filter_map(|(id, name)| {
-        let mut r = row(pick(&apps, id, name)?);
+        let a = pick(&apps, id, name)?;
+        let mut r = row(a);
+        if a.id != *id {
+            r["here"] = json!(a.id); // cómo se llama en este ordenador: así viene en los niveles (levels.rs)
+        }
         r["id"] = json!(id);
         r["name"] = json!(name);
         Some(r)
@@ -234,7 +241,8 @@ pub fn change(id: &str, name: &str, to: Change) -> Result<Value, String> {
 mod os {
     use super::{App, Stream};
     use windows::core::Interface;
-    use windows::Win32::Media::Audio::{eMultimedia, eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IDeviceTopology, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE};
+    use windows::Win32::Media::Audio::{eMultimedia, eRender, AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IDeviceTopology, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE};
+    use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
     use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 
     /// Mantiene COM en marcha mientras se usa lo que hay dentro: se suelta primero el volumen y después COM.
@@ -285,7 +293,8 @@ mod os {
             (id, title(&path).unwrap_or(stem))
         };
         let v: ISimpleAudioVolume = s.cast()?;
-        let app = App { id, name, vol: v.GetMasterVolume()?, muted: v.GetMute()?.as_bool(), origin: None, open: false, idle: false, kept: String::new() };
+        let quiet = s.GetState()? != AudioSessionStateActive;
+        let app = App { id, name, vol: v.GetMasterVolume()?, muted: v.GetMute()?.as_bool(), origin: None, open: false, idle: false, quiet, kept: String::new() };
         Ok(Some(Stream { app, handle: Handle(v, crate::system::Com::new()) }))
     }
 
@@ -420,6 +429,36 @@ mod os {
         }
     }
 
+    /// Lo que mueve las rayas verdes del mezclador de Windows. (Se suelta antes que COM: por eso va primero.)
+    pub struct Meter {
+        all: Vec<(String, IAudioMeterInformation)>,
+        looked: Option<std::time::Instant>,
+        _com: crate::system::Com,
+    }
+
+    impl Meter {
+        pub fn new() -> Self {
+            Meter { all: Vec::new(), looked: None, _com: crate::system::Com::new() }
+        }
+
+        /// Lo más fuerte que está sonando cada uno, antes de aplicarle su volumen.
+        pub fn read(&mut self) -> Option<Vec<(String, f32)>> {
+            if self.looked.is_none_or(|t| t.elapsed().as_millis() > 1000) {
+                self.all = streams().unwrap_or_default().into_iter().filter_map(|s| Some((s.app.id, s.handle.0.cast().ok()?))).collect();
+                self.looked = Some(std::time::Instant::now());
+            }
+            let mut out: Vec<(String, f32)> = Vec::new();
+            for (id, m) in &self.all {
+                let peak = unsafe { m.GetPeakValue() }.unwrap_or(0.0);
+                match out.iter_mut().find(|o| o.0 == *id) {
+                    Some(o) => o.1 = o.1.max(peak),
+                    None => out.push((id.clone(), peak)),
+                }
+            }
+            Some(out)
+        }
+    }
+
     pub fn set_volume(h: &Handle, v: f32) -> Result<(), String> {
         unsafe { h.0.SetMasterVolume(v.min(1.0), std::ptr::null()) }.map_err(|e| e.message())
     }
@@ -480,7 +519,7 @@ mod os {
     pub type Handle = (u32, Vec<u32>);
 
     pub fn streams() -> Result<Vec<Stream<Handle>>, String> {
-        Ok(parse(&Pulse::open()?.ask(pulse::STREAMS, &[])?, std::process::id()))
+        Ok(parse(&Pulse::streams()?, std::process::id()))
     }
 
     /// Programas que ponen en marcha a otros: su nombre no dice cuál es. (Los juegos de Windows con Proton, por ejemplo.)
@@ -534,7 +573,7 @@ mod os {
         }
         let apps: Vec<App> = all.iter().filter_map(|s| {
             let n = s.0.strip_prefix("application.name:").map(|n| inside(n).unwrap_or(n)).or_else(|| s.0.strip_prefix("application.id:"))?;
-            Some(App { id: n.to_lowercase(), name: n.into(), vol: s.1, muted: s.2, origin: None, open: false, idle: false, kept: String::new() })
+            Some(App { id: n.to_lowercase(), name: n.into(), vol: s.1, muted: s.2, origin: None, open: false, idle: false, quiet: false, kept: String::new() })
         }).collect();
         super::pick(&apps, id, name).map(|a| (a.vol, a.muted))
     }
@@ -569,7 +608,7 @@ mod os {
                 return None; // no es de ningún programa (un cable virtual entre salidas), o son los sonidos de SDM
             }
             let vol = (vols.iter().copied().max()? as f32 / pulse::FULL * 100.0).round() / 100.0;
-            Some(Stream { app: App { id, name, vol, muted: s[12].flag(), origin: None, open: false, idle: false, kept }, handle: (s[0].num(), vols.clone()) })
+            Some(Stream { app: App { id, name, vol, muted: s[12].flag(), origin: None, open: false, idle: false, quiet: s[14].flag(), kept }, handle: (s[0].num(), vols.clone()) })
         };
         all.chunks_exact(pulse::STREAM).filter_map(one).collect()
     }
@@ -593,7 +632,7 @@ mod tests {
     use super::*;
 
     fn app(id: &str, name: &str, vol: f32, muted: bool) -> App {
-        App { id: id.into(), name: name.into(), vol, muted, origin: None, open: false, idle: false, kept: String::new() }
+        App { id: id.into(), name: name.into(), vol, muted, origin: None, open: false, idle: false, quiet: false, kept: String::new() }
     }
 
     #[test]

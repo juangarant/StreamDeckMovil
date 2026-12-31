@@ -36,7 +36,7 @@ def heard():
     try: t, a, b = map(float, level.read_text().split()); return (a, b) if time.time() - t < 1 else None
     except Exception: return None
 def sounds(a, b, limit=5): return until(lambda: (h := heard()) and abs(h[0] - a) < 0.05 and abs(h[1] - b) < 0.05 and h, limit)
-def every20ms(since): return [float(l.split()[2]) for l in (tmp / "Oido.txt").read_text().splitlines()[:-1] if l.startswith("H ") and float(l.split()[1]) >= since]
+def every20ms(since, which=2): return [float(l.split()[which]) for l in (tmp / "Oido.txt").read_text().splitlines()[:-1] if l.startswith("H ") and float(l.split()[1]) >= since]
 def loudest(since): time.sleep(0.6); return max(every20ms(since) or [-1])
 def pause(): sh("pkill", "-USR1", "-f", "tono 440"); return time.time()
 def hush(): sh("pkill", "-USR2", "-f", "tono 440"); return time.time()
@@ -46,11 +46,12 @@ def cpu(): return max(float(l.split()[-1]) for l in sh("bash", "-c", "top -l 2 -
 srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(("127.0.0.2", 7881)); srv.listen(2); srv.settimeout(25)
 class Movil:
     def __init__(s):
-        sh("open", "--env", "SDM_MOVIL=127.0.0.2", str(SDM)); s.c, _ = srv.accept(); f = s.c.makefile("rb"); s.hello = json.loads(f.readline()); s.n = 0; s.q = queue.Queue()
+        sh("open", "--env", "SDM_MOVIL=127.0.0.2", str(SDM)); s.c, _ = srv.accept(); f = s.c.makefile("rb"); s.hello = json.loads(f.readline()); s.n = 0; s.q = queue.Queue(); s.lv, s.got = None, 0
         def read():
             try:
                 for l in f:
                     if (m := json.loads(l))["t"] == "reply": s.q.put(m)
+                    elif m["t"] == "levels": s.lv = m["l"]; s.got += 1
             except Exception: pass
         def ping():  # como el móvil: si no, a los 25 s se da por perdido
             try:
@@ -58,6 +59,8 @@ class Movil:
             except OSError: pass
         for f_ in (read, ping): threading.Thread(target=f_, daemon=True).start()
     def ask(s, **m): s.n += 1; s.c.sendall((json.dumps({"id": str(s.n), **m}) + "\n").encode()); return s.q.get(timeout=10)
+    def levels(s, on): s.c.sendall((json.dumps({"t": "levels", "on": on}) + "\n").encode())
+    def shows(s, a, b, limit=4): return until(lambda: s.lv is not None and all(abs(s.lv.get(x, 0) - v) <= 4 for x, v in ((A, a), (B, b))), limit)  # el tono está a 0,2: en la escala de 1 a 100, un 45
     def volume(s, app, vol): return s.ask(t="volume", app=app, name="", vol=vol)
     def mute(s, app): return s.ask(t="volume", app=app, name="")
     def now(s): return {a["id"]: a for a in s.ask(t="volumes").get("volumes", [])}
@@ -70,13 +73,18 @@ try:
         m = Movil(); check({"volumen", "volumenes"} <= set(m.hello["can"]) and "descargar" not in m.hello["can"], "dice que sabe hacerlo", m.hello)
         l = until(lambda: (x := m.now()) and A in x and B in x and x) or m.now(); check(A in l and B in l and l[A]["name"] == "Musica" and l[A]["vol"] == 1, "ve los dos programas", l)
         r = m.ask(t="icon", app=A, name=l[A]["name"], sound=True); check(r.get("png", "").startswith("iVBOR"), "su icono", list(r))
-        r = m.volume(A, 0.5); check("permiso" in r.get("error", ""), "sin permiso, lo dice", r); check(sounds(1, 1), "y no deja mudo a nadie", heard()); m.close()
+        r = m.volume(A, 0.5); check("permiso" in r.get("error", ""), "sin permiso, lo dice", r); check(sounds(1, 1), "y no deja mudo a nadie", heard()); m.levels(True); time.sleep(2); check(m.lv is None, "ni dice cuánto suenan", m.lv); m.close()
 
-        permit("kTCCServiceAudioCapture", "org.sdm.escritorio"); m = Movil(); until(lambda: A in m.now()); t = time.time(); r = m.volume(A, 0.5); check(r.get("ok"), "con permiso, baja uno", r)
+        permit("kTCCServiceAudioCapture", "org.sdm.escritorio"); m = Movil(); until(lambda: A in m.now())
+        # Cuánto suena cada uno, para que se muevan las barras: SDM los oye, y ellos no se tienen que enterar.
+        t = time.time(); time.sleep(0.3); m.levels(True); check("niveles" in m.hello["can"] and m.shows(45, 45), "dice cuánto suena cada uno", m.lv); time.sleep(1.2); l = every20ms(t) + every20ms(t, 3); check(min(l) > 0.9 and max(l) < 1.1, "sin que se note nada en el sonido", (round(min(l), 2), round(max(l), 2), len(l)))
+        pause(); check(m.shows(0, 45) and until(lambda: m.now().get(A, {}).get("quiet"), 3), "uno en pausa", (m.lv, m.now().get(A))); pause(); check(m.shows(45, 45), "y sigue", m.lv); hush(); check(m.shows(0, 45), "callado sin pausarse", m.lv); hush(); check(m.shows(45, 45), "y vuelve", m.lv)
+        k = m.got; c = cpu(); check(c < 3, "casi sin gastar procesador", (f"{c} %", m.got - k)); m.levels(False); time.sleep(1); k = m.got; time.sleep(1); check(m.got == k, "y al dejar de pedirlos, para"); m.levels(True)
+        t = time.time(); r = m.volume(A, 0.5); check(r.get("ok"), "con permiso, baja uno", r)
         check(sounds(0.25, 1), "se oye bajo, y el otro igual que antes", heard()); print("  · en", round(time.time() - t, 2), "s")
         m.volume(A, 0.2); check(sounds(0.04, 1), "más bajo", heard()); m.volume(A, 0.5); sounds(0.25, 1); r = m.mute(A); check(r.get("muted") is True and sounds(0, 1), "silenciado", (r, heard()))
         m.volume(A, 1); r = m.mute(A); check(r.get("muted") is False and sounds(1, 1), "y de vuelta, entero", (r, heard())); time.sleep(3); check(sounds(1, 1), "también cuando SDM se aparta", heard())
-        m.volume(B, 0); m.volume(A, 0.5); check(sounds(0.25, 0), "los dos a la vez", heard()); c = cpu(); check(c < 3, "casi sin gastar procesador", f"{c} %")
+        m.volume(B, 0); m.volume(A, 0.5); check(sounds(0.25, 0), "los dos a la vez", heard()); check(m.shows(45, 45), "los niveles son los de antes de bajarlos", m.lv); m.levels(False); c = cpu(); check(c < 3, "casi sin gastar procesador", f"{c} %")
         sh("pkill", "-f", "tono 440"); check(sounds(0, 0), "se cierra uno", heard()); musica(); check(sounds(0.25, 0, 10), "y al volver a abrirlo, sigue bajo", heard())
 
         pause(); check(sounds(0, 0), "en pausa", heard()); time.sleep(1); t = pause(); check(sounds(0.25, 0), "sigue tras una pausa corta", heard()); p = loudest(t); check(p < 0.35, "sin oírse de golpe", p)

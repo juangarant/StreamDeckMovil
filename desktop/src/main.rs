@@ -25,6 +25,8 @@ mod icon;
 mod install;
 #[cfg(relevo)]
 mod launcher;
+#[cfg(not(target_os = "linux"))]
+mod levels;
 mod link;
 mod live;
 mod log;

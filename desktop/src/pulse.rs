@@ -12,7 +12,7 @@ use std::time::Duration;
 pub const SERVER: u32 = 20;
 pub const SINKS: u32 = 22;
 pub const SOURCE: u32 = 23;
-pub const STREAMS: u32 = 30;
+const STREAMS: u32 = 30;
 pub const STREAM_VOLUME: u32 = 37;
 pub const SOURCE_MUTE: u32 = 40;
 pub const DEFAULT_SINK: u32 = 44;
@@ -21,11 +21,13 @@ const ERROR: u32 = 0;
 const REPLY: u32 = 2;
 const AUTH: u32 = 8;
 const NAME: u32 = 9;
-/// Con esta versión, lo que contesta lleva justo lo que hace falta y siempre lo mismo.
+/// Con esta versión, lo que contesta de los aparatos lleva justo lo que hace falta y siempre lo mismo.
 const VERSION: u32 = 13;
-/// Cuántos datos trae cada salida o micrófono, y cada programa que suena.
+/// Desde esta, de cada programa dice también si está en pausa.
+const PAUSES: u32 = 19;
+/// Cuántos datos trae cada salida o micrófono, y cada programa que suena (con [`Pulse::streams`]).
 pub const DEVICE: usize = 15;
-pub const STREAM: usize = 14;
+pub const STREAM: usize = 15;
 /// «El que tenga este nombre», en vez de un número.
 pub const BY_NAME: u32 = u32::MAX;
 /// El 100 %.
@@ -175,6 +177,15 @@ pub struct Pulse {
 
 impl Pulse {
     pub fn open() -> Result<Self, String> {
+        Self::speak(VERSION)
+    }
+
+    /// Los programas que suenan.
+    pub fn streams() -> Result<Vec<Val>, String> {
+        Self::speak(PAUSES)?.ask(STREAMS, &[])
+    }
+
+    fn speak(version: u32) -> Result<Self, String> {
         let s = socket().iter().find_map(|p| UnixStream::connect(p).ok()).ok_or("el sonido del ordenador no está en marcha")?;
         let limit = Some(Duration::from_secs(2));
         s.set_read_timeout(limit).and_then(|_| s.set_write_timeout(limit)).map_err(|e| e.to_string())?;
@@ -187,7 +198,7 @@ impl Pulse {
         let config = var("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
         let mut key = [config.join("pulse/cookie"), home.join(".pulse-cookie")].iter().find_map(|f| std::fs::read(f).ok()).unwrap_or_default();
         key.resize(256, 0);
-        p.ask(AUTH, &[Val::Num(VERSION as u64), Val::Blob(key)])?;
+        p.ask(AUTH, &[Val::Num(version as u64), Val::Blob(key)])?;
         p.ask(NAME, &[Val::Props(HashMap::from([("application.name".into(), "SDM".into()), ("application.process.id".into(), std::process::id().to_string())]))])?;
         Ok(p)
     }

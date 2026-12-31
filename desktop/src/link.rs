@@ -130,6 +130,8 @@ impl Drop for Session {
         if self.connected {
             crate::active::set_watch(false, std::iter::empty());
             crate::live::follow(Default::default());
+            #[cfg(not(target_os = "linux"))]
+            crate::levels::follow(false);
             set_connected(false);
             if let Ok(mut b) = BRIDGES.lock() {
                 for (_, s) in b.drain(..) {
@@ -291,6 +293,9 @@ fn handle(v: Value) {
             let on = |k: &str| v[k].as_bool().unwrap_or(false);
             crate::live::follow(crate::live::Want { stats: on("stats"), media: on("media"), output: on("output"), volumes: programs(&v["volumes"]), all: on("all_volumes") });
         }
+        // Hay barras de volumen en pantalla: se mueven con lo que suena.
+        #[cfg(not(target_os = "linux"))]
+        "levels" => crate::levels::follow(v["on"].as_bool().unwrap_or(false)),
         // La configuración del móvil ha cambiado (o acaba de conectarse): se guarda una copia.
         "backup" => {
             std::thread::spawn(move || crate::copias::make(v["name"].as_str().unwrap_or("")));

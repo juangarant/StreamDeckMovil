@@ -31,6 +31,18 @@ if SYS == "linux":
     else: run("pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "-L", "module-native-protocol-unix", *sum((["-L", " ".join(m)] for m in SINKS), []))
     if not check(until(lambda: "nada" in (t := pactl("list", "short", "sinks")) and "cascos" in t), "hay por dónde sonar", pactl("info").split("Server Name: ")[-1].split("\n")[0]): [p.kill() for p in open_]; sys.exit(1)
     pactl("set-default-sink", "nada"); pactl("set-default-source", "nada.monitor"); until(lambda: "Default Sink: nada" in pactl("info"))
+# Un programa que abre el sonido en pausa y, al aparecer un archivo, empieza a sonar.
+PAUSED = '''import ctypes as c, os, sys, time
+p = c.CDLL("libpulse.so.0"); new = lambda f, *a: (setattr(getattr(p, f), "restype", c.c_void_p), getattr(p, f)(*a))[1]; P = c.c_void_p
+class Spec(c.Structure): _fields_ = [("format", c.c_int), ("rate", c.c_uint32), ("channels", c.c_uint8)]
+m = P(new("pa_threaded_mainloop_new")); p.pa_threaded_mainloop_start(m); x = P(new("pa_context_new", P(new("pa_threaded_mainloop_get_api", m)), b"Pausado")); p.pa_context_connect(x, None, 0, None)
+while p.pa_context_get_state(x) != 4: time.sleep(0.05)
+s = P(new("pa_stream_new", x, b"x", c.byref(Spec(3, 44100, 2)), None)); p.pa_stream_connect_playback(s, None, None, 1, None, None)
+while p.pa_stream_get_state(s) != 2: time.sleep(0.05)
+while not os.path.exists(sys.argv[1]): time.sleep(0.05)
+p.pa_threaded_mainloop_lock(m); p.pa_stream_cork(s, 0, None, None); p.pa_threaded_mainloop_unlock(m)
+while True: p.pa_threaded_mainloop_lock(m); n = getattr(p, "pa_stream_writable_size")(s) & 0xfffff; p.pa_stream_write(s, bytes(n), c.c_size_t(n), None, c.c_int64(0), 0) if n else 0; p.pa_threaded_mainloop_unlock(m); time.sleep(0.02)
+'''
 def play(name):
     if SYS == "windows":
         if name == "musica": return run("powershell", "-NoProfile", "-Command", f"(New-Object Media.SoundPlayer '{tmp / 'tono.wav'}').PlaySync()")
@@ -43,11 +55,11 @@ try:
     check(b"pactl" not in Path(APP).read_bytes(), "no depende de «pactl»") if SYS == "linux" else None
     if SYS == "linux":
         for f in [*tmp.rglob("*cookie")]: f.unlink()  # sin la clave, PulseAudio solo se fía si ve de quién es la conexión
-    run(APP); c, _ = srv.accept(); f = c.makefile("rb"); hello = json.loads(f.readline()); said, replies, n = [], queue.Queue(), 0
+    run(APP); c, _ = srv.accept(); f = c.makefile("rb"); hello = json.loads(f.readline()); said, replies, levels, n = [], queue.Queue(), [], 0
     def send(**m): c.sendall((json.dumps(m) + "\n").encode())
     def read():
         try:
-            for l in f: m = json.loads(l); (replies.put if m["t"] == "reply" else said.append)(m)
+            for l in f: m = json.loads(l); (replies.put if m["t"] == "reply" else levels.append if m["t"] == "levels" else said.append)(m)
         except Exception: pass
     send(t="watch", on=False); threading.Thread(target=read, daemon=True).start()
     def ask(**m):
@@ -72,7 +84,15 @@ try:
     for i in range(1, 41): r = ask(t="volume", app=A, name="", vol=i / 40)
     check(r.get("ok") and now()[A]["vol"] == 1, "arrastrando deprisa, acaba donde se suelta el dedo", now()[A])
     ask(t="volume", app=A, name="", vol=0); check(now()[A]["vol"] == 0, "hasta el cero"); ask(t="volume", app=A, name="", vol=0.6)
+    # Cuánto suena cada uno, para que se muevan las barras. El tono está a 2000 de 32768: en la escala de 1 a 100, un 25.
+    if SYS == "windows":
+        check("niveles" in hello["can"] and not levels, "los niveles no los manda si no se los piden", levels[:2]); send(t="levels", on=True); lv = lambda: levels[-1]["l"] if levels else {}; near = lambda *p: until(lambda: all(abs(lv().get(x, 0) - 25) <= 3 for x in p), 5)
+        check(near(A, B), "dice cuánto suena cada uno", lv()); ask(t="volume", app=A, name="", vol=0.1); time.sleep(0.5); check(near(A, B), "lo que suena de verdad, aunque se baje", lv()); ask(t="volume", app=A, name="", vol=0.6)
+        spent = lambda: float(subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-Process sdm-escritorio | Measure-Object CPU -Sum).Sum.ToString([cultureinfo]::InvariantCulture)"], capture_output=True, text=True).stdout.strip() or 0); k = len(levels); a, t = spent(), time.time(); time.sleep(8); x = (spent() - a) / (time.time() - t) * 100; check(x < 4, "casi sin gastar procesador (%)", (round(x, 1), len(levels) - k))
+        send(t="levels", on=False); time.sleep(0.5); k = len(levels); time.sleep(1); check(len(levels) == k, "y al dejar de pedirlos, para")
     if SYS == "linux":
+        # Uno en pausa: tiene el sonido abierto, pero no manda nada.
+        run(sys.executable, "-c", PAUSED, str(tmp / "sigue")); check("niveles" not in hello["can"] and until(lambda: now().get("pausado", {}).get("quiet")) and not now()[A].get("quiet"), "sabe cuál está en pausa", now()); (tmp / "sigue").touch(); check(until(lambda: "quiet" not in now().get("pausado", {"quiet": 1})), "y cuándo sigue", now().get("pausado")); open_.pop().kill(); until(lambda: "pausado" not in now())
         t = pactl("list", "sink-inputs"); check("60%" in t.split("Musica")[0] + t and t.count("60%") >= 1 and "100%" in t, "el sistema dice lo mismo")
         play("musica"); check(until(lambda: pactl("list", "short", "sink-inputs").count("\n") == 3), "el mismo programa, sonando dos veces"); ask(t="volume", app=A, name="", vol=0.2); check(pactl("list", "sink-inputs").count(" 20%") == 4 and sum(not a.get("idle") for a in now().values()) == 2, "cuenta como uno, y cambian los dos", now())
         o = ask(t="outputs")["outputs"]; check({x["name"]: x["on"] for x in o} == {"Nada": True, "Cascos": False}, "ve las salidas y cuál está puesta", o)

@@ -113,7 +113,7 @@ fn join(apps: &mut Vec<App>, open: Vec<Open>, m: &mut Memory, now: impl Fn(&str,
         let sure = note.is_some_and(|n| n.3) || m.heard.get(&o.id).is_some_and(|t| t.elapsed() < Duration::from_secs(4));
         let real = || now(&o.id, note.map_or(&o.name, |n| &n.0), note.map_or("", |n| &n.4));
         let (vol, muted) = mine.filter(|_| sure).or_else(real).or(mine).unwrap_or((1.0, false));
-        apps.push(App { name: note.map_or(o.name, |n| n.0.clone()), id: o.id, vol, muted, origin: o.origin, open: true, idle: true, kept: String::new() });
+        apps.push(App { name: note.map_or(o.name, |n| n.0.clone()), id: o.id, vol, muted, origin: o.origin, open: true, idle: true, quiet: false, kept: String::new() });
     }
     apps.sort_by_key(|a| a.name.to_lowercase());
     if m.changed.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
@@ -295,7 +295,7 @@ mod tests {
     use super::*;
 
     fn app(id: &str, vol: f32) -> App {
-        App { id: id.into(), name: id.to_uppercase(), vol, muted: false, origin: None, open: false, idle: false, kept: String::new() }
+        App { id: id.into(), name: id.to_uppercase(), vol, muted: false, origin: None, open: false, idle: false, quiet: false, kept: String::new() }
     }
     fn open(id: &str) -> Open {
         Open { id: id.into(), name: id.into(), origin: None, likely: known(id, "") }

@@ -13,7 +13,7 @@ use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2::{class, msg_send};
 use objc2_foundation::NSString;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::{c_void, CStr};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, Once, OnceLock};
@@ -137,7 +137,7 @@ fn owner(pid: i32) -> Option<App> {
         }
         let bundle = app.bundleIdentifier().map(|b| b.to_string());
         let id = bundle.as_ref().unwrap_or(&name).to_lowercase();
-        Some(App { id, name, vol: 1.0, muted: false, origin: bundle.map(|b| (b, p)), open: false, idle: false, kept: String::new() })
+        Some(App { id, name, vol: 1.0, muted: false, origin: bundle.map(|b| (b, p)), open: false, idle: false, quiet: false, kept: String::new() })
     };
     // Si no está en el Dock y trabaja para otra app, cuenta como ella. Si esa otra no tiene nombre, el suyo es mejor que nada.
     app(pid, true).or_else(|| app(boss?, false)).or_else(|| app(pid, false))
@@ -215,17 +215,25 @@ struct Gain {
     /// Por dónde tiene que seguir el sonido, y cuántas veces se ha saltado un trozo: el Mac se ha atascado.
     next: AtomicU64,
     skips: AtomicU32,
+    /// Lo más fuerte que ha sonado (peak_of).
+    peak: Arc<AtomicU32>,
     /// El original está callado: ahora suena esto.
     live: bool,
     left: usize,
     right: usize,
 }
 
-struct Route {
+/// El sonido de un programa, recogido por SDM. Al soltarlo se deshace todo, y el programa sigue como si nada.
+struct Line<T> {
     tap: u32,
     device: u32,
     run: Option<IoProc>,
-    gain: Arc<Gain>,
+    /// Lo que usa el hilo del sonido.
+    data: Arc<T>,
+}
+
+struct Route {
+    line: Line<Gain>,
     procs: Vec<u32>,
     out: u32,
     rate: f64,
@@ -256,7 +264,13 @@ unsafe extern "C" fn play(_: u32, _: *const c_void, input: *const Buffers, time:
     let Some(src) = Buffers::all(input).last().filter(|b| !b.data.is_null() && b.channels > 0) else { return 0 };
     let (n, frames) = (src.channels as usize, src.bytes as usize / 4 / src.channels as usize);
     let src = std::slice::from_raw_parts(src.data, frames * n);
-    let heard = src.chunks_exact(n).filter(|f| f.iter().any(|s| s.abs() > 1e-6)).count();
+    let (mut heard, mut peak) = (0, 0.0f32);
+    for f in src.chunks_exact(n) {
+        let top = f.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        heard += (top > 1e-6) as usize;
+        peak = peak.max(top);
+    }
+    g.peak.fetch_max(peak.to_bits(), Relaxed);
     g.heard.fetch_add(heard as u32, Relaxed);
     if heard * 20 < frames * 19 {
         g.silence.fetch_add((frames - heard) as u32, Relaxed);
@@ -334,16 +348,13 @@ unsafe fn parts(out: u32, uid: &str) -> (Retained<AnyObject>, Retained<AnyObject
 /// Permiso comprobado de verdad: ya ha llegado sonido de un programa.
 static HEARD: AtomicBool = AtomicBool::new(false);
 
-impl Route {
-    fn new(s: &Sound, out: u32, vol: f32) -> Result<Route, String> {
+impl<T> Line<T> {
+    /// Se queda parada: falta [`Line::start`]. `mute`: el programa deja de oírse por su cuenta. `out`: por dónde lo va a sacar
+    /// SDM; si solo se quiere oír, ninguna.
+    fn new(s: &Sound, mute: bool, out: Option<u32>, f: IoProc, data: T) -> Result<Line<T>, String> {
         autoreleasepool(|_| unsafe {
             let api = api().ok_or(OLD)?;
-            let fail = |what: &str, e: i32| format!("el Mac no deja recoger el sonido de «{}» ({what}: {e})", s.app.name);
-            let live = HEARD.load(Relaxed);
-            let out_uid = text(out, &sys(b"uid ")).ok_or("el Mac no tiene por dónde sonar")?;
-            let pair = list(out, &Address { selector: code(b"dch2"), scope: OUTPUT, element: 0 });
-            let at = |i: usize| pair.get(i).copied().filter(|c| *c > 0).unwrap_or(i as u32 + 1) as usize - 1;
-
+            let fail = |what: &str, e: i32| fail(s, what, e);
             let ids: Vec<_> = s.procs.iter().map(|p| number(*p)).collect();
             let ids = array(&ids.iter().map(|n| &**n).collect::<Vec<_>>());
             let desc: objc2::rc::Allocated<AnyObject> = msg_send![api.class, alloc];
@@ -351,46 +362,49 @@ impl Route {
             let _: () = msg_send![&*desc, setName: &*NSString::from_str("SDM")];
             let _: () = msg_send![&*desc, setPrivate: Bool::YES];
             // 1: callado. Es de SDM: si se cierra o se cae, macOS lo quita y el programa vuelve a oírse solo.
-            let _: () = msg_send![&*desc, setMuteBehavior: if live { 1isize } else { 0isize }];
+            let _: () = msg_send![&*desc, setMuteBehavior: if mute { 1isize } else { 0isize }];
             let uuid: Retained<AnyObject> = msg_send![&*desc, UUID];
             let uuid: Retained<NSString> = msg_send![&*uuid, UUIDString];
 
-            let gain = Gain { want: AtomicU32::new(vol.to_bits()), now: AtomicU32::new(vol.to_bits()), heard: AtomicU32::new(0), silence: AtomicU32::new(0), solid: AtomicU32::new(0), next: AtomicU64::new(f64::MAX.to_bits()), skips: AtomicU32::new(0), live, left: at(0), right: at(1) };
-            let mut r = Route { tap: 0, device: 0, run: None, gain: Arc::new(gain), procs: s.procs.clone(), out, rate: rate(out), born: Instant::now(), quiet: None, resting: false, skips: 0, due: START, wait: SOON, doubt: false, spare: None, from: 0 };
-            let e = (api.create_tap)(&*desc, &mut r.tap);
-            if e != 0 || r.tap == 0 {
+            let mut l = Line { tap: 0, device: 0, run: None, data: Arc::new(data) };
+            let e = (api.create_tap)(&*desc, &mut l.tap);
+            if e != 0 || l.tap == 0 {
                 return Err(fail("recogerlo", e));
             }
             let yes = number(1);
-            let (subs, main, stacked) = parts(out, &out_uid);
             let tap = dict(&[("uid", &uuid), ("drift", &yes)]);
             static N: AtomicU32 = AtomicU32::new(0);
             let mine = NSString::from_str(&format!("org.sdm.escritorio.{}.{}", std::process::id(), N.fetch_add(1, Relaxed)));
-            let d = dict(&[
-                ("uid", &mine),
-                ("name", &NSString::from_str("SDM")),
-                ("master", &main),
-                ("private", &yes),
-                ("stacked", &stacked),
-                ("tapautostart", &yes),
-                ("subdevices", &subs),
-                ("taps", &array(&[&tap])),
-            ]);
-            let e = AudioHardwareCreateAggregateDevice(&*d, &mut r.device);
-            if e != 0 || r.device == 0 {
+            let (name, taps) = (NSString::from_str("SDM"), array(&[&tap]));
+            let mut d: Vec<(&str, &AnyObject)> = vec![("uid", &mine), ("name", &name), ("private", &yes), ("tapautostart", &yes), ("taps", &taps)];
+            let own = match out {
+                Some(o) => Some(parts(o, &text(o, &sys(b"uid ")).ok_or("el Mac no tiene por dónde sonar")?)),
+                None => None,
+            };
+            if let Some((subs, main, stacked)) = &own {
+                d.extend([("subdevices", &**subs), ("master", &**main), ("stacked", &**stacked)]);
+            }
+            let e = AudioHardwareCreateAggregateDevice(&*dict(&d), &mut l.device);
+            if e != 0 || l.device == 0 {
                 return Err(fail("juntarlo con la salida", e));
             }
-            let e = AudioDeviceCreateIOProcID(r.device, play, Arc::as_ptr(&r.gain) as *mut c_void, &mut r.run);
-            if e != 0 || r.run.is_none() {
+            let e = AudioDeviceCreateIOProcID(l.device, f, Arc::as_ptr(&l.data) as *mut c_void, &mut l.run);
+            if e != 0 || l.run.is_none() {
                 return Err(fail("prepararlo", e));
             }
-            r.only_the_tap();
-            let e = AudioDeviceStart(r.device, r.run);
-            if e != 0 {
-                return Err(fail("ponerlo en marcha", e));
-            }
-            Ok(r)
+            Ok(l)
         })
+    }
+
+    fn start(&self, s: &Sound) -> Result<(), String> {
+        match unsafe { AudioDeviceStart(self.device, self.run) } {
+            0 => Ok(()),
+            e => Err(fail(s, "ponerlo en marcha", e)),
+        }
+    }
+
+    fn set(&self, a: &Address, m: &[u32]) -> i32 {
+        unsafe { AudioObjectSetPropertyData(self.device, a, 0, std::ptr::null(), m.len() as u32 * 4, m.as_ptr() as *const c_void) }
     }
 
     /// Unos cascos con micrófono son un solo aparato: que no se encienda, que aquí no hace falta.
@@ -403,11 +417,44 @@ impl Route {
         let f = self.run.map_or(0usize, |f| f as usize) as u64;
         let mut m = vec![f as u32, (f >> 32) as u32, n as u32];
         m.extend((0..n).map(|i| (i == n - 1) as u32));
-        let a = Address { selector: code(b"suse"), scope: INPUT, element: 0 };
-        let e = unsafe { AudioObjectSetPropertyData(self.device, &a, 0, std::ptr::null(), m.len() as u32 * 4, m.as_ptr() as *const c_void) };
+        let e = self.set(&Address { selector: code(b"suse"), scope: INPUT, element: 0 }, &m);
         if e != 0 {
             crate::log::line(&format!("volumen: no se ha podido dejar aparte el micrófono de la salida ({e})"));
         }
+    }
+}
+
+impl<T> Drop for Line<T> {
+    fn drop(&mut self) {
+        unsafe {
+            if self.run.is_some() {
+                AudioDeviceStop(self.device, self.run);
+                AudioDeviceDestroyIOProcID(self.device, self.run); // desde aquí ya no se usa «data»
+            }
+            if self.device != 0 {
+                AudioHardwareDestroyAggregateDevice(self.device);
+            }
+            if let Some(api) = api().filter(|_| self.tap != 0) {
+                (api.destroy_tap)(self.tap);
+            }
+        }
+    }
+}
+
+fn fail(s: &Sound, what: &str, e: i32) -> String {
+    format!("el Mac no deja recoger el sonido de «{}» ({what}: {e})", s.app.name)
+}
+
+impl Route {
+    fn new(s: &Sound, out: u32, vol: f32) -> Result<Route, String> {
+        let live = HEARD.load(Relaxed);
+        let pair = list(out, &Address { selector: code(b"dch2"), scope: OUTPUT, element: 0 });
+        let at = |i: usize| pair.get(i).copied().filter(|c| *c > 0).unwrap_or(i as u32 + 1) as usize - 1;
+        let gain = Gain { want: AtomicU32::new(vol.to_bits()), now: AtomicU32::new(vol.to_bits()), heard: AtomicU32::new(0), silence: AtomicU32::new(0), solid: AtomicU32::new(0), next: AtomicU64::new(f64::MAX.to_bits()), skips: AtomicU32::new(0), peak: peak_of(&s.app.id), live, left: at(0), right: at(1) };
+        let r = Route { line: Line::new(s, live, Some(out), play, gain)?, procs: s.procs.clone(), out, rate: rate(out), born: Instant::now(), quiet: None, resting: false, skips: 0, due: START, wait: SOON, doubt: false, spare: None, from: 0 };
+        r.line.only_the_tap();
+        r.line.start(s)?;
+        Ok(r)
     }
 }
 
@@ -427,13 +474,13 @@ impl Route {
             return false;
         }
         let rate = self.rate.max(8000.0);
-        let solid = self.gain.solid.load(Relaxed) as f64 / rate;
+        let solid = self.line.data.solid.load(Relaxed) as f64 / rate;
         if let Some(new) = &self.spare {
-            let (mine, its) = (self.gain.heard.load(Relaxed), new.gain.heard.load(Relaxed));
+            let (mine, its) = (self.line.data.heard.load(Relaxed), new.line.data.heard.load(Relaxed));
             if its == 0 {
                 self.from = mine; // se compara desde que el nuevo empieza a oír
             }
-            let least = (3 * get::<u32>(self.device, &sys(b"fsiz")).unwrap_or(512)).max((rate * 0.03) as u32);
+            let least = (3 * get::<u32>(self.line.device, &sys(b"fsiz")).unwrap_or(512)).max((rate * 0.03) as u32);
             let better = its > mine.wrapping_sub(self.from).saturating_add(least);
             let old = now - new.born > Duration::from_secs(2);
             if better || old && its < 4 * least && solid < 0.1 {
@@ -443,7 +490,7 @@ impl Route {
                 } else {
                     (new.due, new.wait) = (self.due, self.wait); // nadie oye nada: con uno basta, y el nuevo es más de fiar
                 }
-                new.gain.want.store(self.gain.want.load(Relaxed), Relaxed);
+                new.line.data.want.store(self.line.data.want.load(Relaxed), Relaxed);
                 *self = *new; // el de antes se suelta con el nuevo ya puesto: así no se oye ni un instante a su volumen de siempre
                 return false;
             }
@@ -453,22 +500,22 @@ impl Route {
             }
         }
         if solid > 0.3 {
-            self.gain.silence.store(0, Relaxed);
+            self.line.data.silence.store(0, Relaxed);
             if solid > 15.0 {
                 self.wait = SOON;
             }
             self.due = self.wait;
         }
-        let skips = self.gain.skips.load(Relaxed);
+        let skips = self.line.data.skips.load(Relaxed);
         if skips != self.skips {
             (self.skips, self.wait, self.due) = (skips, SOON, SOON);
         }
-        let silence = self.gain.silence.load(Relaxed) as f64 / rate;
+        let silence = self.line.data.silence.load(Relaxed) as f64 / rate;
         if silence < self.due || self.spare.as_ref().is_some_and(|s| now - s.born < Duration::from_secs(1)) {
             return false;
         }
         // El nuevo también se puede quedar mudo: mientras no llegue nada se van haciendo más, cada vez más de tarde en tarde.
-        self.gain.silence.store(0, Relaxed);
+        self.line.data.silence.store(0, Relaxed);
         (self.due, self.doubt) = ((self.due * 2.0).clamp(0.5, 10.0), true);
         true
     }
@@ -478,7 +525,7 @@ impl Route {
     fn rest(&mut self, on: bool, now: Instant) -> bool {
         if on {
             if self.quiet.take().is_some() {
-                self.gain.silence.store(0, Relaxed);
+                self.line.data.silence.store(0, Relaxed);
                 (self.resting, self.due) = (false, START);
             }
             return true;
@@ -486,26 +533,9 @@ impl Route {
         self.spare = None;
         if !self.resting && now - *self.quiet.get_or_insert(now) > Duration::from_secs(3) {
             self.resting = true;
-            return unsafe { AudioDeviceStop(self.device, self.run) == 0 && AudioDeviceStart(self.device, self.run) == 0 };
+            return unsafe { AudioDeviceStop(self.line.device, self.line.run) == 0 && AudioDeviceStart(self.line.device, self.line.run) == 0 };
         }
         true
-    }
-}
-
-impl Drop for Route {
-    fn drop(&mut self) {
-        unsafe {
-            if self.run.is_some() {
-                AudioDeviceStop(self.device, self.run);
-                AudioDeviceDestroyIOProcID(self.device, self.run); // desde aquí ya no se usa «gain»
-            }
-            if self.device != 0 {
-                AudioHardwareDestroyAggregateDevice(self.device);
-            }
-            if let Some(api) = api().filter(|_| self.tap != 0) {
-                (api.destroy_tap)(self.tap);
-            }
-        }
     }
 }
 
@@ -604,7 +634,7 @@ pub fn streams() -> Result<Vec<Stream<Handle>>, String> {
         .into_iter()
         .map(|s| {
             let l = level(&s.app.id);
-            Stream { handle: s.app.id.clone(), app: App { vol: l.vol, muted: l.muted, ..s.app } }
+            Stream { handle: s.app.id.clone(), app: App { vol: l.vol, muted: l.muted, quiet: s.procs.is_empty(), ..s.app } }
         })
         .collect())
 }
@@ -705,8 +735,8 @@ fn keep() {
         let now = Instant::now();
         let mut doubt = false;
         for (id, r) in &mut routes {
-            r.gain.want.store(levels.get(id).copied().unwrap_or(Level::FULL).gain().to_bits(), Relaxed);
-            if r.gain.heard.load(Relaxed) > 0 {
+            r.line.data.want.store(levels.get(id).copied().unwrap_or(Level::FULL).gain().to_bits(), Relaxed);
+            if r.line.data.heard.load(Relaxed) > 0 {
                 HEARD.store(true, Relaxed);
             }
             doubt |= r.listen(id, now);
@@ -748,8 +778,8 @@ fn keep() {
             let done = idle.get(id).is_some_and(|t| now - *t > Duration::from_secs(2));
             let s = all.iter().find(|s| s.app.id == *id);
             // Con otra salida, otros procesos u otra velocidad, hay que hacerlo de nuevo. En pausa se deja como está.
-            let same = s.is_none_or(|s| s.procs == r.procs && s.device.or(main) == Some(r.out)) && rate(r.out) == r.rate && get::<u32>(r.device, &sys(b"livn")).unwrap_or(0) != 0;
-            let proven = r.gain.live || !HEARD.load(Relaxed);
+            let same = s.is_none_or(|s| s.procs == r.procs && s.device.or(main) == Some(r.out)) && rate(r.out) == r.rate && get::<u32>(r.line.device, &sys(b"livn")).unwrap_or(0) != 0;
+            let proven = r.line.data.live || !HEARD.load(Relaxed);
             let gone = s.is_none() && r.procs.iter().all(|p| get::<i32>(*p, &sys(b"ppid")).is_none());
             allowed && !done && same && proven && !gone && r.rest(s.is_some(), now)
         });
@@ -771,7 +801,7 @@ fn keep() {
             }
             match s.device.or(main).ok_or_else(|| "el Mac no tiene por dónde sonar".to_string()).and_then(|d| Route::new(s, d, if spare { 0.0 } else { l.gain() })) {
                 Ok(new) => match routes.get_mut(&s.app.id) {
-                    Some(r) => (r.from, r.spare) = (r.gain.heard.load(Relaxed), Some(Box::new(new))),
+                    Some(r) => (r.from, r.spare) = (r.line.data.heard.load(Relaxed), Some(Box::new(new))),
                     None => drop(routes.insert(s.app.id.clone(), new)),
                 },
                 Err(e) => {
@@ -784,11 +814,109 @@ fn keep() {
         }
         for r in routes.values() {
             watch(r.out, sys(b"nsrt"));
-            watch(r.device, sys(b"livn"));
+            watch(r.line.device, sys(b"livn"));
         }
         if let Some(s) = STATE.lock().ok().as_mut().and_then(|g| g.as_mut()) {
             (s.done, s.failed) = (turn, wrong);
         }
         CHANGED.notify_all();
+    }
+}
+
+// ---------------------------------------------------------------- Cuánto suena cada uno (levels.rs)
+
+/// Lo más fuerte que ha sonado cada programa desde la última vez que se miró. Lo apunta el hilo del sonido, lo recoja quien lo recoja.
+static PEAKS: Mutex<BTreeMap<String, Arc<AtomicU32>>> = Mutex::new(BTreeMap::new());
+
+fn peak_of(id: &str) -> Arc<AtomicU32> {
+    PEAKS.lock().unwrap_or_else(|e| e.into_inner()).entry(id.into()).or_default().clone()
+}
+
+/// Un programa al que solo se le oye: su sonido sigue por su camino de siempre.
+struct Ear {
+    _line: Line<Arc<AtomicU32>>,
+    procs: Vec<u32>,
+    /// Desde cuándo no se le oye nada, y cuánto se espera antes de pensar que es macOS, que ha dejado de darlo (Route::listen).
+    quiet: Instant,
+    wait: Duration,
+}
+
+unsafe extern "C" fn hear(_: u32, _: *const c_void, input: *const Buffers, _: *const c_void, _: *mut Buffers, _: *const c_void, data: *mut c_void) -> i32 {
+    if let Some(b) = Buffers::all(input).last().filter(|b| !b.data.is_null()) {
+        let peak = std::slice::from_raw_parts(b.data, b.bytes as usize / 4).iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        (*(data as *const Arc<AtomicU32>)).fetch_max(peak.to_bits(), Relaxed);
+    }
+    0
+}
+
+impl Ear {
+    const PATIENCE: Duration = Duration::from_secs(4);
+
+    fn new(s: &Sound, wait: Duration) -> Result<Ear, String> {
+        let line = Line::new(s, false, None, hear, peak_of(&s.app.id))?;
+        line.set(&sys(b"fsiz"), &[2048]); // para mirarlo unas veces por segundo no hacen falta trozos tan pequeños
+        line.start(s)?;
+        Ok(Ear { _line: line, procs: s.procs.clone(), quiet: Instant::now(), wait })
+    }
+}
+
+pub struct Meter {
+    ears: HashMap<String, Ear>,
+    failed: HashMap<String, Instant>,
+    looked: Option<Instant>,
+    allowed: bool,
+}
+
+impl Meter {
+    pub fn new() -> Self {
+        if let Ok(p) = PEAKS.lock() {
+            p.values().for_each(|p| p.store(0, Relaxed)); // lo que sonó cuando nadie miraba
+        }
+        Meter { ears: HashMap::new(), failed: HashMap::new(), looked: None, allowed: false }
+    }
+
+    /// Lo más fuerte que ha sonado cada uno desde la última vez, antes de aplicarle su volumen. Nada si no hay permiso.
+    pub fn read(&mut self) -> Option<Vec<(String, f32)>> {
+        let now = Instant::now();
+        if self.looked.is_none_or(|t| now - t >= Duration::from_secs(1)) {
+            self.looked = Some(now);
+            self.look(now);
+        }
+        if !self.allowed {
+            return None;
+        }
+        let all: Vec<(String, f32)> = PEAKS.lock().ok()?.iter().map(|(id, p)| (id.clone(), f32::from_bits(p.swap(0, Relaxed)))).collect();
+        for (id, e) in &mut self.ears {
+            if all.iter().any(|(i, p)| i == id && *p > 0.0) {
+                (e.quiet, e.wait) = (now, Ear::PATIENCE);
+                HEARD.store(true, Relaxed);
+            }
+        }
+        Some(all)
+    }
+
+    /// Oye a los que suenan y no pasan ya por SDM: a esos se les mide de camino (`play`).
+    fn look(&mut self, now: Instant) {
+        self.allowed = permit() == Permit::Yes;
+        if !self.allowed {
+            return self.ears.clear();
+        }
+        let mine: Vec<String> = STATE.lock().ok().and_then(|g| Some(g.as_ref()?.levels.keys().cloned().collect())).unwrap_or_default();
+        let all: Vec<Sound> = programs().into_iter().filter(|s| !s.procs.is_empty() && !mine.contains(&s.app.id)).collect();
+        self.ears.retain(|id, e| all.iter().any(|s| s.app.id == *id && s.procs == e.procs));
+        self.failed.retain(|_, t| now - *t < Duration::from_secs(30));
+        for s in &all {
+            let deaf = self.ears.get(&s.app.id).filter(|e| now - e.quiet > e.wait).map(|e| (e.wait * 2).min(Duration::from_secs(60)));
+            if self.failed.contains_key(&s.app.id) || self.ears.contains_key(&s.app.id) && deaf.is_none() {
+                continue;
+            }
+            match Ear::new(s, deaf.unwrap_or(Ear::PATIENCE)) {
+                Ok(e) => drop(self.ears.insert(s.app.id.clone(), e)),
+                Err(e) => {
+                    crate::log::line(&format!("niveles: {e}"));
+                    self.failed.insert(s.app.id.clone(), now);
+                }
+            }
+        }
     }
 }
