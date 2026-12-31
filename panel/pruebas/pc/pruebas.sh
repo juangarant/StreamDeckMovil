@@ -26,7 +26,7 @@ wifi() { rm -rf wifi-*; mkdir -p su; printf '%s\n' '#!/bin/bash' 'echo "$2" >> "
 con_obs() { python3 "$AQUI/obs_falso.py" "$2" & O=$!; sleep 1; movil "$1" "$2"; r=$?; kill $O; return $r; }
 # El editor de verdad (EditorServer) y un navegador, en una red aparte: así caben varios a la vez, todos en el puerto 7880.
 navegador() { mkdir -p "tmp-$1"; ip link set lo up; TMPDIR="$T/tmp-$1" JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$T/tmp-$1" movil editor 7880 > "editor-$1.log" 2>&1 & E=$!
-  for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:7880/ && break; sleep 0.25; done; (cd "$AQUI" && NAVEGADOR=$2 timeout -k 5 240 node "${1%-*}.js" "${1#*-}"); r=$?; [ $r != 124 ] || echo "  ✗ se ha quedado esperando después de lo último de arriba"; [[ "$1" != @(dos|azar) ]] || ! grep -m3 "PANEL DISTINTO" "editor-$1.log" || r=1; pkill -P $E; kill $E 2>/dev/null; return $r; }
+  for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:7880/ && break; sleep 0.25; done; (cd "$AQUI" && NAVEGADOR=$2 timeout -k 5 240 node "${1%%-*}.js" "${1#*-}"); r=$?; [ $r != 124 ] || echo "  ✗ se ha quedado esperando después de lo último de arriba"; [[ "$1" != @(dos|azar) ]] || ! grep -m3 "PANEL DISTINTO" "editor-$1.log" || r=1; pkill -P $E; kill $E 2>/dev/null; return $r; }
 export -f movil navegador; export AQUI RAIZ STD JAR T
 # Varias a la vez, cada una con su registro, y después se enseñan en orden.
 declare -A P; lanza() { "${@:2}" > "paso-$1.log" 2>&1 & P[$1]=$!; }
@@ -38,11 +38,13 @@ fi
 # Dos funciones con el mismo nombre no dan error: la segunda anula a la primera sin avisar.
 rep=$(grep -oE '^(async )?function [A-Za-z0-9_]+' "$RAIZ/shared/editor.html" | sed 's/.* //' | sort | uniq -d); [ -z "$rep" ] || { echo "  ✗ nombres repetidos en el editor: $rep"; mal=1; }
 export SEMILLA=${GITHUB_RUN_NUMBER:-1} # cada vez, un recorrido distinto
+abre() { for e in "$@"; do ip netns add "sdm-$e" 2>/dev/null; lanza $e ip netns exec "sdm-$e" bash -c "navegador $e $n"; done; }; cierra() { for e in "$@"; do ip netns del "sdm-$e"; done; }
 for n in $NAVEGADORES; do
-  E="editor edicion-1 edicion-2 dos azar recorrido-movil recorrido-ordenador"; for e in $E; do ip netns add "sdm-$e" 2>/dev/null; lanza $e ip netns exec "sdm-$e" bash -c "navegador $e $n"; done
+  # El recorrido va en trozos y lo demás después: con todo a la vez, al ordenador no le da tiempo.
+  R=$(echo recorrido-{movil,ordenador}-{1,2,3}); E="editor edicion-1 edicion-2 dos azar"; abre $R
   [ "$n" != chromium ] || { recoge obs "OBS"; recoge directo "En directo: mezclador, emergencia, textos y avisos"; recoge programas "Cada programa por su cuenta en el directo"; }
-  recoge editor "Editor en $n"; recoge edicion-1 "Editor en $n: editar sin perder nada"; recoge edicion-2 "Editor en $n: editar sin perder nada (y 2)"; recoge dos "Editor en $n: dos a la vez"; recoge azar "Editor en $n: usado al azar"
-  recoge recorrido-movil "Editor en $n: recorrido en la pantalla del móvil"; recoge recorrido-ordenador "Editor en $n: recorrido en la del ordenador"; for e in $E; do ip netns del "sdm-$e"; done
+  for e in $R; do recoge $e "Editor en $n: recorrido (${e#*-})"; done; cierra $R; abre $E
+  recoge editor "Editor en $n"; recoge edicion-1 "Editor en $n: editar sin perder nada"; recoge edicion-2 "Editor en $n: editar sin perder nada (y 2)"; recoge dos "Editor en $n: dos a la vez"; recoge azar "Editor en $n: usado al azar"; cierra $E
 done
 fin() { [ $mal = 0 ] && echo "TODO CORRECTO" || echo "HAY FALLOS"; exit $mal; }
 [ -n "$todo" ] || fin

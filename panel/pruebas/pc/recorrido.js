@@ -4,6 +4,9 @@ const { N, cortada, abre } = require('./navegador');
 const U = 'http://127.0.0.1:7880/'; let bad = 0;
 const ck = (ok, w, x = '') => { console.log((ok ? '  ✓ ' : '  ✗ ') + w + (x !== '' ? '  [' + x + ']' : '')); if (!ok) bad++; };
 const media = { type: 'media', key: 'next' }, tecla = (pos, mas = {}) => ({ pos, label: 'T' + pos, icon: '⭐', color: '#2A2F3A', action: media, ...mas });
+// En tres partes, que van a la vez (pruebas.sh): recorrido.js movil-1. Los casos que siguen con las teclas del anterior tienen que ir en su misma parte.
+const PARTES = [/^(crear una tecla|cambiar lo que hace|las que más usas|arrastrar una función|en directo|el ordenador en|volumen de un|programas en el|página de volúmenes)/, /^(iconos de los|desde el icono|modo edición|quitar una tecla|personalizar|dos dedos)/];
+const [LUGAR, PARTE] = (process.argv[2] || '').split('-'), mia = n => !PARTE || (PARTE === '3' ? !PARTES.some(r => r.test(n)) : PARTES[PARTE - 1].test(n));
 // Lo que se sale de la pantalla o queda debajo de una esquina redondeada (de 32 dp, como la del móvil). Se ejecuta en la página.
 const cortado = () => {
   const m = [], W = innerWidth, H = innerHeight, R = 32, hoja = $('#sheet').getBoundingClientRect(), tools = $('.rail-tools'); if (tools && tools.checkVisibility() && tools.scrollWidth > tools.clientWidth + 1) m.push('los botones de la tecla no caben');
@@ -21,7 +24,7 @@ const cortado = () => {
 (async () => {
   const b = await abre();
   for (const [movil, sitio, modo, opc] of [[true, 'En el móvil', '?movil=1&esquina=32', { viewport: { width: 822, height: 393 }, ...(N === 'chromium' ? { hasTouch: true } : {}) }], [false, 'En el ordenador', '', { viewport: { width: 1440, height: 820 } }]]) {
-    if (process.argv[2] && (process.argv[2] === 'movil') !== movil) continue; // «movil» u «ordenador»; si no se dice nada, los dos
+    if (LUGAR && (LUGAR === 'movil') !== movil) continue; // «movil» u «ordenador»; si no se dice nada, los dos
     console.log('— ' + sitio);
     // En el móvil las teclas tiemblan, y el navegador no toca nada que se mueva: aquí, quietas. Que tiemblan se mira aparte.
     const c = await b.newContext(opc); if (movil) await c.addInitScript(() => { window.SDM = { close() {}, page() {} }; addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { id: 'quieto', textContent: '#grid .key { animation: none !important }' }))); });
@@ -31,7 +34,7 @@ const cortado = () => {
       await p.evaluate(async () => { let ok = true; while (ok && (dirty || saving || painting)) if (saving || painting) await new Promise(r => setTimeout(r, 20)); else ok = await flush(); }); return (await p.request.get(U + 'api/config')).json(); };
     const poner = async (pages, mas = {}) => { await p.goto('about:blank'); await p.request.put(U + 'api/config', { headers: { 'X-SDM': '1' }, data: { version: 1, saved: Date.now(), cols: 4, rows: 2, iconos_lucide: 2, pages, ...mas } }); await p.goto(U + modo); await p.waitForSelector('.slot, .key'); await p.waitForTimeout(400); };
     const solo = process.env.SOLO && new RegExp(process.env.SOLO); // para repetir solo algunas
-    const caso = async (nombre, fn) => { if (solo && !solo.test(nombre)) return; try { await fn(); } catch (e) { ck(false, nombre, e.message.replace(/\u001b\[\d+m/g, '').split('\n').map(x => x.trim()).join(' ').slice(0, 900)); console.log('    la página: ' + await Promise.race([p.evaluate(() => JSON.stringify([location.href, Math.round(performance.now()), document.querySelector('#sheet')?.className, ultimos.slice(-14)])).catch(x => x.message), new Promise(r => setTimeout(r, 3000, 'no contesta'))])); } if (errs.length) ck(false, nombre + ': sin errores', errs.splice(0)[0]); };
+    const caso = async (nombre, fn) => { if (!mia(nombre) || (solo && !solo.test(nombre))) return; try { await fn(); } catch (e) { ck(false, nombre, e.message.replace(/\u001b\[\d+m/g, '').split('\n').map(x => x.trim()).join(' ').slice(0, 900)); console.log('    la página: ' + await Promise.race([p.evaluate(() => JSON.stringify([location.href, Math.round(performance.now()), document.querySelector('#sheet')?.className, ultimos.slice(-14)])).catch(x => x.message), new Promise(r => setTimeout(r, 3000, 'no contesta'))])); } if (errs.length) ck(false, nombre + ': sin errores', errs.splice(0)[0]); };
     const entero = async donde => { await p.waitForTimeout(350); const m = await p.evaluate(`(${cortado})()`); if (m.length) ck(false, 'todo cabe: ' + donde, m.slice(0, 4).join(' | ')); return !m.length; };
     // Como si el ordenador fuese otro. Al dejar de fingir puede quedar una respuesta a medias: esa ya la ha dado el navegador.
     const finge = pc => p.route('**/api/status', async r => { try { const x = await r.fetch(), s = await x.json(); Object.assign(s.agent, pc); await r.fulfill({ response: x, json: s }); } catch (e) { if (!/already handled|closed|disposed/i.test(e.message)) throw e; } });
