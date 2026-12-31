@@ -368,19 +368,25 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
   .brand { display: flex; align-items: center; gap: 10px; margin-right: 18px; font-size: 18px; font-weight: 750; }
   .brand svg { width: 30px; height: 30px; }
   .pages button { font-size: 15.5px; }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 436px; }
-  .table, .app .table { padding: 30px 40px; justify-content: center; }
+  :root { --lado: 408px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) var(--lado); }
+  .table, .app .table { padding: 24px 26px 20px; justify-content: center; }
   .hint { display: block; }
   #lookBtn { display: flex; align-items: center; gap: 8px; width: auto; padding: 0 13px; } #lookBtn b { display: inline; }
-  .side { display: block; min-height: 0; overflow-y: auto; padding: 22px 24px 30px; background: var(--card); border-left: 1px solid var(--line); }
-  .side h2 { margin-bottom: 14px; }
-  .sheet { position: absolute; inset: 0 0 0 auto; width: 436px; border-left: 1px solid var(--line); grid-template: "rail" auto "bar" 56px "body" minmax(0, 1fr) / minmax(0, 1fr); transform: translateX(14px); opacity: 0; transition: transform .18s, opacity .18s, visibility 0s .18s; }
+  .side { display: block; min-height: 0; overflow-y: auto; padding: 0 22px 30px; background: var(--card); border-left: 1px solid var(--line); }
+  .side h2 { margin: 22px 0 14px; }
+  .side > .tabs { position: sticky; top: 0; z-index: 3; height: 56px; margin: 0 0 10px; background: var(--card); }
+  .side .find { top: 56px; margin-top: 6px !important; } .side .acts h3 { scroll-margin-top: 158px; }
+  .side .act { cursor: grab; touch-action: pan-y; }
+  .carry { position: fixed; left: 0; top: 0; z-index: 50; display: flex; align-items: center; gap: 10px; margin: -24px 0 0 -24px; padding: 7px 14px 7px 7px; border-radius: 14px; background: var(--card2); box-shadow: 0 12px 32px rgba(0,0,0,.5); font-weight: 600; pointer-events: none; }
+  .carrying, .carrying * { cursor: grabbing !important; user-select: none; }
+  .sheet { position: absolute; inset: 0 0 0 auto; width: var(--lado); border-left: 1px solid var(--line); grid-template: "rail" auto "bar" 56px "body" minmax(0, 1fr) / minmax(0, 1fr); transform: translateX(14px); opacity: 0; transition: transform .18s, opacity .18s, visibility 0s .18s; }
   .sheet.open { opacity: 1; transition: transform .18s, opacity .18s; }
-  .rail, .app .rail { background: none; padding: 20px 24px 6px; overflow: visible; }
+  .rail, .app .rail { background: none; padding: 20px 22px 6px; overflow: visible; }
   .sheet:not(.full, .look) .rail { display: grid; grid-template: "stage name" 44px "stage tools" 44px / 158px minmax(0, 1fr); gap: 10px; }
   .stage { grid-area: stage; min-height: 0; } .name { grid-area: name; } .rail-tools { grid-area: tools; }
-  .bar, .app .bar { padding: 0 24px; } .sheet.look { grid-template: "bar" 62px "body" minmax(0, 1fr) / minmax(0, 1fr); }
-  .sheet-body { padding: 6px 24px 30px; }
+  .bar, .app .bar { padding: 0 22px; } .sheet.look { grid-template: "bar" 62px "body" minmax(0, 1fr) / minmax(0, 1fr); }
+  .sheet-body { padding: 6px 22px 30px; }
   .acts-in { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .find .jump { flex: 1 1 100%; justify-content: space-between; } .find .jump button { height: 34px; padding: 0 9px; }
   .acts h3 { scroll-margin-top: 100px; }
@@ -392,6 +398,7 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
   .sheet.full .sheet-body > * { max-width: 640px; }
   .toast { bottom: 26px; }
 }
+@media (min-width: 2100px) and (min-height: 560px) { :root { --lado: 470px; } .table, .app .table { padding: 34px 44px 28px; } }
 /* ---------- Ventana estrecha: todo en una columna */
 @media (max-width: 640px) {
   .sheet { grid-template: "rail" auto "bar" 50px "body" minmax(0, 1fr) / minmax(0, 1fr); }
@@ -422,7 +429,7 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
 <main>
   <section class="table" id="table">
     <div class="deck" id="deck"><div class="screen" id="screen" aria-hidden="true"></div><div class="grid" id="grid"></div><div class="tip" id="tip" hidden></div></div>
-    <p class="hint" id="hint">Toca una tecla para cambiarla. Arrástrala para moverla, también a la pestaña de otra página. Las páginas se ordenan igual: arrastra su pestaña.</p>
+    <p class="hint" id="hint">Toca una tecla para cambiarla o arrástrala, también a la pestaña de otra página. Las pestañas se ordenan igual.</p>
   </section>
   <aside class="side" id="side"></aside>
   <section class="sheet" id="sheet">
@@ -1394,7 +1401,7 @@ function fitDeck() {
   if (APP) { if (P.w !== innerWidth) P.h = 0; P.w = innerWidth; P.h = Math.max(P.h, innerHeight); } // con el teclado abierto mide menos: no cuenta
   const t = $("#table"), s = getComputedStyle(t), n = x => parseFloat(s[x]) || 0, hint = $("#hint").offsetHeight;
   const up = cfg.barra === false ? 0 : 26, ph = P.h - 26 - up, tall = framed() ? P.h : ph; // las teclas ocupan lo que dejan la barra de OBS y las pestañas
-  const u = Math.max(.2, Math.min((t.clientWidth - n("paddingLeft") - n("paddingRight")) / P.w, (t.clientHeight - n("paddingTop") - n("paddingBottom") - (hint && hint + n("rowGap"))) / tall, 1.7)), g = sk.gap * u;
+  const u = Math.max(.2, Math.min((t.clientWidth - n("paddingLeft") - n("paddingRight")) / P.w, (t.clientHeight - n("paddingTop") - n("paddingBottom") - (hint && hint + n("rowGap"))) / tall, 3)), g = sk.gap * u;
   Object.assign(geo, { u, g, cw: (P.w * u - g * (cols() + 1)) / cols(), ch: (ph * u - g * (rows() + 1)) / rows() });
   const css = `--u:${u};--up:${up};--menos:${Math.min(23, Math.max(13, Math.min(geo.cw, geo.ch) * .26))}px;width:${P.w * u}px;height:${ph * u}px${framed() ? `;margin:${up * u}px 0 ${26 * u}px` : ""}`; if (css !== deckCss) $("#deck").style.cssText = deckCss = css;
 }
@@ -1736,7 +1743,7 @@ function openSheetUI(mode) {
   render();
 }
 // Con la hoja encima, las teclas de debajo no tiemblan. Al personalizar, tampoco: se ve el panel como quedará.
-function moods() { const c = document.documentElement.classList; c.toggle("looking", sheetMode === "look"); c.toggle("covered", covers()); }
+function moods() { const c = document.documentElement.classList; c.toggle("looking", sheetMode === "look"); c.toggle("covered", covers()); $("#side").inert = isOpen(); }
 // Con el dedo, el mismo toque que abre la hoja le llega también a lo que hay debajo: ese no cuenta.
 $("#sheet").addEventListener("click", e => { if (e.pointerType === "touch" && Date.now() - sheetOpenedAt < 320) { e.stopPropagation(); e.preventDefault(); } }, true);
 const isBlank = k => !k.label && !k.icon && !k.image && (!k.action || k.action.type === "none");
@@ -1950,32 +1957,82 @@ function nowCard(a, change, remove) {
     h("button", { class: "mini", id: "f-change", onclick: change }, "Cambiar"), remove ? h("button", { class: "mini danger", onclick: remove }, "Quitar") : null);
 }
 // El catálogo: por grupos y con buscador.
-let findText = "";
+let findText = "", sideText = ""; // lo que se busca en la hoja y en la lista de al lado
 const plain = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-function chooser({ now = "", allow = () => true, pick, none }) {
-  const list = h("div", { class: "acts" }), fill = () => {
-    const words = plain(findText).split(/\s+/).filter(Boolean);
-    list.replaceChildren(...GROUPS.flatMap(g => {
-      const its = ACTS.filter(x => x.g === g && (!x.old || x.id === now) && allow(x) && words.every(w => plain(`${x.n} ${x.d} ${x.w || ""} ${g}`).includes(w)));
-      return its.length ? [h("h3", { "data-g": g }, g), h("div", { class: "acts-in" }, its.map(x => h("button", { class: "act" + (x.id === now ? " sel" : ""), "data-act": x.id, onclick: () => pick(x) },
-        cap(x.ic, x.c), h("span", {}, x.n, x.pc && !agentOn ? h("small", {}, "Con SDM Escritorio") : null))))] : [];
-    }));
+// Las que más usas: las que se repiten en tus teclas y las que acabas de poner. Si son pocas, no hay nada que adelantar.
+const lately = new Set();
+function favorites(allow) {
+  const n = new Map(); for (const p of cfg.pages) for (const k of p.keys) eachAction(k, a => { const id = actId(a); n.set(id, (n.get(id) || 0) + 1); });
+  const l = ACTS.filter(x => !x.old && allow(x) && (n.get(x.id) > 1 || lately.has(x.id))).sort((a, b) => (n.get(b.id) || 0) - (n.get(a.id) || 0));
+  return l.length > 1 ? l.slice(0, 6) : [];
+}
+// «beside»: es la lista de al lado, en el ordenador, y lo que se elige se arrastra hasta su hueco.
+function chooser({ now = "", allow = () => true, pick, none, beside }) {
+  const id = beside ? "s-find" : "f-find", text = v => v === undefined ? (beside ? sideText : findText) : beside ? sideText = v : findText = v;
+  const list = h("div", { class: "acts" }), row = (x, at) => h("button", { class: "act" + (x.id === now ? " sel" : ""), [at]: x.id, onclick: () => pick(x), onpointerdown: beside ? e => carry(e, x) : null },
+    cap(x.ic, x.c), h("span", {}, x.n, x.pc && !agentOn ? h("small", {}, "Con SDM Escritorio") : null));
+  let most = [], was = "";
+  // «again»: vuelve a mirar cuáles son las más usadas. Con la lista delante no, que se movería justo al ir a tocarla.
+  const fill = again => {
+    if (again) most = favorites(allow);
+    const words = plain(text()).split(/\s+/).filter(Boolean), best = words.length ? [] : most, sig = [agentOn, text(), ...best.map(x => x.id)].join(); if (sig === was) return; was = sig;
+    const group = (g, its, at) => its.length ? [h("h3", { "data-g": g }, g), h("div", { class: "acts-in" }, its.map(x => row(x, at)))] : [];
+    list.replaceChildren(...group("Las que más usas", best, "data-mas"),
+      ...GROUPS.flatMap(g => group(g, ACTS.filter(x => x.g === g && (!x.old || x.id === now) && allow(x) && words.every(w => plain(`${x.n} ${x.d} ${x.w || ""} ${g}`).includes(w))), "data-act")));
     if (!list.firstChild) list.append(h("p", { class: "note" }, "No hay nada con esas palabras. Prueba con otras: escena, grabar, volumen, web…"));
   };
-  fill();
+  fill(true); list.fill = fill;
   return [h("div", { class: "find" },
-    h("input", { id: "f-find", class: "field", type: "search", placeholder: wide.matches ? "Buscar: escena, micro, web…" : "Buscar…", "aria-label": "Buscar qué hace", value: findText, autocomplete: "off",
-      oninput: e => { findText = e.target.value; fill(); }, onkeydown: e => { if (e.key === "Enter" && findText.trim()) { const b = $(".act", list); if (b) b.click(); } } }),
+    h("input", { id, class: "field", type: "search", placeholder: wide.matches ? "Buscar: escena, micro, web…" : "Buscar…", "aria-label": "Buscar qué hace", value: text(), autocomplete: "off",
+      oninput: e => { text(e.target.value); fill(); }, onkeydown: e => { if (e.key === "Enter" && text().trim()) { const b = $(".act", list); if (b) b.click(); } } }),
     h("div", { class: "jump" }, GROUPS.filter(g => ACTS.some(x => x.g === g && !x.old && allow(x))).map(g => h("button", { onclick: () => {
-      if (findText) { findText = ""; $("#f-find").value = ""; fill(); }
+      if (text()) { text(""); $("#" + id).value = ""; fill(); }
       $(`[data-g="${g}"]`, list).scrollIntoView({ behavior: still.matches ? "auto" : "smooth" }); } }, g)))),
     list, none ? h("div", { class: "btns" }, button("Que no haga nada", none, { cls: "btn danger" })) : null];
+}
+// Con el ratón, de la lista a su hueco. Con el dedo, la lista se desliza: ahí se toca, y va al primer hueco libre.
+let putDown = null; // suelta lo que se lleva, sin ponerlo
+function carry(e, it) {
+  if (e.button !== 0 || e.pointerType === "touch") return;
+  const root = document.documentElement, on = ["pointermove", "pointerup", "pointercancel"]; let ghost = null, drop = null, target = null, busy = false;
+  const leave = () => { if (ghost) { ghost.remove(); drop.remove(); } root.classList.remove("carrying"); putDown = null; };
+  const move = ev => {
+    if (!ghost) {
+      if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return;
+      ghost = h("div", { class: "carry lifted" }, cap(it.ic, it.c), it.n); drop = h("div", { class: "drop" }); document.body.append(ghost); root.classList.add("carrying"); putDown = leave;
+    }
+    if (!putDown) return; // ya se ha soltado, con Escape
+    ghost.style.transform = `translate(${ev.clientX}px, ${ev.clientY}px)`;
+    const { c, r } = cellAt(ev), inside = c >= 0 && r >= 0 && c < cols() && r < rows(), pos = r * cols() + c;
+    busy = inside && occupied().has(pos); target = inside && !busy ? pos : null;
+    if (!drop.isConnected) $("#grid").append(drop); // también si el panel se ha vuelto a dibujar
+    drop.hidden = !inside; if (inside) { drop.style.gridColumn = c + 1; drop.style.gridRow = r + 1; drop.classList.toggle("bad", busy); }
+  };
+  const end = ev => {
+    for (const t of on) removeEventListener(t, t === "pointermove" ? move : end, true);
+    if (!ghost) return; // un toque: lo recoge el clic
+    const no = c => { c.stopPropagation(); c.preventDefault(); }; addEventListener("click", no, true); setTimeout(() => removeEventListener("click", no, true), 60);
+    if (!putDown) return;
+    if (ev.type === "pointerup") move(ev); leave();
+    if (ev.type !== "pointerup") return;
+    if (target !== null) putNew(target, it); else if (busy) toast("Ahí ya hay una tecla");
+  };
+  for (const t of on) addEventListener(t, t === "pointermove" ? move : end, true);
+}
+const freePos = () => { const occ = occupied(); for (let i = 0; i < cols() * rows(); i++) if (!occ.has(i)) return i; return -1; };
+// Una tecla nueva que ya hace algo. Si le falta algo (qué escena, qué programa…), se abre para decirlo; si no, ya está.
+function putNew(pos, it) {
+  if (pos < 0) return toast("En esta página no queda ningún hueco");
+  const k = { id: newId(), pos, label: "", icon: "", color: BLANK };
+  remember(); lastTag = "da" + (gives + 1); lastTime = Date.now(); keys().push(k); give(k, it); // un solo paso para deshacer
+  if (missing(k.action) || it.ask) openKey(k); else { toast(`«${nameOf(k) || it.n}» ya está puesta`, ["Deshacer", undo]); const el = $(`.key[data-pos="${pos}"]`, $("#grid")); if (el) el.animate([{ transform: "scale(.6)", opacity: .3 }, { transform: "none", opacity: 1 }], { duration: still.matches ? 0 : 200, easing: "cubic-bezier(.2,.9,.3,1.2)" }); }
 }
 // Da a una tecla (o a la copia de un paso) lo elegido en el catálogo. Lo que puso el editor cambia solo; lo tuyo se queda.
 let gives = 0;
 function give(k, it) {
   const old = k.action, was = actOf(old), main = !(editingStep && k === editingStep.proxy), tag = "da" + ++gives;
   if (it && was === it) return drawKeySheet();
+  if (it) lately.add(it.id);
   const fp = main && folderOf(k), inside = fp ? fp.keys.length : 0;
   upd(() => {
     if (fp) removePage(cfg.pages.indexOf(fp));
@@ -2730,7 +2787,7 @@ function addPage() {
 }
 // Nombre y opciones de la página que se ve. En el ordenador están siempre al lado; en el móvil, tocando su pestaña.
 function openPage() {
-  if (wide.matches) { const n = $("#s-name"); if (n) { n.focus(); n.select(); } return; }
+  if (wide.matches) { showSide("page"); const n = $("#s-name"); n.focus(); n.select(); return; }
   openSheetUI("page"); drawPage();
 }
 function drawPage(keep) {
@@ -2748,14 +2805,29 @@ function drawThumb() {
   rail.replaceChildren(stage, h("p", { class: "note", style: "margin:0 4px 6px" }, isVols(p) ? "Se llena sola" : `${p.keys.length} tecla${p.keys.length === 1 ? "" : "s"}`));
 }
 // Lo mismo, siempre a la vista en el ordenador cuando no se está cambiando una tecla.
+// En el ordenador, sin ninguna tecla abierta: lo que se puede poner en el panel o las opciones de la página. En una vacía, primero estas.
+let sideTab = "", sideFor = "", sideOn = ""; const finger = matchMedia("(pointer: coarse)");
+const sideNow = p => isVols(p) ? "page" : sideTab && sideFor === p.id ? sideTab : p.keys.length ? "acts" : "page";
+function showSide(t) {
+  const el = $("#side"), here = el.contains(document.activeElement); sideTab = t; sideFor = cfg.pages[page].id; el.scrollTop = 0; drawSide();
+  const b = here && $(`[data-lado="${t}"]`, el); if (b) b.focus({ preventScroll: true });
+}
 function drawSide() {
   if (!wide.matches) return;
   const el = $("#side"); if (!loaded) { el.replaceChildren(); return; }
-  const p = cfg.pages[page], parts = [h("h2", {}, p.folder ? "Carpeta" : "Página"), ...pageParts()], name = $("#s-name", el);
+  const p = cfg.pages[page], now = sideNow(p), what = p.folder ? "Carpeta" : "Página";
+  const top = isVols(p) ? h("h2", {}, what) : h("div", { class: "tabs", role: "tablist" }, [["acts", "Funciones"], ["page", what]].map(([id, n]) => h("button", { class: now === id ? "sel" : "", role: "tab", "aria-selected": String(now === id), "data-lado": id, onclick: () => showSide(id) }, n)));
+  if (now === "acts") {
+    const tip = note(freePos() < 0 ? "En esta página no queda ningún hueco." : finger.matches ? "Toca una y va al primer hueco libre." : "Arrastra una hasta su hueco. Si la tocas, va al primero que esté libre."), l = $(".acts", el);
+    // La lista es la misma en todas las páginas: solo se pone al día, para que no salte ni se pierda lo que se busca.
+    if (l) { l.fill(isOpen() || sideOn !== p.id); el.children[0].replaceWith(top); el.children[1].replaceWith(tip); } else el.replaceChildren(top, tip, ...chooser({ beside: true, pick: x => putNew(freePos(), x) }).filter(Boolean));
+    sideOn = p.id; el.dataset.of = "acts"; return;
+  }
+  const parts = [top, ...pageParts()], name = $("#s-name", el);
   // Mientras se escribe su nombre, ese campo se queda: en otro se perdería el cursor. Lo demás, siempre al día.
   if (name && name === document.activeElement && el.dataset.of === p.id) {
     if (name.value !== (p.name || "")) name.value = p.name || ""; // ha cambiado por otro lado: al deshacer, o en el móvil
-    while (el.children.length > 2) el.lastChild.remove(); el.append(...parts.slice(2));
+    while (el.children.length > 2) el.lastChild.remove(); el.append(...parts.slice(2)); el.firstChild.replaceWith(top);
   } else el.replaceChildren(...parts);
   el.dataset.of = p.id;
 }
@@ -3185,7 +3257,7 @@ document.addEventListener("click", e => {
 document.addEventListener("keydown", e => {
   if (Date.now() < testing) return;
   const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.id === "f-capture";
-  if (e.key === "Escape") { sdmBack(); return; }
+  if (e.key === "Escape") { if (putDown) putDown(); else sdmBack(); return; } // lo que se lleva en la mano se suelta
   if (typing) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }

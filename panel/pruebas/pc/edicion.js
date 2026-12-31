@@ -20,6 +20,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   const caso = async (nombre, fn) => { if (mitad && cual++ % 2 !== mitad - 1) return; try { await fn(); } catch (e) { ck(false, nombre, e.message.split('\n')[0].slice(0, 200)); } };
   const abrir = i => p.evaluate(i => { closeSheet(true); openKey(cfg.pages[page].keys[i]); }, i).then(() => p.waitForTimeout(150));
   const pestaña = t => p.locator('#pages button', { hasText: t }).click();
+  const opciones = () => p.click('[data-lado="page"]'); // las de la página: al lado, detrás de las funciones
 
   console.log('— Escribir');
   await caso('escribir en un paso de «Varias»', async () => {
@@ -61,26 +62,26 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   await caso('borrar una página', async () => {
     const ir = n => ({ type: 'page', to: n });
     await poner([{ name: 'Inicio', keys: [tecla(0, media({ doble: ir(3), mantener: ir(2) })), tecla(1, ir(3))] }, { name: 'Dos', keys: [tecla(0, media())] }, { name: 'Tres', keys: [] }]);
-    await pestaña('Dos'); await p.click('#delPage'); const g = await leer(), [a, d] = g.pages[0].keys.map(k => k.action);
+    await pestaña('Dos'); await opciones(); await p.click('#delPage'); const g = await leer(), [a, d] = g.pages[0].keys.map(k => k.action);
     ck(d.to === 2 && a.doble && a.doble.to === 2 && !a.mantener, 'al borrar una página, las teclas que van a las demás siguen bien', JSON.stringify([a, d]));
   });
   await caso('borrar una página con carpetas', async () => {
     await poner([{ name: 'Inicio', keys: [tecla(0, carpeta(2))] }, { name: 'C', folder: true, keys: [tecla(0, carpeta(3))] }, { name: 'C2', folder: true, keys: [] }, { name: 'Dos', keys: [tecla(0, { type: 'page', to: 4 })] }]);
-    await p.click('#delPage'); const g = await leer();
+    await opciones(); await p.click('#delPage'); const g = await leer();
     ck(g.pages.length === 1 && g.pages[0].name === 'Dos' && g.pages[0].keys[0].action.to === 1, 'borrar una página borra sus carpetas', g.pages.map(x => x.name).join());
     ck(await p.locator('#pages .add').count() === 1, 'y no se queda dentro de una carpeta');
-    ck(await p.locator('#s-name').count() === 1 && await p.locator('#delPage').count() === 0, 'la última página no se puede borrar');
+    await opciones(); ck(await p.locator('#s-name').count() === 1 && await p.locator('#delPage').count() === 0, 'la última página no se puede borrar');
     await p.locator('#toast button', { hasText: 'Deshacer' }).click(); const h = await leer(); ck(h.pages.length === 4 && h.pages[0].keys[0].action.page === 2, 'y se puede deshacer desde el aviso', h.pages.map(x => x.name).join());
   });
   await caso('el panel de al lado', async () => {  // en el ordenador, a la derecha está siempre la página que se ve, aunque el cursor siga en su nombre
-    const lado = () => p.evaluate(() => [$('#side h2').textContent, $('#s-name').value, ($('#delPage') || {}).textContent || '-'].join());
+    const lado = async () => { await opciones(); return p.evaluate(() => [$('#side [data-lado].sel').textContent, $('#s-name').value, ($('#delPage') || {}).textContent || '-'].join()); };
     await poner([{ name: 'Inicio', keys: [tecla(0, carpeta(2)), tecla(1, media())] }, { name: 'C', folder: true, keys: [tecla(0, media())] }, { name: 'Dos', keys: [] }]);
-    await p.evaluate(() => openFolderEditor(cfg.pages[0].keys[0])); await p.waitForTimeout(400); await p.locator('#s-name').fill('Juegos'); await p.keyboard.press('Escape'); await p.waitForFunction(() => !isFolderPage(page), null, { timeout: 4000 }).catch(() => {}); await p.waitForTimeout(50);
+    await p.evaluate(() => openFolderEditor(cfg.pages[0].keys[0])); await p.waitForTimeout(400); await opciones(); await p.locator('#s-name').fill('Juegos'); await p.keyboard.press('Escape'); await p.waitForFunction(() => !isFolderPage(page), null, { timeout: 4000 }).catch(() => {}); await p.waitForTimeout(50);
     let l = await lado(), g = await leer(); ck(l === 'Página,Inicio,Eliminar la página' && g.pages[1].name === 'Juegos', 'al salir de una carpeta con Escape a medio escribir su nombre, al lado está ya la página', l);
     await pestaña('Dos'); await p.locator('#s-name').fill('Casa'); await p.evaluate(() => $('#delPage').click()); l = await lado(); g = await leer();
     ck(l === 'Página,Inicio,-' && g.pages.map(x => x.name).join() === 'Inicio,Juegos', 'y al eliminar una página con el cursor en su nombre, la que queda', l);
-    await p.locator('#s-name').click(); await p.keyboard.press('End'); await p.keyboard.type(' 1'); await p.evaluate(() => { window.antes = $('#s-name'); change(() => { cfg.pages.push({ name: 'Otra', keys: [] }); }); }); await p.keyboard.type('2'); l = await lado(); g = await leer();
-    ck(l === 'Página,Inicio 12,Eliminar la página' && g.pages[0].name === 'Inicio 12' && await p.evaluate(() => antes === $('#s-name')), 'mientras se escribe, el campo es el mismo y lo demás se pone al día', l);
+    await p.locator('#s-name').click(); await p.keyboard.press('End'); await p.keyboard.type(' 1'); await p.evaluate(() => { window.antes = $('#s-name'); change(() => { cfg.pages.push({ name: 'Otra', keys: [] }); }); }); await p.keyboard.type('2'); const mismo = await p.evaluate(() => antes === $('#s-name') && !!$('#delPage')); l = await lado(); g = await leer();
+    ck(l === 'Página,Inicio 12,Eliminar la página' && g.pages[0].name === 'Inicio 12' && mismo, 'mientras se escribe, el campo es el mismo y lo demás se pone al día', l);
     await p.evaluate(() => { undo(); undo(); undo(); }); l = await lado(); ck(l === 'Página,Inicio,-', 'y si se deshace, vuelve el nombre de antes', l);
     await poner([{ name: 'Uno', keys: [] }, { name: 'Dos', keys: [tecla(0, carpeta(3))] }, { name: 'C', folder: true, keys: [] }]); await pestaña('Dos'); await p.evaluate(() => openFolderEditor(keys()[0])); await p.waitForTimeout(400);
     await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.waitForTimeout(450); l = await lado(); ck(l === 'Página,Dos,Eliminar la página', 'al salir de una carpeta tocando dos veces, se queda en su página', l);
@@ -117,7 +118,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   });
   await caso('la última página con carpetas', async () => {
     await poner([{ name: 'Inicio', keys: [tecla(0, carpeta(2))] }, { name: 'C', folder: true, keys: [] }]);
-    ck(await p.locator('#s-name').count() === 1 && await p.locator('#delPage').count() === 0, 'aunque tenga carpetas');
+    await opciones(); ck(await p.locator('#s-name').count() === 1 && await p.locator('#delPage').count() === 0, 'aunque tenga carpetas');
   });
   await caso('la primera página es una carpeta', async () => {
     await poner([{ name: 'C', folder: true, keys: [] }, { name: 'Inicio', keys: [tecla(0, carpeta(1))] }]);
@@ -126,7 +127,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   await caso('cuadrícula', async () => {
     await poner([{ name: 'Inicio', keys: [...Array(8).keys()].map(i => tecla(i, media())) }]);
     await p.evaluate(() => resizeGrid(3, 2)); let g = await leer(); ck(g.pages.length === 2 && g.pages[1].keys.length === 2, 'al reducir la cuadrícula, lo que no cabe va a otra página', g.pages.map(x => x.name + ':' + x.keys.length).join());
-    await p.locator('#s-name').fill(''); await p.locator('#s-name').pressSequentially('Casa'); await p.evaluate(() => resizeGrid(4, 2)); g = await leer();
+    await opciones(); await p.locator('#s-name').fill(''); await p.locator('#s-name').pressSequentially('Casa'); await p.evaluate(() => resizeGrid(4, 2)); g = await leer();
     ck(g.pages.length === 1 && g.pages[0].keys.length === 8, 'y vuelve al ampliar, aunque se haya cambiado el nombre', g.pages.map(x => x.name + ':' + x.keys.length).join());
     await poner([{ name: 'Inicio', keys: [tecla(0, media())] }, { name: 'Otra 2', overflow_of: 'Otra', keys: [tecla(0, media())] }]);
     await p.evaluate(() => resizeGrid(5, 2)); g = await leer(); ck(g.pages.length === 2 && g.pages[1].keys.length === 1, 'si la página de origen ya no está, sus teclas tampoco se pierden', g.pages.map(x => x.name + ':' + x.keys.length).join());
@@ -153,7 +154,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   await caso('elegir página', async () => {
     await poner([{ name: 'Inicio', keys: [tecla(0, media({ doble: { type: 'page', to: 3 } })), tecla(1, carpeta(2))] }, { name: 'C', folder: true, keys: [] }, { name: 'Página 3', keys: [] }]);
     await abrir(0); ck(await p.locator('#sheet').getByText('Ir a «Página 3»').count() === 1, 'el doble toque dice a qué página va');
-    await p.click('#f-change'); await p.click('[data-act="page"]'); let g = await leer(); ck(g.pages[0].keys[0].action.to === 3 && await p.locator('#sheetBody .chip').count() === 2, 'una tecla de página no lleva a una carpeta', g.pages[0].keys[0].action.to);
+    await p.click('#f-change'); await p.click('#sheetBody [data-act="page"]'); let g = await leer(); ck(g.pages[0].keys[0].action.to === 3 && await p.locator('#sheetBody .chip').count() === 2, 'una tecla de página no lleva a una carpeta', g.pages[0].keys[0].action.to);
     await p.evaluate(() => { closeSheet(true); addPage(); }); g = await leer(); ck(g.pages[3].name === 'Página 4', 'una página nueva no repite nombre', g.pages[3].name);
   });
 
@@ -170,7 +171,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
     await p.locator('#w-pass').press('Home'); await p.keyboard.type('Mi '); ya(); await p.waitForTimeout(400); await p.keyboard.type('gran ');
     const n = await p.locator('#w-pass').inputValue(); ck(n === 'Mi gran Ca', 'escribir la contraseña mientras acaba de buscar el wifi', n);
     await p.locator('#w-pass').blur(); await p.waitForTimeout(2600); ck(await p.locator('#sheet').getByText('Buscando redes').count() === 0 && await p.evaluate(() => !stale), 'y al terminar de escribir, sale la lista'); await p.unroute('**/api/wifi');
-    await p.click('#sheetDone'); await p.locator('#s-name').fill(''); await p.locator('#s-name').blur(); await leer(); await p.evaluate(() => render()); // como al tocar cualquier otra cosa
+    await p.click('#sheetDone'); await opciones(); await p.locator('#s-name').fill(''); await p.locator('#s-name').blur(); await leer(); await p.evaluate(() => render()); // como al tocar cualquier otra cosa
     await p.locator('#s-name').fill('Casa'); await p.evaluate(() => resizeGrid(4, 2)); const g = await leer();
     ck(g.pages.length === 1 && g.pages[0].name === 'Casa' && g.pages[0].keys.length === 8, 'aunque el nombre se quede vacío un rato, la página extra sigue siendo suya', g.pages.map(x => x.name + ':' + x.keys.length).join());
   });
@@ -263,7 +264,7 @@ const media = (mas = {}) => ({ type: 'media', key: 'next', ...mas });
   console.log('— Detalles');
   await caso('doble toque', async () => {
     await poner([{ name: 'Inicio', keys: [tecla(0, { type: 'obs', request: 'ToggleVirtualCam', doble: media(), mantener: media() }), tecla(1, { type: 'system', op: 'mic', doble: media() })] }]);
-    await abrir(0); await p.click('#f-change'); await p.click('[data-act="obs:SaveReplayBuffer"]'); await abrir(1); await p.click('#f-change'); await p.click('[data-act="system:lock"]');
+    await abrir(0); await p.click('#f-change'); await p.click('#sheetBody [data-act="obs:SaveReplayBuffer"]'); await abrir(1); await p.click('#f-change'); await p.click('#sheetBody [data-act="system:lock"]');
     const [a, d] = (await leer()).pages[0].keys.map(k => k.action); ck(a.request === 'SaveReplayBuffer' && a.doble && a.mantener && d.op === 'lock' && d.doble, 'cambiar la acción principal conserva el doble toque y el mantener', JSON.stringify([a, d]));
   });
   await caso('pasos', async () => {

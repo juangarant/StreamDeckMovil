@@ -10,7 +10,7 @@ const U='http://127.0.0.1:7880/'; let bad=0; const ck=(ok,w,x='')=>{console.log(
  // tecla con icono propio (imagen) y sonido subido
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC','base64');
  await p.locator('.slot').first().click(); await p.waitForTimeout(300);
- await p.locator('[data-act="sound"]').click(); await p.waitForTimeout(300);
+ await p.locator('#sheetBody [data-act="sound"]').click(); await p.waitForTimeout(300);
  await p.locator('#sheet input[type=file][accept="audio/*"]').setInputFiles({name:'risa ñ.mp3',mimeType:'audio/mpeg',buffer:Buffer.alloc(300000,7)}); await p.waitForTimeout(700);
  let cfg=await (await p.request.get(U+'api/config')).json(); ck((cfg.pages[0].keys[0]||{action:{}}).action.file==='sonidos/risa ñ.mp3','sube un sonido con ñ',JSON.stringify(cfg.pages[0].keys[0].action));
  const s=await p.request.get(U+'sonidos/'+encodeURIComponent('risa ñ.mp3')); ck(s.status()===200&&(await s.body()).length===300000,'y se descarga entero');
@@ -25,7 +25,7 @@ const U='http://127.0.0.1:7880/'; let bad=0; const ck=(ok,w,x='')=>{console.log(
  const panel=await (await p.request.post('http://127.0.0.1:7881/',{data:casos.map(c=>c[0])})).json(), igual=(a,b)=>typeof a==='string'&&a[0]==='#'?[1,3,5].every(i=>Math.abs(parseInt(a.substr(i,2),16)-parseInt(b.substr(i,2),16))<=1):typeof a==='number'?Math.abs(a-b)<.01:a===b, difieren=casos.filter(([,v],i)=>!v.every((x,n)=>igual(x,panel[i][n])));
  ck(casos.length>1500&&!difieren.length,'cada tecla se ve en el editor con los mismos colores que en el panel',casos.length+' casos'+(difieren.length?', distintos '+difieren.length+': '+JSON.stringify(difieren[0])+' panel '+JSON.stringify(panel[casos.indexOf(difieren[0])]):''));
  // iconos de la biblioteca
- await p.evaluate(()=>closeSheet(true)); await p.waitForTimeout(300); await p.locator('.slot').nth(1).click(); await p.waitForTimeout(300); await p.locator('[data-act="app"]').click(); await p.waitForTimeout(600); await p.locator('.applist .row',{hasText:'Safari'}).click(); await p.waitForTimeout(700);
+ await p.evaluate(()=>closeSheet(true)); await p.waitForTimeout(300); await p.locator('.slot').nth(1).click(); await p.waitForTimeout(300); await p.locator('#sheetBody [data-act="app"]').click(); await p.waitForTimeout(600); await p.locator('.applist .row',{hasText:'Safari'}).click(); await p.waitForTimeout(700);
  cfg=await (await p.request.get(U+'api/config')).json(); ck(cfg.pages[0].keys[1].action.app==='/Applications/Safari.app'&&!!cfg.pages[0].keys[1].image,'elige una aplicación del Mac, con icono');
  // teclas creadas en Ubuntu, con un Mac conectado
  const act=async(i,pg=1)=>{ await p.waitForTimeout(700); return (await (await p.request.get(U+'api/config')).json()).pages[pg].keys[i].action; }; const key=async i=>{ await p.evaluate(i=>{ closeSheet(true); page=1; openKey(cfg.pages[1].keys[i]); },i); await p.waitForTimeout(400); };
@@ -38,7 +38,7 @@ const U='http://127.0.0.1:7880/'; let bad=0; const ck=(ok,w,x='')=>{console.log(
  await p.locator('.row:has(#app-here) button').click(); a=await act(1); ck(a.app===ch&&!a.en,'se puede quitar',JSON.stringify(a)); await p.locator('#app-scope button',{hasText:'En todos'}).click(); await pick('Firefox'); a=await act(1); ck(a.app==='/Applications/Firefox.app'&&!a.en,'o cambiarla en todos',JSON.stringify(a));
  // cambiar un paso ya creado no lo borra
  await p.evaluate(()=>{ closeSheet(true); const k=cfg.pages[1].keys[2]; editStep(k,k.action.doble,true); }); await p.waitForTimeout(400); await pick('Safari'); a=await act(2); ck(a.doble.app===ch&&a.doble.en.mac.name==='Safari','también en el doble toque',JSON.stringify(a.doble));
- await p.evaluate(()=>{ closeSheet(true); const k=cfg.pages[1].keys[2]; k.action.doble={type:'media',key:'next'}; editStep(k,k.action.doble,true); }); await p.waitForTimeout(300); await p.click('#f-change'); await p.click('[data-act="media:volume_down"]'); a=await act(2); ck(a.doble&&a.doble.key==='volume_down','cambiar un paso ya creado no lo borra',JSON.stringify(a.doble));
+ await p.evaluate(()=>{ closeSheet(true); const k=cfg.pages[1].keys[2]; k.action.doble={type:'media',key:'next'}; editStep(k,k.action.doble,true); }); await p.waitForTimeout(300); await p.click('#f-change'); await p.click('#sheetBody [data-act="media:volume_down"]'); a=await act(2); ck(a.doble&&a.doble.key==='volume_down','cambiar un paso ya creado no lo borra',JSON.stringify(a.doble));
  const broken=await p.evaluate(()=>[...document.images].filter(i=>i.complete&&!i.naturalWidth).length); ck(broken===0,'todas las imágenes se ven',broken+' rotas');
  // ajustes
  await p.evaluate(()=>closeSheet(true)); await p.waitForTimeout(400); await p.click('#settingsBtn'); await p.waitForTimeout(600);
