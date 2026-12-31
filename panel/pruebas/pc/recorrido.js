@@ -327,7 +327,7 @@ const cortado = () => {
     });
     await caso('todo cabe', async () => {
       await poner([{ name: 'Inicio', keys: [...Array(18).keys()].map(i => tecla(i)) }, { name: 'Una página con nombre largo', keys: [] }, { name: 'Tres', keys: [] }, { name: 'Cuatro', keys: [] }], { cols: 6, rows: 3 }); let ok = await entero('el panel'); await toca('#grid .key >> nth=17'); ok = await entero('una tecla') && ok; await cierra(); await toca('#settingsBtn');
-      for (const s of ['pantalla', 'obs', 'pc', 'act', 'copia', 'movil']) { await toca(`[data-set="${s}"]`); ok = await entero('los ajustes: ' + s) && ok; } ck(ok, movil ? 'nada se sale de la pantalla ni queda bajo sus esquinas redondeadas' : 'nada se sale de la pantalla'); await cierra();
+      for (const s of ['teclas', 'pantalla', 'barra', 'obs', 'twitch', 'pc', 'act', 'copia', 'movil']) { await toca(`[data-set="${s}"]`); ok = await entero('los ajustes: ' + s) && ok; } ck(ok, movil ? 'nada se sale de la pantalla ni queda bajo sus esquinas redondeadas' : 'nada se sale de la pantalla'); await cierra();
     });
     if (movil) await caso('atrás', async () => {
       await poner([{ name: 'Inicio', keys: [tecla(0, { action: { type: 'multi', actions: [media] } })] }]); const atras = () => p.evaluate(() => sdmBack()), ve = () => p.evaluate(() => [isOpen(), trail.length].join()); await toca('#grid .key'); await p.waitForTimeout(400); await toca(p.locator('.steps button', { hasText: 'Editar' })); await toca('#f-change'); const v = [await ve()]; for (let i = 0; i < 3; i++) { await atras(); v.push(await ve()); } ck(v.join(' ') === 'true,2 true,1 true,0 false,0' && !await atras(), '«Atrás» vuelve de pantalla en pantalla y, al final, sale', v.join(' '));

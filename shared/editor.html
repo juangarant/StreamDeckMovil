@@ -201,8 +201,8 @@ main { flex: 1; min-height: 0; position: relative; }
 .stage .thumb { position: relative; width: 84%; display: grid; gap: 4%; border-radius: 6px; }
 .thumb i { border-radius: 14%; background: #171d2c; } .thumb i.k { background: radial-gradient(75% 85% at 50% 42%, rgba(255,255,255,.2), rgba(255,255,255,0) 62%), var(--c); }
 /* Ajustes: sus apartados */
-.nav { display: flex; flex-direction: column; gap: 2px; }
-.nav button { display: flex; align-items: center; gap: 11px; min-height: 46px; padding: 0 12px; border-radius: 12px; font-weight: 600; color: var(--muted); text-align: left; }
+.nav { display: flex; flex-direction: column; gap: 1px; }
+.nav button { display: flex; align-items: center; gap: 11px; min-height: clamp(36px, calc((100dvh - 20px) / var(--n) - 1px), 46px); /* en el móvil caben todos sin deslizar */ padding: 0 12px; border-radius: 12px; font-weight: 600; color: var(--muted); text-align: left; }
 .nav button:hover { color: var(--text); }
 .nav button.sel { background: var(--card2); color: var(--text); }
 .nav u { margin-left: auto; width: 9px; height: 9px; border-radius: 50%; background: var(--amber); }
@@ -450,6 +450,7 @@ for (const l of Object.values(ICONS)) l[1] = `<g transform="scale(.09375)" fill=
 // Los que solo usa el editor (no salen al elegir el icono de una tecla).
 const UI = {
  "ellipsis": "<g transform=\"scale(.09375)\" fill=\"currentColor\" stroke=\"none\"><path d=\"M144,128a16,16,0,1,1-16-16A16,16,0,0,1,144,128ZM60,112a16,16,0,1,0,16,16A16,16,0,0,0,60,112Zm136,0a16,16,0,1,0,16,16A16,16,0,0,0,196,112Z\"/></g>",
+ "browser": "<g transform=\"scale(.09375)\" fill=\"currentColor\" stroke=\"none\"><path d=\"M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,16V88H40V56Z\"/></g>",
  "pencil": "<g transform=\"scale(.09375)\" fill=\"currentColor\" stroke=\"none\"><path d=\"M227.31,73.37,182.63,28.68a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31L227.31,96a16,16,0,0,0,0-22.63ZM192,108.68,147.31,64l24-24L216,84.68Z\"/></g>",
  "qr-code": "<g transform=\"scale(.09375)\" fill=\"currentColor\" stroke=\"none\"><path d=\"M100,36H56A20,20,0,0,0,36,56v44a20,20,0,0,0,20,20h44a20,20,0,0,0,20-20V56A20,20,0,0,0,100,36ZM96,96H60V60H96Zm4,40H56a20,20,0,0,0-20,20v44a20,20,0,0,0,20,20h44a20,20,0,0,0,20-20V156A20,20,0,0,0,100,136Zm-4,60H60V160H96ZM200,36H156a20,20,0,0,0-20,20v44a20,20,0,0,0,20,20h44a20,20,0,0,0,20-20V56A20,20,0,0,0,200,36Zm-4,60H160V60h36Zm-60,76V148a12,12,0,0,1,24,0v24a12,12,0,0,1-24,0Zm84-8a12,12,0,0,1-12,12H196v32a12,12,0,0,1-12,12H148a12,12,0,0,1,0-24h24V148a12,12,0,0,1,24,0v4h12A12,12,0,0,1,220,164Z\"/></g>",
  "undo-2": "<g transform=\"scale(.09375)\" fill=\"currentColor\" stroke=\"none\"><path d=\"M236,144a68.07,68.07,0,0,1-68,68H80a12,12,0,0,1,0-24h88a44,44,0,0,0,0-88H61l27.52,27.51a12,12,0,0,1-17,17l-48-48a12,12,0,0,1,0-17l48-48a12,12,0,1,1,17,17L61,76H168A68.08,68.08,0,0,1,236,144Z\"/></g>",
@@ -2944,7 +2945,7 @@ function resizeGrid(nc, nr) {
 }
 
 // ------------------------------------------------------------------ Ajustes
-let section = "pantalla";
+let section = "teclas";
 // Código QR de un texto corto (hasta 106 letras): versiones 1 a 5 con corrección L, que van en un solo bloque.
 function qrSvg(text) {
   const bytes = [...new TextEncoder().encode(text)], v = [17, 32, 53, 78, 106].findIndex(n => bytes.length <= n) + 1; if (!v) return "";
@@ -2982,31 +2983,36 @@ function openSettings(which) {
 }
 // «alert»: hay algo que hacer en ese apartado.
 const SECTIONS = {
-  pantalla: { n: "Pantalla", ic: "layout-grid", draw() {
-    const rest = cfg.reposo || "", fotos = cfg.fotos || {}, hides = v => (cfg.barra_sin || []).includes(v), look = f => { cfg.reposo = "foto"; cfg.reposo_foto = f; };
-    const shot = h("input", { type: "file", id: "f-reposo", accept: "image/*", "aria-label": "Elegir una foto", onchange: e => { const f = e.target.files[0]; if (f) untilPainted(readImage(f).then(img => { if (!img) return toast("Ese archivo no es una imagen que se pueda usar");
-      raw = { img, id: "", at: img.width / img.height > 851 / 393 ? .5 : .35 }; cropPhoto((f, tag) => change(() => look(f.foto), tag)); })); } });
-    const br = cfg.brightness > 0 ? cfg.brightness : 0, ss = cfg.salvapantallas ?? 10, total = cfg.pages.reduce((n, q) => n + q.keys.length, 0);
+  teclas: { n: "Teclas", ic: "layout-grid", draw() {
+    const total = cfg.pages.reduce((n, q) => n + q.keys.length, 0);
     const size = (label, v, min, max, set) => h("div", { class: "row" }, h("span", { class: "grow" }, label), stepper(v, v > min && (() => { set(v - 1); drawSettings(true); }), v < max && (() => { set(v + 1); drawSettings(true); })));
-    const val = h("span", { class: "val", style: "min-width:52px;text-align:right" }, br ? Math.round(br * 100) + " %" : "Normal");
     return [h("button", { class: "row", onclick: openLook }, icon("palette"), h("span", { class: "grow" }, "Personalizar", h("small", {}, "Temas, fondo, estilo de las teclas y letra.")), icon("chevron-right")), size("Columnas", cols(), 2, 10, n => resizeGrid(n, rows())), size("Filas", rows(), 1, 6, n => resizeGrid(cols(), n)),
       note(`${cols() * rows()} teclas por página; tienes ${total} en total. Si al reducir no caben todas, las que sobran pasan a otra página y vuelven solas al ampliar.`),
-      h("div", { style: "margin-top:16px" },
-        h("div", { class: "row" }, "Brillo", h("input", { type: "range", class: "slide", style: `--v:${br * 100}%`, "aria-label": "Brillo", min: 0, max: 100, value: Math.round(br * 100),
-          oninput: e => { const v = +e.target.value; e.target.style.setProperty("--v", v + "%"); val.textContent = v ? Math.max(5, v) + " %" : "Normal"; },
-          onchange: e => { const v = +e.target.value; change(() => { if (v === 0) delete cfg.brightness; else cfg.brightness = Math.max(.05, v / 100); }, "bright"); drawSettings(true); } }), val),
-        h("div", { class: "row" }, h("span", { class: "grow" }, "Salvapantallas", h("small", {}, "Se oscurece si no tocas nada. Nunca en directo ni grabando, ni con el cable puesto.")),
-          h("select", { class: "field", "aria-label": "Salvapantallas", onchange: e => { change(() => { cfg.salvapantallas = +e.target.value; }); drawSettings(true); } }, [[0, "Nunca"], [2, "2 min"], [5, "5 min"], [10, "10 min"], [30, "30 min"]].map(([v, n]) => h("option", { value: v, selected: ss === v }, n)))),
-        ss > 0 ? h("div", { id: "s-reposo", style: "margin:2px 0 14px" }, chips(RESTS, x => x.v === rest, x => { change(() => { if (x.v) cfg.reposo = x.v; else delete cfg.reposo; if (x.v === "foto" && !cfg.reposo_foto && Object.keys(fotos).length) cfg.reposo_foto = Object.keys(fotos)[0]; }); drawSettings(true); }),
-          rest === "foto" ? h("div", { class: "fondos" }, h("label", { class: "new" }, icon("image"), "Foto", shot), Object.keys(fotos).map(id => h("div", {}, h("button", { class: cfg.reposo_foto === id ? "sel" : "", "aria-label": "Usar esta foto", style: `background:${backCss(photoBack(id, 0))}`, onclick: () => { change(() => look(id)); drawSettings(true); } })))) : null,
-          rest ? note({ fondo: "El fondo de la página en la que estés, con la hora encima.", caratula: agentOn ? "Con la hora al lado. Si no suena nada, sale solo la hora." : "Necesita SDM Escritorio abierto en el ordenador. Si no suena nada, sale solo la hora.", foto: "Con la hora encima." }[rest]) : null) : null,
-        ss > 0 ? toggle("Salvapantallas también con el cable", "Sin esto, enchufado la pantalla no se apaga ni se oscurece nunca.", cfg.reposo_cable === true, on => change(() => { if (on) cfg.reposo_cable = true; else delete cfg.reposo_cable; })) : null,
-        toggle("Datos de OBS arriba", "Directo, grabación, fps, fotogramas perdidos, bitrate y CPU.", cfg.barra !== false, on => { change(() => { if (on) delete cfg.barra; else cfg.barra = false; }); drawSettings(true); }),
-        cfg.barra === false ? null : h("div", { id: "s-barra", class: "many", style: "margin:2px 0 14px" }, chips(BAR.map(([v, n]) => ({ v, n, ic: hides(v) ? "eye-off" : "eye" })), x => !hides(x.v), x => { change(() => { const s = (cfg.barra_sin || []).filter(y => y !== x.v); if (!hides(x.v)) s.push(x.v); if (s.length) cfg.barra_sin = s; else delete cfg.barra_sin; }); drawSettings(true); }),
-          note("Toca los que no quieras ver. Si uno va mal, sale igualmente hasta que se arregle.")),
-        toggle("Avisos en directo", "La pantalla parpadea si se pierden fotogramas, si la conexión no da o si llevas 10 segundos con el micro silenciado.", cfg.avisos !== false, on => change(() => { if (on) delete cfg.avisos; else cfg.avisos = false; })),
-        toggle("Resumen al terminar el directo", "Duración, espectadores, cómo ha ido la emisión y quién ha llegado.", cfg.resumen !== false, on => change(() => { if (on) delete cfg.resumen; else cfg.resumen = false; })),
-        cfg.pages.filter(q => !q.folder).length > 1 ? toggle("Cambiar de página con dos dedos", "Sin esto, las teclas responden un poco antes. Las pestañas de abajo siguen ahí.", cfg.gesto_paginas !== false, on => change(() => { if (on) delete cfg.gesto_paginas; else cfg.gesto_paginas = false; })) : null)];
+      cfg.pages.filter(q => !q.folder).length > 1 ? h("div", { style: "margin-top:16px" }, toggle("Cambiar de página con dos dedos", "Sin esto, las teclas responden un poco antes. Las pestañas de abajo siguen ahí.", cfg.gesto_paginas !== false, on => change(() => { if (on) delete cfg.gesto_paginas; else cfg.gesto_paginas = false; }))) : null];
+  } },
+  pantalla: { n: "Pantalla", ic: "sun", draw() {
+    const rest = cfg.reposo || "", fotos = cfg.fotos || {}, look = f => { cfg.reposo = "foto"; cfg.reposo_foto = f; };
+    const shot = h("input", { type: "file", id: "f-reposo", accept: "image/*", "aria-label": "Elegir una foto", onchange: e => { const f = e.target.files[0]; if (f) untilPainted(readImage(f).then(img => { if (!img) return toast("Ese archivo no es una imagen que se pueda usar");
+      raw = { img, id: "", at: img.width / img.height > 851 / 393 ? .5 : .35 }; cropPhoto((f, tag) => change(() => look(f.foto), tag)); })); } });
+    const br = cfg.brightness > 0 ? cfg.brightness : 0, ss = cfg.salvapantallas ?? 10, val = h("span", { class: "val", style: "min-width:52px;text-align:right" }, br ? Math.round(br * 100) + " %" : "Normal");
+    return [h("div", { class: "row" }, "Brillo", h("input", { type: "range", class: "slide", style: `--v:${br * 100}%`, "aria-label": "Brillo", min: 0, max: 100, value: Math.round(br * 100),
+        oninput: e => { const v = +e.target.value; e.target.style.setProperty("--v", v + "%"); val.textContent = v ? Math.max(5, v) + " %" : "Normal"; },
+        onchange: e => { const v = +e.target.value; change(() => { if (v === 0) delete cfg.brightness; else cfg.brightness = Math.max(.05, v / 100); }, "bright"); drawSettings(true); } }), val),
+      h("div", { class: "row" }, h("span", { class: "grow" }, "Salvapantallas", h("small", {}, "Se oscurece si no tocas nada. Nunca en directo ni grabando, ni con el cable puesto.")),
+        h("select", { class: "field", "aria-label": "Salvapantallas", onchange: e => { change(() => { cfg.salvapantallas = +e.target.value; }); drawSettings(true); } }, [[0, "Nunca"], [2, "2 min"], [5, "5 min"], [10, "10 min"], [30, "30 min"]].map(([v, n]) => h("option", { value: v, selected: ss === v }, n)))),
+      ss > 0 ? h("div", { id: "s-reposo", style: "margin:2px 0 14px" }, chips(RESTS, x => x.v === rest, x => { change(() => { if (x.v) cfg.reposo = x.v; else delete cfg.reposo; if (x.v === "foto" && !cfg.reposo_foto && Object.keys(fotos).length) cfg.reposo_foto = Object.keys(fotos)[0]; }); drawSettings(true); }),
+        rest === "foto" ? h("div", { class: "fondos" }, h("label", { class: "new" }, icon("image"), "Foto", shot), Object.keys(fotos).map(id => h("div", {}, h("button", { class: cfg.reposo_foto === id ? "sel" : "", "aria-label": "Usar esta foto", style: `background:${backCss(photoBack(id, 0))}`, onclick: () => { change(() => look(id)); drawSettings(true); } })))) : null,
+        rest ? note({ fondo: "El fondo de la página en la que estés, con la hora encima.", caratula: agentOn ? "Con la hora al lado. Si no suena nada, sale solo la hora." : "Necesita SDM Escritorio abierto en el ordenador. Si no suena nada, sale solo la hora.", foto: "Con la hora encima." }[rest]) : null) : null,
+      ss > 0 ? toggle("Salvapantallas también con el cable", "Sin esto, enchufado la pantalla no se apaga ni se oscurece nunca.", cfg.reposo_cable === true, on => change(() => { if (on) cfg.reposo_cable = true; else delete cfg.reposo_cable; })) : null];
+  } },
+  barra: { n: "Barra de arriba", ic: "browser", draw() {
+    const hides = v => (cfg.barra_sin || []).includes(v);
+    return [toggle("Datos de OBS", "Directo, grabación, fps, fotogramas perdidos, bitrate y CPU.", cfg.barra !== false, on => { change(() => { if (on) delete cfg.barra; else cfg.barra = false; }); drawSettings(true); }),
+      cfg.barra === false ? null : h("div", { id: "s-barra", class: "many", style: "margin:2px 0 14px" }, chips(BAR.map(([v, n]) => ({ v, n, ic: hides(v) ? "eye-off" : "eye" })), x => !hides(x.v), x => { change(() => { const s = (cfg.barra_sin || []).filter(y => y !== x.v); if (!hides(x.v)) s.push(x.v); if (s.length) cfg.barra_sin = s; else delete cfg.barra_sin; }); drawSettings(true); }),
+        note("Toca los que no quieras ver. Si uno va mal, sale igualmente hasta que se arregle.")),
+      h("h3", {}, "En directo"),
+      toggle("Avisos si algo va mal", "La pantalla parpadea si se pierden fotogramas, si la conexión no da o si llevas 10 segundos con el micro silenciado.", cfg.avisos !== false, on => change(() => { if (on) delete cfg.avisos; else cfg.avisos = false; })),
+      toggle("Resumen al terminar", "Duración, espectadores, cómo ha ido la emisión y quién ha llegado.", cfg.resumen !== false, on => change(() => { if (on) delete cfg.resumen; else cfg.resumen = false; }))];
   } },
   obs: { n: "OBS", ic: "radio", draw() {
     const o = cfg.obs, check = async () => { obsCache = null; toast("Buscando OBS…"); const r = await loadObs(); toast(r.ok ? `Conectado a OBS: ${r.scenes.length} escena${r.scenes.length === 1 ? "" : "s"}` : r.error); };
@@ -3137,7 +3143,7 @@ function copiesPart() {
 let obsMore = false, showPass = false;
 function drawSettings(keep) {
   const rail = $("#rail"); rail.dataset.of = "settings";
-  rail.replaceChildren(h("nav", { class: "nav", "aria-label": "Apartados de los ajustes" }, Object.entries(SECTIONS).map(([id, s]) => h("button", { class: id === section ? "sel" : "", "data-set": id, "aria-current": id === section ? "page" : null,
+  rail.replaceChildren(h("nav", { class: "nav", style: `--n:${Object.keys(SECTIONS).length}`, "aria-label": "Apartados de los ajustes" }, Object.entries(SECTIONS).map(([id, s]) => h("button", { class: id === section ? "sel" : "", "data-set": id, "aria-current": id === section ? "page" : null,
     onclick: () => { section = id; copies = null; drawSettings(); } }, icon(s.ic), s.n, s.alert && s.alert() ? h("u", { title: "Hay algo que hacer aquí" }) : null))));
   drawBar(SECTIONS[section].n, false); paint(keep, SECTIONS[section].draw());
 }

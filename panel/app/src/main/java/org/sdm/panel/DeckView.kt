@@ -1402,7 +1402,7 @@ class DeckView(ctx: Context) : View(ctx) {
      */
     private val waiting = HashMap<Int, Runnable>()
     private val TAP_WAIT = 45L
-    /** Cambiar de página deslizando con dos dedos (Ajustes → Pantalla). Sin él, las teclas no esperan nada. */
+    /** Cambiar de página deslizando con dos dedos (Ajustes → Teclas). Sin él, las teclas no esperan nada. */
     var swipePages = true
     /** Solo hay que esperar al segundo dedo si el gesto puede servir para algo. */
     private fun tapWait() = if (swipePages && (folder != null || mainPages().size > 1)) TAP_WAIT else 0L
