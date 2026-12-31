@@ -70,7 +70,7 @@ object Rutinas {
             Obs.returned(cfg)
             if (mic == "off") for (m in Obs.mics(cfg)) Obs.request(cfg, "SetInputMute", JSONObject().put("inputName", m).put("inputMuted", true))
             if (Ambientes.programs(a.optJSONArray("vols")).isNotEmpty()) try { Ambientes.apply(cfg, a.optJSONArray("vols")) } catch (e: Exception) { wrong.add("los volúmenes no se han puesto: ${e.message}") }
-            scene(cfg, a.optString("scene"))
+            scene(cfg, a.optString("scene")).also { if (Obs.panicking) throw IllegalStateException(PANIC) } // la han tocado mientras tanto
         } catch (e: Exception) { throw IllegalStateException("no se ha empezado el directo: ${e.message}") }
         if (mic == "on") try { open(cfg, a.optString("mic_name")) } catch (e: Exception) { wrong.add("el micro sigue cerrado: ${e.message}") }
         intro = shown.takeIf { mic == "off" }
@@ -78,14 +78,14 @@ object Rutinas {
         if (wrong.isNotEmpty()) throw IllegalStateException("el directo empieza, pero " + wrong.joinToString("; "))
     }
 
-    /** Pone la escena y espera a que acabe la transición: si no, se vería un instante lo que había antes. Devuelve la que se ve. */
+    /** Pone la escena y espera a que acabe la transición, también la de otra tecla: si no, se vería un instante lo que había antes. Devuelve la que se ve. */
     private fun scene(cfg: JSONObject, name: String): String {
-        val now = Obs.request(cfg, "GetCurrentProgramScene").optString("currentProgramSceneName")
-        if (name.isEmpty() || name == now) return now
-        Obs.request(cfg, "SetCurrentProgramScene", JSONObject().put("sceneName", name))
+        val now = Obs.request(cfg, "GetCurrentProgramScene").optString("currentProgramSceneName"); val to = name.ifEmpty { now }
+        if (to != now) { Obs.request(cfg, "SetCurrentProgramScene", JSONObject().put("sceneName", to)); Thread.sleep(100) }
+        fun moving() = try { Obs.request(cfg, "GetCurrentSceneTransitionCursor").optDouble("transitionCursor", 1.0) < 1.0 } catch (_: Obs.ObsError) { if (to != now) Thread.sleep(500); false }
         val end = SystemClock.elapsedRealtime() + 6000
-        do Thread.sleep(100) while (SystemClock.elapsedRealtime() < end && try { Obs.request(cfg, "GetCurrentSceneTransitionCursor").optDouble("transitionCursor", 1.0) < 1.0 } catch (_: Obs.ObsError) { Thread.sleep(500); false })
-        return name
+        while (SystemClock.elapsedRealtime() < end && moving()) Thread.sleep(100)
+        return to
     }
 
     /** El micro elegido o, si no se ha elegido, el primero: es el de Ajustes → Audio. */

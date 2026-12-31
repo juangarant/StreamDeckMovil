@@ -74,11 +74,11 @@ object Ambientes {
         return n
     }
 
-    /** De estas teclas, las del que está puesto. Si valen varios, el último que se ha tocado o el que tiene más programas abiertos. */
+    /** De estas teclas, las del que está puesto (puede estar en dos páginas). Si valen varios, el último que se ha tocado o el que tiene más programas abiertos. */
     fun lit(all: Map<String, JSONObject>): Set<String> {
         val n = all.mapValues { matches(it.value.optJSONArray("vols")) }.filterValues { it > 0 }
         val best = last.takeIf { it in n } ?: n.maxByOrNull { it.value }?.key ?: return emptySet()
-        val text = all.getValue(best).optJSONArray("vols").toString()
-        return n.keys.filter { it == best || all.getValue(it).optJSONArray("vols").toString() == text }.toSet()
+        fun which(id: String) = all.getValue(id).let { it.optString("para") + it.optJSONArray("vols") }
+        return n.keys.filter { which(it) == which(best) }.toSet()
     }
 }

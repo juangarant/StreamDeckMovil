@@ -42,6 +42,7 @@ fun rutinas(host: String) {
     Obs.deckCfg = cfg; tell(); Obs.startPolling(); wait(15_000) { Obs.connected && Obs.bar != null }; Thread.sleep(700); ask("diario")
 
     // ---- Ambientes
+    fun one() = JSONArray().put(JSONObject().put("app", "x").put("name", "X").put("vol", 0.5))
     val empty = tap(0); check("mantén la tecla" in empty.orEmpty() && sent.isEmpty(), "sin nada guardado, dice cómo se guarda", empty)
     val v0 = Ambientes.now(null); act(0).put("vols", v0); check(v0.length() == 3 && v0.getJSONObject(0).toString().let { "0.8" in it && "directo" !in it && "muted" !in it }, "guarda cómo están todos, también los que aún no suenan", v0)
     music.vol = 0.2; game.vol = 1.0; game.muted = true; act(1).put("vols", Ambientes.now(null)); follow = PcData.programs(cfg); tell()
@@ -53,7 +54,15 @@ fun rutinas(host: String) {
     sent.clear(); run(with(0, "vols" to v1), "0:0"); check(sent.single().second == "Spotify=0.5 El Juego=0.6", "los que no se tocan no se mandan", sent.map { it.second })
     keys.getJSONObject(1).getJSONObject("action").put("vols", JSONArray(act(0).getJSONArray("vols").toString()).also { it.remove(2) }); music.vol = 0.8; tell(); Ambientes.last = "0:1"; val l1 = lit(0)?.on to lit(1)?.on; Ambientes.last = ""; val l2 = lit(0)?.on to lit(1)?.on
     check(l1 == null to true && l2 == true to null, "si valen dos, el último que se ha tocado; si no se sabe, el más completo", "$l1 $l2")
+    fun lamp(vararg p: String) = Ambientes.lit(p.withIndex().associate { (i, n) -> "$i" to JSONObject().put("para", n).put("vols", act(0).getJSONArray("vols")) }).sorted()
+    val l3 = lamp("Jugar", "Charlar", "Jugar"); Ambientes.last = "1"; val l4 = lamp("Jugar", "Charlar", "Jugar"); Ambientes.last = ""; check(l3 == listOf("0", "2") && l4 == listOf("1"), "recién hechos, con los mismos volúmenes, solo se ilumina uno; el que está en dos páginas, en las dos", "$l3 $l4")
     broken = "«Spotify»: no se puede"; val e1 = tap(0); broken = null; check(e1 == "«Spotify»: no se puede", "si uno falla, lo dice", e1); check(Local.logic(act(0)) == 2, "mantenerla es guardar")
+    // Guardarlos desde el panel: cambia la configuración, con otro número, para que se entere el editor que haya abierto.
+    var kept = JSONObject(cfg.toString()).put("saved", 5L); val editor = EditorServer(Ctx(java.io.File.createTempFile("sdm-ed", "").apply { delete(); mkdirs() }), object : EditorServer.Api { override fun config() = kept.toString(); override fun saved() = kept.optLong("saved"); override fun saveConfig(json: JSONObject): String? { kept = json; return null }
+        override fun status() = JSONObject(); override fun test(a: JSONObject): String? = null; override fun obs() = JSONObject(); override fun setCounter(id: String, value: Int) {}; override fun update(json: JSONObject) {}; override fun pc(what: String) = JSONObject(); override fun wifi() = JSONObject() })
+    fun JSONObject.first() = getJSONArray("pages").getJSONObject(0).getJSONArray("keys").getJSONObject(0).getJSONObject("action")
+    val s1 = editor.change { it.first().put("vols", one()); true }; val n1 = kept.optLong("saved")
+    check(s1 == null && n1 > 5 && kept.first().getJSONArray("vols").length() == 1, "guardar desde el panel cambia la tecla", s1); val s2 = editor.change { false }; check(s2 != null && kept.optLong("saved") == n1, "y si la ha cambiado antes el editor, no se pisa", s2)
     // En el Mac, con el programa por su cuenta en el directo: los dos volúmenes.
     Directo.ask(cfg, JSONObject().put("action", "add").put("id", music.id)); val input = "🔊 Spotify (SDM)"; Directo.slide(cfg, JSONObject().put("app", music.id).put("name", music.name).put("donde", "directo"), 0.5)
     val v2 = Ambientes.now(null); check(v2.getJSONObject(0).optJSONObject("directo")?.optDouble("vol") == 0.5, "guarda también cómo está en el directo", v2)
@@ -63,6 +72,8 @@ fun rutinas(host: String) {
     ask("pon S.update(transicion=.8,scene='Otra')"); val t0 = System.nanoTime(); val e2 = tap(2); val d2 = did()
     check(e2 == "" && d2.startsWith("SetInputMute Mic true · SetInputMute Mic 2 true · SetCurrentProgramScene Pronto · StartStream true") && say("live") == "\"si\"", "empezar: primero el micro, después la escena y, al acabar la transición, emite", "$e2 $d2 ${(System.nanoTime() - t0) / 1_000_000} ms")
     check(wait(3000) { lit(2)?.label?.startsWith("En directo") == true }, "y su tecla dice que se está en directo", lit(2)); check(Rutinas.quiet { "Pronto" } && !Rutinas.quiet { "Juego" } && !Rutinas.quiet { "Pronto" }, "en la escena de inicio no avisa del micro cerrado; al salir de ella, sí")
+    ask("directo no"); ask("pon S.update(scene='Otra',mute=False)"); val q0 = later(with(2, "mic" to "on"), "0:2"); wait(2500) { say("scene") == "\"Pronto\"" }; tap(5); val e0b = q0.get(); val s0 = say("mute") + say("live")
+    check("no se ha empezado" in e0b.orEmpty() && "emergencia" in e0b.orEmpty() && s0 == "truefalse", "si se toca la emergencia mientras prepara, ni abre el micro ni emite", "$e0b $s0"); tap(5); ask("directo si"); ask("pon S.update(scene='Pronto')"); ask("diario")
     val e3 = tap(2); check("ya estás en directo" in e3.orEmpty() && did() == "", "si ya se está en directo, no toca nada", e3); ask("directo no")
     val e4 = run(with(2, "scene" to "Borrada"), "0:2"); check("no se ha empezado" in e4.orEmpty() && "«Borrada»" in e4.orEmpty() && say("live") == "false", "si la escena ya no está, no emite", e4); ask("diario")
     broken = "SDM Escritorio no responde"; val e5 = run(with(2, "mic" to "on", "vols" to v0, "scene" to ""), "0:2"); broken = null; val d5 = did()
@@ -76,6 +87,8 @@ fun rutinas(host: String) {
     // ---- Terminar
     val q = later(act(4), "0:4"); check(wait(2500) { lit(4)?.label == "Tocar para seguir" } && Rutinas.cancellable && lit(4)?.icon in setOf("0:05", "0:04"), "terminar: la tecla dice cuánto falta", lit(4)); check(say("scene") == "\"Fin\"" && say("mute") == "true" && say("live") == "\"si\"", "con la escena final y el micro cerrado, aún se emite")
     val e9 = tap(4); val r9 = q.get(); check(e9 == "" && r9 == "" && done.poll() == "Sigues en directo" && say("scene") == "\"Juego\"" && say("mute") == "false" && say("live") == "\"si\"" && lit(4) == null, "otro toque: sigue el directo, todo como estaba", "$e9 $r9 ${say("scene")}"); ask("diario"); sent.clear()
+    val q4 = later(act(4), "0:4"); wait(2500) { Rutinas.cancellable }; tap(5); tap(4); q4.get(); done.clear(); val s4 = say("scene") + say("mute"); tap(5); val s5 = say("scene") + say("mute")
+    check(s4 == "\"Susto\"true" && s5 == "\"Juego\"false", "si se toca la emergencia mientras espera, dejarlo no abre el micro: se abre al quitarla, y vuelve la escena del principio", "$s4 $s5"); ask("diario"); sent.clear()
     val t1 = System.nanoTime(); val e10 = run(with(4, "wait" to 0), "0:4"); val ms = (System.nanoTime() - t1) / 1_000_000; val steps = sent.map { it.second.removePrefix("Spotify=").toDouble() }; val off = diary(); val cut = off.indexOfFirst { it.getString(1) == "StopStream" }
     check(e10 == "" && steps.size > 8 && steps.dropLast(1).zipWithNext().all { (a, b) -> b <= a } && steps[steps.size - 2] < 0.12 && steps.last() == 0.8 && ms in 2800..5000, "la música baja poco a poco y, ya cortado, vuelve a su volumen", "$e10 $ms ms $steps")
     val obs = off.filter { it.getString(1) == "SetInputVolume" }.map { it.getDouble(3) }; check(say("live") == "false" && cut > 0 && off.take(cut).any { it.optString(3) == "true" && it.optString(2) == "Mic" } && off.drop(cut).any { it.optString(3) == "false" && it.optString(2) == "Mic" } && obs.size > 8 && obs[obs.size - 2] < 0.02 && Math.abs(obs.last() - 0.64) < 1e-6, "también en el directo, y el micro no se abre hasta que se ha cortado", "$obs")

@@ -258,7 +258,7 @@ object Obs {
     // ---------------------------------------------------------------- emergencia, y «Ahora vuelvo»
 
     /** Lo que había al cambiar de escena y cerrar los micrófonos: cuáles estaban abiertos ([mics]) y de qué escena se venía. */
-    class Before(val scene: String, val to: String) { val mics = ArrayList<String>(); val at = SystemClock.elapsedRealtime() }
+    class Before(scene: String, val to: String) { var scene = scene; internal set; val mics = ArrayList<String>(); val at = SystemClock.elapsedRealtime() }
     /** La emergencia. null = no está puesta. */
     @Volatile private var before: Before? = null
     val panicking get() = before != null
@@ -275,10 +275,17 @@ object Obs {
         /** Los micrófonos que están abiertos. */
         fun open() = mics(main, cfg).filter { try { !r("GetInputMute", JSONObject().put("inputName", it)).optBoolean("inputMuted") } catch (_: ObsError) { false } }
         fun mute(b: Before, open: List<String>) { for (m in open) if (tryR("silenciar «$m»", "SetInputMute", JSONObject().put("inputName", m).put("inputMuted", true))) b.mics.add(m) }
-        fun unmute(b: Before) { for (m in b.mics.toList()) { tryR("abrir «$m»", "SetInputMute", JSONObject().put("inputName", m).put("inputMuted", false)); b.mics.remove(m) } }
+        /** Con la emergencia puesta no se abre ninguno: se los queda ella, y los abre al quitarla. */
+        fun unmute(b: Before) {
+            before?.takeIf { it !== b }?.let { it.mics.addAll(b.mics - it.mics.toSet()); b.mics.clear() }
+            for (m in b.mics.toList()) { tryR("abrir «$m»", "SetInputMute", JSONObject().put("inputName", m).put("inputMuted", false)); b.mics.remove(m) }
+        }
         fun go(b: Before) { if (b.to.isNotEmpty() && b.to != b.scene) tryR("poner la escena «${b.to}»", "SetCurrentProgramScene", JSONObject().put("sceneName", b.to)) }
-        /** Vuelve a la escena de antes. Si mientras tanto se ha cambiado a mano, se queda esa. */
-        fun back(b: Before) { if (b.to.isNotEmpty() && now() == b.to) tryR("volver a «${b.scene}»", "SetCurrentProgramScene", JSONObject().put("sceneName", b.scene)) }
+        /** Vuelve a la escena de antes. Si mientras tanto se ha cambiado a mano, se queda esa. Si se ha tocado la emergencia, se vuelve al quitarla. */
+        fun back(b: Before) {
+            before?.takeIf { it !== b && it.at >= b.at && it.scene == b.to }?.let { it.scene = b.scene }
+            if (b.to.isNotEmpty() && now() == b.to) tryR("volver a «${b.scene}»", "SetCurrentProgramScene", JSONObject().put("sceneName", b.scene))
+        }
     }
 
     /**

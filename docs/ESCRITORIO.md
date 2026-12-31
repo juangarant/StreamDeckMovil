@@ -10,6 +10,9 @@ El móvil funciona solo, sin instalar nada. **SDM Escritorio** añade lo que el 
 - **Volumen de cada programa**: bajar el juego sin tocar la música, arrastrando el dedo por su tecla. También hay una página que se
   llena sola con los programas con sonido que estén abiertos, suenen o no: salen al abrirlos y se van al cerrarlos.
   Uno poco conocido sale cuando suena por primera vez, y desde entonces siempre que esté abierto. El volumen que se ve es el que tiene guardado el sistema: con el que volverá a sonar. (En Mac, desde macOS 14.2: mira «Mac: el volumen de cada programa».)
+- **Ambientes de sonido**: una tecla guarda cómo están los volúmenes de todos los programas («Jugar», «Charlar», «Solo música») y, al
+  tocarla, los deja así otra vez. Manteniéndola se guardan los de ahora. También cuenta con los que están cerrados: se les pone al
+  abrirlos. Las rutinas «Empezar directo» y «Terminar directo» usan lo mismo para poner los volúmenes y para bajar la música poco a poco.
 - **Ver qué programa suena**: su barra se mueve, y las de los que callan se apagan un poco. Se mide solo mientras hay alguna barra en
   la pantalla del móvil. En Windows lo dice el sistema. En Mac lo mide SDM con el mismo permiso que usa para el volumen, y mientras
   tanto macOS enseña un punto morado junto al Centro de control; se quita en las opciones de la página de volúmenes. En Ubuntu habría
@@ -121,7 +124,8 @@ En Windows y Linux no hace falta: OBS ya recoge el audio del escritorio con el v
 Cada versión se prueba sola, antes de publicarse, en un Mac con Apple Silicon, un Windows 11 y un Ubuntu 26.04 de verdad
 (`desktop/pruebas/`): instalar, conectar, abrir apps, sus iconos, sonido, micrófono, editor en Safari, ataques, consumo,
 actualizarse sola (también con una versión estropeada o una descarga manipulada) y desinstalar. También con OBS de verdad en los tres: las
-teclas de OBS, y que el volumen de cada programa llegue a lo que se emite y se graba. Si algo falla en uno de los tres, no se publica.
+teclas de OBS, y que el volumen de cada programa llegue a lo que se emite y se graba. Y un directo entero con sus rutinas, emitido a ese mismo
+ordenador, para mirar imagen por imagen lo que vería la gente. Si algo falla en uno de los tres, no se publica.
 
 ## Editor en localhost
 

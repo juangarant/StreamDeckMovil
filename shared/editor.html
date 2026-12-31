@@ -1964,7 +1964,7 @@ function gestures(k) {
   const a = k.action;
   return h("div", { class: "gest", role: "tablist", "aria-label": "Cómo se toca" }, [["", "Un toque"], ["doble", "Doble toque"], ...(a.type === "timer" ? [] : [["mantener", "Mantener"]])].map(([g, n]) =>
     h("button", { class: gesture === g ? "sel" : "", role: "tab", "aria-selected": String(gesture === g), onclick: () => { if (gesture === g) return; gesture = g; editingStep = null; findText = ""; drawKeySheet(); } },
-      h("b", {}, n), h("small", {}, g && !a[g] ? (g === "mantener" && a.type === "ambiente" ? "Guardar" : "Nada") : describeAction(g ? a[g] : a)))));
+      h("b", {}, n), h("small", {}, g && !a[g] ? (g === "mantener" && a.type === "ambiente" ? "Guardar" : "Nada") : (g ? a[g] : a).para || describeAction(g ? a[g] : a)))));
 }
 // Una tecla que alterna: qué hace y cómo se ve en cada toque.
 function turns(k) {
@@ -2737,7 +2737,7 @@ async function livePage() {
   const p = cfg.pages.find(q => q.id === id); if (!p || p.keys.length) return; // mientras se preparaba, la página ha cambiado
   change(() => { p.keys = ks; if (/^Página \d+$/.test(p.name || "")) p.name = cfg.pages.some(q => q.name === "Directo") ? "Rutinas" : "Directo"; });
   ks.forEach(k => { if (k.action.type === "obs") ensureObsHotkey(k.action); });
-  closeSheet(true); toast(ks.some(k => k.action.type === "ambiente") ? "Lista. Pon los volúmenes a tu gusto y mantén pulsada «Jugar» para guardarlos ahí" : `${ks.length} teclas listas para tus directos`, ["Deshacer", undo]);
+  closeSheet(true); toast(ks.some(k => k.action.type === "ambiente") ? "Lista. En el panel, pon los volúmenes a tu gusto y mantén pulsada «Jugar» para guardarlos en ella" : `${ks.length} teclas listas para tus directos`, ["Deshacer", undo]);
 }
 
 // ---------- Atajo: se graba pulsando las teclas (en el ordenador) o se monta tocando

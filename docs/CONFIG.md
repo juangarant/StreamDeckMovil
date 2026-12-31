@@ -116,6 +116,10 @@ Un fondo es una foto, `{"foto": "una", "velo": 0.25, "b": "#173047"}`, con su no
 | `url` | `url` | Abre una web `http(s)` ▲ |
 | `system` | `op`, `path`, `outs` | `lock` bloquea el ordenador · `mic` silencia el micrófono ▲ · `folder` abre la carpeta `path` ▲ · `output` pasa a la siguiente salida de sonido de `outs` (`[{"id", "name"}]`; sin ella, de todas) ▲ · `song` enseña lo que suena y lo pausa ▲ · `cpu`, `mem` y `temp` enseñan cómo va el ordenador ▲ |
 | `volume` | `app`, `name`, `donde` | El volumen de un solo programa ▲: se arrastra el dedo, y un toque silencia. Si no está sonando, lo dice. En Mac hace falta [un permiso](ESCRITORIO.md#mac-el-volumen-de-cada-programa), y `donde` dice qué cambia si el programa [sale en el directo](ESCRITORIO.md#mac-cada-programa-en-el-directo): nada (los dos volúmenes), `"yo"` o `"directo"` |
+| `ambiente` | `vols`, `para` | Deja varios programas a su volumen de una vez ▲. `vols`: `[{"app", "name", "vol": 0.35, "muted": true}]` (`muted`, solo los silenciados). `directo`: `{"vol", "muted"}`, si en Mac tiene otro volumen en el directo. `"no": true`: a ese no se le toca. Mantener la tecla guarda los volúmenes de ahora. `para`: qué se eligió en el editor (`Jugar`, `Charlar` o `Solo música`) |
+| `rutina` | `op`: `empezar`; `scene`, `mic`, `mic_name`, `vols` | Empieza el directo: micro, volúmenes (como en `ambiente`), escena y, cuando se ve entera, a emitir. `mic`: `off` (silenciados todos), `on` (se abre `mic_name` o, sin él, el primero) o `igual`. Si falla la escena o silenciar el micro, no se emite |
+| `rutina` | `op`: `vuelvo`; `scene` | Pone la escena y silencia los micros abiertos. Otro toque lo deja como estaba |
+| `rutina` | `op`: `terminar`; `scene`, `mic`, `wait`, `apps` | Pone la escena final, espera `wait` segundos (10), baja en los tres últimos la música (`apps`: `[{"app", "name"}]` ▲) y corta. Mientras espera, otro toque lo cancela. Después, el micro y la música vuelven a como estaban |
 | `twitch` | `op`, `seconds` | `clip`, `marker` o `ad` (de `seconds`: 30, 60, 90, 120 o 180). La cuenta se conecta en Ajustes → Twitch y se guarda aparte, no aquí |
 | `twitch` | `op`: `title` | Cambia `title` y la categoría (`game`, su número en Twitch, y `name`). Lo que falte no se toca |
 | `twitch` | `op`: `poll` o `prediction` | Encuesta o predicción: `title`, `choices` (2–5 o 2–10) y `seconds`. Con una en marcha, la tecla la enseña para terminarla |
@@ -135,7 +139,7 @@ Un fondo es una foto, `{"foto": "una", "velo": 0.25, "b": "#173047"}`, con su no
 
 Además, dentro de `action`:
 
-- `doble` y `mantener`: otra acción para el doble toque y para mantener pulsado (no en `multi`, `folder` ni en las que ya se mantienen).
+- `doble` y `mantener`: otra acción para el doble toque y para mantener pulsado (no en `multi`, `folder` ni en las que ya se mantienen). En un `ambiente`, `mantener` sustituye a guardar los volúmenes.
 - `confirm`: hay que mantenerla un momento para que se ejecute. Empezar o parar el directo y parar la grabación lo piden siempre.
 - `obs_text`: el nombre de un texto de OBS que enseña lo mismo que la tecla, con `obs_antes` delante («Muertes: »).
 - `fin` (cuenta atrás): la acción que se hace al llegar a cero.

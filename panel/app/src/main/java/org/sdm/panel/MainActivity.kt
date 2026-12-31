@@ -678,7 +678,7 @@ class MainActivity : Activity() {
             if (l.isEmpty()) return@thread say("ahora no hay ningún programa con sonido en el ordenador")
             main.post {
                 if (isFinishing || isDestroyed) return@post
-                val name = k.label.ifBlank { "esta tecla" }
+                val name = k.label.replace('\n', ' ').ifBlank { "esta tecla" }
                 val c = Cartel(this, "¿Guardar los volúmenes de ahora?", "Al tocar «$name», los programas volverán a quedar así.")
                 for (v in l) { val off = v.optBoolean("muted"); val at = v.optDouble("vol", 1.0); c.row(v.optString("name"), if (off) "Silenciado" else "${Math.round(at * 100)} %", if (off) 0f else at.toFloat().coerceIn(0f, 1f)) }
                 c.no("Cancelar").yes("Guardar") { thread(isDaemon = true) { saveMood(p, k, was, vols) } }.show()
@@ -696,7 +696,7 @@ class MainActivity : Activity() {
         if (err != null) return say(err)
         Ambientes.last = "$p:${k.pos}"
         main.post { refreshStates() }
-        say("Guardado en «${k.label.ifBlank { "la tecla" }}»", "bien")
+        say("Guardado en «${k.label.replace('\n', ' ').ifBlank { "la tecla" }}»", "bien")
     }
 
     private fun showSong() { view.cover = PcData.cover; view.paused = PcData.song?.playing == false }
