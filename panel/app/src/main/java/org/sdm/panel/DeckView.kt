@@ -135,8 +135,8 @@ class DeckView(ctx: Context) : View(ctx) {
         val vol = volOf(id, states[id], SystemClock.uptimeMillis())
         if (vol < 0f) return false // OBS no está, o ese programa no suena: es una tecla normal, y al tocarla dirá por qué no va
         if (deck.pages[p].isFolder) useFolderArea() else useScreenArea()
-        rectOf(k.pos, k.w, k.h, r)
-        val across = r.width() > r.height() * 1.3f
+        boxOf(k, r)
+        val across = lies(k)
         slides[e.getPointerId(i)] = Slide(p, k, id, across, if (across) r.width() else r.height(), if (across) e.getX(i) else e.getY(i), vol).apply { x0[0] = e.getX(i); x0[1] = e.getY(i) }
         return true
     }
@@ -519,6 +519,16 @@ class DeckView(ctx: Context) : View(ctx) {
         out.bottom = out.top + h * ch + (h - 1) * space
     }
 
+    /** El sitio de una tecla: el de la cuadrícula o, si se reparten la pantalla entre todas, el que le toca. */
+    private fun boxOf(k: Key, out: RectF) {
+        val s = k.seat ?: return rectOf(k.pos, k.w, k.h, out)
+        val w = (area.width() - space * (s.cols + 1)) / s.cols; val h = (area.height() - space * (s.rows + 1)) / s.rows
+        out.left = area.left + space + s.col * (w + space); out.right = out.left + w
+        out.top = area.top + space + s.row * (h + space); out.bottom = out.top + h
+    }
+    /** Una tecla de volumen más ancha que alta se llena y se arrastra de lado a lado. Las de la página de volúmenes, siempre de abajo arriba. [r] es su sitio. */
+    private fun lies(k: Key) = k.seat == null && r.width() > r.height() * 1.3f
+
     // ---------------------------------------------------------------- dibujo
 
     /** Si algo se está animando (pulsar, confirmar, niveles), se vuelve a dibujar en el siguiente fotograma. */
@@ -876,7 +886,7 @@ class DeckView(ctx: Context) : View(ctx) {
         useFolderArea()
         val src = folderFrom
         if (src != null && t <= 0.02f) return
-        if (src != null) { useScreenArea(); rectOf(src.pos, src.w, src.h, from) } else from.set(panel.centerX() - 1, panel.centerY() - 1, panel.centerX() + 1, panel.centerY() + 1)
+        if (src != null) { useScreenArea(); boxOf(src, from) } else from.set(panel.centerX() - 1, panel.centerY() - 1, panel.centerX() + 1, panel.centerY() + 1)
         cur.set(lerp(from.left, panel.left, t), lerp(from.top, panel.top, t), lerp(from.right, panel.right, t), lerp(from.bottom, panel.bottom, t))
         fill.color = if (src != null) mix(looks[src]?.fill ?: src.color, skin.folder, (t * 2f).coerceAtMost(1f)) else (skin.folder and 0xFFFFFF) or ((t * 255).toInt().coerceIn(0, 255) shl 24)
         val rad = lerp(radius, radius + gap, t)
@@ -908,7 +918,7 @@ class DeckView(ctx: Context) : View(ctx) {
             val k = keys[i]
             val look = looks[k] ?: continue
             if (k === hidden && folderT > 0.02f) continue // la carpeta «sale» de su tecla
-            rectOf(k.pos, k.w, k.h, r)
+            boxOf(k, r)
             canvas.save()
             canvas.translate(r.left, r.top)
             r.offsetTo(0f, 0f) // desde aquí, la esquina de la tecla es el (0, 0)
@@ -980,7 +990,7 @@ class DeckView(ctx: Context) : View(ctx) {
         }
         val vol = if (look.slider) volOf(look.id, st, now) else -1f
         if (vol >= 0f && look.fader) { drawFader(canvas, k, look, vol, m, st?.off == true, name); drawConfirm(canvas, look.id, now, m); drawMark(canvas, look.id, now); return }
-        if (vol >= 0f) drawVolume(canvas, vol, m, st?.off == true, look)
+        if (vol >= 0f) drawVolume(canvas, k, vol, m, st?.off == true, look)
         if (photo != null && (thumb != null || st?.icon == null)) {
             if (thumb == null && st?.off == true) { // silenciada: la foto, tachada
                 val d = minOf(r.width(), r.height()) * 0.2f; val y = r.top + r.height() * 0.4f
@@ -1036,11 +1046,11 @@ class DeckView(ctx: Context) : View(ctx) {
     private val darkCap get() = skin.style == Style.NEON || skin.style == Style.PLAIN
 
     /** Mezclador: la tecla se llena hasta donde está el volumen, con una raya en el borde. */
-    private fun drawVolume(canvas: Canvas, vol: Float, m: Mold, muted: Boolean, look: Look, vararg words: RectF) {
+    private fun drawVolume(canvas: Canvas, k: Key, vol: Float, m: Mold, muted: Boolean, look: Look, vararg words: RectF) {
         val v = vol.coerceIn(0f, 1f)
         canvas.save()
         canvas.clipPath(m.outline)
-        val across = r.width() > r.height() * 1.3f
+        val across = lies(k)
         val at = if (across) r.left + r.width() * v else r.bottom - r.height() * v
         // En las teclas que ya son oscuras se llena de color lo que hay; en las demás, se apaga lo que falta.
         dst.set(r)
@@ -1063,13 +1073,13 @@ class DeckView(ctx: Context) : View(ctx) {
 
     /** Una tecla de la página de volúmenes. Alta: cuánto, el icono del programa y su nombre, de arriba abajo; baja: el icono al lado de cuánto. Silenciada, el icono se apaga y lo dice. */
     private fun drawFader(canvas: Canvas, k: Key, look: Look, vol: Float, m: Mold, off: Boolean, name: Fit) {
-        val ink = look.tint.ink; val cx = r.centerX(); val tall = r.height() > r.width() * 1.25f
+        val ink = look.tint.ink; val cx = r.centerX(); val tall = r.height() > r.width() * 1.25f || r.height() > 200 * dp
         val foot = r.bottom - skin.foot * dp - name.lines.size * name.size * 1.15f
         val much = if (off) "Silenciado" else "${Math.round(vol * 100)} %"
         val free = foot - r.top - 4 * dp
-        val side = if (tall) minOf(r.width() * 0.56f, free * 0.5f, 92 * dp) else minOf(free * 0.64f, r.width() * 0.34f)
+        val side = if (tall) minOf(r.width() * 0.56f, free * 0.5f, 112 * dp) else minOf(free * 0.64f, r.width() * 0.34f)
         val w = if (tall) r.width() - 2 * skin.side * dp else r.width() - side - 26 * dp
-        val start = (if (tall) minOf(r.width() * 0.2f, 26 * dp) else free * 0.4f) * (if (off && tall) 0.8f else 1f)
+        val start = (if (tall) minOf(r.width() * 0.2f, 34 * dp) else free * 0.4f) * (if (off && tall) 0.8f else 1f)
         val f = look.live?.takeIf { it.text == much && it.w == w && it.start == start } ?: fit(much, numLetter, w, start, 9 * dp, false).also { look.live = it }
         text.typeface = f.face; text.textSize = f.size
         val tw = text.measureText(f.lines[0])
@@ -1082,7 +1092,7 @@ class DeckView(ctx: Context) : View(ctx) {
         named.set(cx - nw / 2 - 6 * dp, foot + name.size * 0.2f, cx + nw / 2 + 6 * dp, r.bottom - skin.foot * dp + name.size * 0.25f)
         val gap = if (k.image != null) 0f else 5 * dp // la inicial va en un cuadro que deja ver lo de detrás
         tile.set(ix - side / 2 - gap, iy - side / 2 - gap, ix + side / 2 + gap, iy + side / 2 + gap)
-        if (tall) drawVolume(canvas, vol, m, off, look, number, tile, named) else drawVolume(canvas, vol, m, off, look, tile, number, named)
+        if (tall) drawVolume(canvas, k, vol, m, off, look, number, tile, named) else drawVolume(canvas, k, vol, m, off, look, tile, number, named)
         text.typeface = f.face; text.textSize = f.size
         if (look.pale) { text.color = 0x4D000000; canvas.drawText(f.lines[0], tx, ty + dp, text) }
         text.color = if (off) alpha(ink, 0.82f) else ink; canvas.drawText(f.lines[0], tx, ty, text)
@@ -1351,7 +1361,7 @@ class DeckView(ctx: Context) : View(ctx) {
         } else useScreenArea()
         val p = f ?: page
         for (k in deck.pages[p].keys) {
-            rectOf(k.pos, k.w, k.h, r)
+            boxOf(k, r)
             if (r.contains(x, y)) return p to k
         }
         return null

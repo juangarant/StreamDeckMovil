@@ -10,6 +10,9 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
+/** El sitio de una tecla que no va por la cuadrícula: el hueco [col] de los [cols] que tiene su fila, que es la [row] de [rows]. Entre todas llenan la pantalla. */
+class Seat(val col: Int, val cols: Int, val row: Int, val rows: Int)
+
 /** Una tecla de la cuadrícula. pos = fila * columnas + columna; w/h = celdas que ocupa. */
 class Key(
     val pos: Int,
@@ -35,6 +38,8 @@ class Key(
     val motion: android.graphics.drawable.Drawable? = null,
     /** Una tecla que alterna: cómo se ve después del primer toque (su nombre, su icono y su color; lo demás es igual). */
     val other: Key? = null,
+    /** De una página que se llena sola: su sitio. Entonces [pos] solo es su número. */
+    val seat: Seat? = null,
 ) {
     companion object { const val BACK = -2 }
 }

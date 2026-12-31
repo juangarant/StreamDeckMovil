@@ -1417,9 +1417,9 @@ function face(k, w, hh, u, s = sk, base = ground) {
   const bare = !s.names && (own !== null || k.image || k.icon || fp); // «sin nombres»: se siguen viendo en las que no tienen otra cosa
   const room = w - 2 * s.side * u, size = Math.min(Math.max(Math.min(w, hh) * .15, 10 * u), 22 * u) * (s.names || 1), label = bare ? [] : linesOf(k.label || "", room / size, s.font);
   const tight = (x, size) => measure(x, s.font) * size > room * .98; // solo lo que no cabe se mide después en la página (cuesta más)
-  const free = hh - size * 1.15 * label.length, ar = Math.max(Math.min(free, w) * .5, 12 * u), top = `top:${free / 2}px;`, side = `width:${ar * 1.5}px;height:${ar * 1.5}px;`, tone = `color:${photo ? ink : t.icon};`;
+  const free = hh - size * 1.15 * label.length, ar = k.at ? (hh > w * 1.25 || hh > 200 * u ? Math.min(w * .56, free * .5, 112 * u) : Math.min(free * .64, w * .34)) / 1.5 : Math.max(Math.min(free, w) * .5, 12 * u), top = `top:${free / 2}px;`, side = `width:${ar * 1.5}px;height:${ar * 1.5}px;`, tone = `color:${photo ? ink : t.icon};`;
   if (photo) e.append(h("img", { class: "photo", src: k.image, alt: "", draggable: "false" }), label.length || own !== null ? h("i", { class: "shade" }) : "");
-  if (isMixer(k.action)) e.append(h("div", { class: "vol" + (w > hh * 1.3 ? " across" : "") }));
+  if (isMixer(k.action)) e.append(h("div", { class: "vol" + (!k.at && w > hh * 1.3 ? " across" : "") }));
   if (own !== null) e.append(h("div", { class: "ic num", "data-min": tight(own, ar) ? 10 * u : null, style: `${top}${tone}font-size:${ar}px` }, own));
   else if (photo) ; // ya está
   else if (k.image && ICONS[k.svg]) e.append(h("div", { class: "ic", style: top + side + tone, html: `<svg viewBox="0 0 24 24">${ICONS[k.svg][1]}</svg>` }));
@@ -2324,18 +2324,24 @@ function wornBy(o) {
   if (!x) { worn.set(id, x = { c: BLANK }); fetch(picUrl(o, true)).then(async r => { x.c = r.headers.get("X-Color") || x.c; if (r.status === 200) x.src = picUrl(o, true); clearTimeout(wornTimer); wornTimer = setTimeout(() => { drawVols(); if (sheetMode === "page" && isVols(cfg.pages[page])) drawThumb(); }, 40); }).catch(() => worn.delete(id)); }
   return x;
 }
+// Dónde va cada una de «n»: entre todas llenan la pantalla (igual que VolumePages.spots).
+function volSpots(n) {
+  const rs = Math.min(Math.max(1, Math.ceil(n / 8)), 4), all = Math.min(n, rs * 8);
+  return [...Array(rs).keys()].flatMap(r => { const cs = Math.floor(all / rs) + (r < all % rs ? 1 : 0); return [...Array(cs).keys()].map(c => ({ c, cs, r, rs })); });
+}
 function volKeys(p) {
-  const off = p.ocultos || {}, l = (agentOn && agentInfo.volumenes && pcVols && pcVols.ok ? pcVols.volumes : []).filter(o => !Object.hasOwn(off, o.id)), w = Math.max(1, Math.floor(cols() / 6)), across = Math.floor(cols() / w);
-  const bands = Math.min(Math.max(1, Math.ceil(l.length / across)), rows()), tops = [0]; for (let b = 0; b < bands; b++) tops.push(tops[b] + Math.floor(rows() / bands) + (b < rows() % bands ? 1 : 0));
-  return l.slice(0, bands * across).map((o, i) => { const b = Math.floor(i / across), x = wornBy(o);
-    return { pos: tops[b] * cols() + i % across * w, w, h: tops[b + 1] - tops[b], label: o.name, color: x.c, text_color: "#FFFFFF", image: x.src, svg: PROG, icon: x.src ? "" : [...o.name][0].toUpperCase(), action: { type: "volume", app: o.id, name: o.name } }; });
+  const off = p.ocultos || {}, l = (agentOn && agentInfo.volumenes && pcVols && pcVols.ok ? pcVols.volumes : []).filter(o => !Object.hasOwn(off, o.id));
+  return volSpots(l.length).map((at, i) => { const o = l[i], x = wornBy(o);
+    return { pos: i, at, label: o.name, color: x.c, text_color: "#FFFFFF", image: x.src, svg: PROG, icon: x.src ? "" : [...o.name][0].toUpperCase(), action: { type: "volume", app: o.id, name: o.name } }; });
 }
 // «mirar»: en el móvil no están las opciones al lado, que son las que miran cada poco qué programas suenan.
 function drawVols(mirar) {
   const p = cfg.pages[page], grid = $("#grid"); if (!isVols(p) || covers()) return;
   const eye = mirar === true ? h("i", { hidden: true }) : $("i[hidden]", grid);
+  const [W, H] = keySize({ w: cols(), h: rows() }), g = geo.g;
   grid.replaceChildren(...volKeys(p).map(k => {
-    const el = face(k, ...keySize(k), geo.u); el.classList.add("sola"); el.style.gridColumn = `${k.pos % cols() + 1} / span ${k.w}`; el.style.gridRow = `${Math.floor(k.pos / cols()) + 1} / span ${k.h}`;
+    const { c, cs, r, rs } = k.at, w = (W - g * (cs - 1)) / cs, hh = (H - g * (rs - 1)) / rs, el = face(k, w, hh, geo.u); el.classList.add("sola");
+    el.style.cssText += `;position:absolute;left:${g + c * (w + g)}px;top:${g + r * (hh + g)}px;width:${w}px;height:${hh}px`;
     if (!wide.matches) { el.tabIndex = 0; el.setAttribute("role", "button"); el.setAttribute("aria-label", "Elegir programas"); el.addEventListener("click", openPage); } return el;
   }), ...(eye ? [eye] : [])); fitText(grid); drawTip();
   if (mirar === true && !wide.matches && volsOk()) watchVols(eye, drawVols);
@@ -2733,7 +2739,8 @@ function drawThumb() {
   rail.dataset.of = "page";
   const thumb = h("div", { class: "thumb", style: `aspect-ratio:${P.w}/${P.h - 52};grid:repeat(${rows()}, 1fr) / repeat(${cols()}, 1fr)` });
   for (let i = 0; i < cols() * rows(); i++) if (!occ.has(i) && ks === p.keys) thumb.append(h("i", { style: `grid-column:${i % cols() + 1};grid-row:${Math.floor(i / cols()) + 1}` }));
-  for (const k of ks) { const e = h("i", { class: "k", style: `grid-column:${k.pos % cols() + 1} / span ${k.w || 1};grid-row:${Math.floor(k.pos / cols()) + 1} / span ${k.h || 1}` }); e.style.setProperty("--c", k.color || BLANK); thumb.append(e); }
+  for (const k of ks) { const { c, cs, r, rs } = k.at || {}, e = h("i", { class: "k", style: k.at ? `position:absolute;left:${c / cs * 102}%;top:${r / rs * 104}%;width:${102 / cs - 2}%;height:${104 / rs - 4}%;border-radius:5px`
+    : `grid-column:${k.pos % cols() + 1} / span ${k.w || 1};grid-row:${Math.floor(k.pos / cols()) + 1} / span ${k.h || 1}` }); e.style.setProperty("--c", k.color || BLANK); thumb.append(e); }
   stage.append(thumb); stage.style.setProperty("--c", (ks[0] || {}).color || BLANK);
   rail.replaceChildren(stage, h("p", { class: "note", style: "margin:0 4px 6px" }, isVols(p) ? "Se llena sola" : `${p.keys.length} tecla${p.keys.length === 1 ? "" : "s"}`));
 }

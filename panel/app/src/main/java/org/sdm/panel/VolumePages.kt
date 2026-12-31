@@ -21,9 +21,9 @@ class VolumePages {
             if (!p.volumes) return@map p
             val list = apps.filter { it.id !in p.hidden }
             val now = sit(seats[p.id].orEmpty(), list.map { it.id }).also { seats[p.id] = it }
-            Page(p.name, place(now, d.cols, d.rows, p.where, icon) { id -> list.first { it.id == id } }, false, p.id, p.backdrop, true, p.hidden, p.where)
+            Page(p.name, place(now, p.where, icon) { id -> list.first { it.id == id } }, false, p.id, p.backdrop, true, p.hidden, p.where)
         }
-        val sign = pages.filter { it.volumes }.joinToString("|") { p -> p.id + p.keys.joinToString { "${it.pos},${it.w},${it.h},${it.image != null},${it.action}" } }
+        val sign = pages.filter { it.volumes }.joinToString("|") { p -> p.id + p.keys.joinToString { "${it.pos},${it.image != null},${it.action}" } }
         last?.let { if (from === d && sign == seen) return it }
         from = d; seen = sign
         return Deck(d.cols, d.rows, pages, d.raw, d.brightness, d.skin).also { last = it }
@@ -33,19 +33,21 @@ class VolumePages {
         /** En qué orden van. */
         fun sit(was: List<String>, now: List<String>): List<String> = was.filter { it in now } + now.filter { it !in was }
 
-        /** Lo más altas que se pueda, que así se ajustan mejor: una fila mientras quepan en ella. */
-        fun place(seats: List<String>, cols: Int, rows: Int, where: String = "", icon: (PcData.App) -> Iconos.Icono? = { null }, app: (String) -> PcData.App): List<Key> {
-            val w = (cols / 6).coerceAtLeast(1); val across = cols / w
-            val bands = ((seats.size + across - 1) / across).coerceIn(1, rows)
-            val tops = IntArray(bands + 1); for (b in 0 until bands) tops[b + 1] = tops[b] + rows / bands + if (b < rows % bands) 1 else 0
-            return seats.withIndex().mapNotNull { (i, id) ->
-                val b = i / across
-                if (b >= bands) return@mapNotNull null
-                val a = app(id); val pic = icon(a)
-                Key(pos = tops[b] * cols + i % across * w, w = w, h = tops[b + 1] - tops[b], label = a.name, icon = "", color = color(id, pic?.tone ?: 0), textColor = -1, gotoPage = null, image = pic?.image, folderPage = null,
-                    action = JSONObject().put("type", "volume").put("app", id).put("name", a.name).also { if (where.isNotEmpty()) it.put("donde", where) })
-            }
+        /** Las que van en una fila como mucho: más estrechas, cuesta acertar con el dedo. */
+        private const val ACROSS = 8
+
+        /** Dónde va cada una de [n]. Entre todas llenan la pantalla: en una sola fila mientras se pueda, que cuanto más altas mejor se ajustan. (Igual que volSeats, en el editor.) */
+        fun spots(n: Int): List<Seat> {
+            val rows = ((n + ACROSS - 1) / ACROSS).coerceIn(1, 4); val all = n.coerceAtMost(rows * ACROSS)
+            return (0 until rows).flatMap { r -> val cols = all / rows + if (r < all % rows) 1 else 0; List(cols) { Seat(it, cols, r, rows) } }
         }
+
+        fun place(seats: List<String>, where: String = "", icon: (PcData.App) -> Iconos.Icono? = { null }, app: (String) -> PcData.App): List<Key> =
+            seats.zip(spots(seats.size)).mapIndexed { i, (id, spot) ->
+                val a = app(id); val pic = icon(a)
+                Key(pos = i, w = 1, h = 1, label = a.name, icon = "", color = color(id, pic?.tone ?: 0), textColor = -1, gotoPage = null, image = pic?.image, folderPage = null,
+                    action = JSONObject().put("type", "volume").put("app", id).put("name", a.name).also { if (where.isNotEmpty()) it.put("donde", where) }, seat = spot)
+            }
 
         // Los más conocidos, de su color; los demás, del de su icono y, si no tiene, siempre del mismo.
         private val KNOWN = listOf("spotify" to 0xFF30A46C, "discord" to 0xFF5B62D8, "firefox" to 0xFFD9560B, "chrome" to 0xFF0A7BE0, "obs" to 0xFF5A6072, "safari" to 0xFF0A7BE0, "twitch" to 0xFF8E4EC6, "sonidos-del-sistema" to 0xFF5A6072)
