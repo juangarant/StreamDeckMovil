@@ -243,12 +243,15 @@ const cortado = () => {
         await p.locator('#grid .key').nth(3).evaluate(() => { const k = cfg.pages[0].keys.find(x => x.pos === 5); openFolderEditor(k); }); await p.waitForTimeout(500); const dentro = await f(); await gesto(120); await p.waitForTimeout(300); ck(dentro === 3 && await f() === 0, 'dentro de una carpeta, sale de ella', dentro + ' → ' + await f());
         await toca('#grid .key >> nth=0'); await p.waitForTimeout(400); ck(await p.locator('#sheet.open').count() === 1, 'y un toque normal sigue abriendo la tecla'); await gesto(-120); ck(await f() === 0, 'con la hoja abierta no cambia de página'); await cierra();
       } else if (!movil) {
-        const r = await p.locator('#grid').boundingBox(), rueda = async d => { await p.mouse.move(r.x + r.width / 2, r.y + r.height / 2); for (let i = 0; i < 9; i++) await p.mouse.wheel(d, 0); await p.waitForTimeout(450); };
-        await rueda(40); ck(await f() === 1, 'con dos dedos en el panel táctil, pasa una sola página', await f()); await rueda(-40); ck(await f() === 0, 'y vuelve', await f()); await sin('sin mover nada');
+        // La rueda de verdad, de un solo trozo: en una máquina lenta, esta prueba tarda a veces en mandar el siguiente más de lo que separa un gesto de otro.
+        const r = await p.locator('#grid').boundingBox(), rueda = async d => { await p.mouse.move(r.x + r.width / 2, r.y + r.height / 2); await p.mouse.wheel(d, 0); await p.waitForTimeout(450); };
+        await rueda(90); const ida = await f(); await rueda(-90); ck(ida === 1 && await f() === 0, 'con dos dedos en el panel táctil, pasa de página, y vuelve', ida + ' → ' + await f()); await sin('sin mover nada');
+        // Los gestos enteros, de nueve trozos, se mandan desde dentro de la página: que solo cuente lo que tarda ella. [antes]: los que llegan antes de que dibuje la nueva.
+        const gesto = async (d, antes = 0) => { await p.evaluate(async ([d, antes]) => { const trozos = n => { for (let i = 0; i < n; i++) document.querySelector('#grid').dispatchEvent(new WheelEvent('wheel', { deltaX: d, bubbles: true, cancelable: true })); };
+          if (antes) { trozos(antes); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))); } trozos(9 - antes); }, [d, antes]); await p.waitForTimeout(450); };
+        await gesto(40); ck(await f() === 1, 'aunque el gesto sea largo, pasa una sola página', await f()); await gesto(-40); ck(await f() === 0, 'y al volver, también', await f());
         await p.evaluate(() => { const g = window.turnPage; window.turnPage = (...a) => { g(...a); requestAnimationFrame(() => { const t = performance.now(); while (performance.now() - t < 300); }); }; window.deja = () => { window.turnPage = g; }; });
-        // El gesto entero, desde dentro de la página: que solo cuente lo que ella tarda en dibujar, y no lo que tarde esta prueba en mandar cada trozo.
-        await p.evaluate(async () => { const rueda = n => { for (let i = 0; i < n; i++) document.querySelector('#grid').dispatchEvent(new WheelEvent('wheel', { deltaX: 40, bubbles: true, cancelable: true })); }; rueda(2); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))); rueda(7); }); await p.waitForTimeout(450);
-        ck(await f() === 1, 'también si el ordenador va lento y tarda en dibujarla', await f()); await p.evaluate(() => window.deja()); await rueda(-40); ck(await f() === 0, 'y el gesto siguiente cuenta', await f());
+        await gesto(40, 2); ck(await f() === 1, 'también si el ordenador va lento y tarda en dibujarla', await f()); await p.evaluate(() => window.deja()); await gesto(-40); ck(await f() === 0, 'y el gesto siguiente cuenta', await f());
       }
     });
     await caso('Twitch', async () => {

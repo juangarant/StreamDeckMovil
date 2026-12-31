@@ -84,7 +84,8 @@ class Escritorio:
             if s.on: s.send({"t": "levels", "l": {i: 20 + (n * 17 + 31 * j) % 75 for j, i in enumerate(s.apps)}})
     def hear(s, m):
         t = m.get("t"); s.got.append((time.time(), m)); r = {}
-        if t == "follow": s.want = m; s.tell()
+        if t == "ping": s.send({"t": "pong"})
+        elif t == "follow": s.want = m; s.tell()
         elif t == "levels": s.on = m["on"]
         elif t == "volumes": r = {"ok": True, "volumes": list(s.apps.values())}
         elif t == "icon": r = {"ok": True, "png": png({"com.spotify.client": (30, 215, 96), "com.juego": (220, 60, 60)}.get(m["app"], (88, 101, 242)))}
@@ -112,7 +113,7 @@ def linked(): st.update(json.loads(http_("GET", "/api/status")[1])); return st["
 ok = until(linked, 40); check(ok, "ve el cable, el ordenador, SDM Escritorio y OBS", {x: st.get(x) for x in ("hid", "hid_problem", "net", "obs")} | {"agent": st["agent"]["connected"], "os": st["system"]})
 if not ok: print(sh(f"cat /data/data/{PKG}/files/sdm.log | tail -40")); lost("sin conexión no se puede seguir")
 time.sleep(22)  # lo que hace al arrancar (buscar el wifi, prepararse para ir más rápido), que no moleste
-W, H = shot("pc-panel.png"); P0 = pid(); T0 = pc.times
+W, H = shot("pc-panel.png"); P0 = pid(); T0 = pc.times; check(T0 == 1, "y no se ha soltado mientras arrancaba", T0)
 tab = [f"input tap {W // 2 + x} {H - 34}" for x in (-80, 80)]  # las dos pestañas: con nombres igual de largos, quedan una a cada lado del centro
 at = lambda pos: (W * (pos % 4 * 2 + 1) // 8, H * (pos // 4 * 2 + 1) // 4)
 def tap(pos): x, y = at(pos); sh(f"input tap {x} {y}")
@@ -130,7 +131,7 @@ sh(f"dumpsys gfxinfo {PKG} reset"); time.sleep(5); print("  · fluidez con tres 
 x = W // 6; sh(f"input swipe {x} {int(H * .72)} {x} {int(H * .42)} 600"); time.sleep(0.8); v = pc.new("volume"); shot("pc-volumenes-dedo.png")
 check(len(v) > 1 and v[0]["app"] == "com.spotify.client" and v[-1].get("vol", 0) > 0.75 and [y["vol"] for y in v] == sorted(y["vol"] for y in v), "con el dedo, sube el volumen de ese programa y solo el de ese", [(y["app"], y.get("vol")) for y in v][-4:])
 sh(f"input tap {x} {H // 2}"); a = until(lambda: pc.apps["com.spotify.client"]["muted"], 3); time.sleep(0.6); shot("pc-volumenes-silencio.png"); sh(f"input tap {x} {H // 2}"); check(a and until(lambda: not pc.apps["com.spotify.client"]["muted"], 3), "un toque lo silencia, y otro lo devuelve", pc.new("volume"))
-sh(tab[0]); check(until(lambda: not pc.on, 3), "al salir de la página, el ordenador deja de medir")
+sh(tab[0]); check(until(lambda: not pc.on, 10), "al salir de la página, el ordenador deja de medir")  # espera un poco: se puede estar pasando de página
 for i in range(12): sh(tab[i % 2 ^ 1]); time.sleep(0.3)
 time.sleep(1); check(pc.times == T0 and pid() == P0 and linked(), "de una página a otra, muchas veces: la conexión no se corta", (T0, pc.times))
 
