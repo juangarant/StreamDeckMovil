@@ -30,12 +30,15 @@ jobs:
           import sys; from pathlib import Path
           exec(compile((Path("desktop/pruebas/volumen_mac.py").read_text().split("\nextra = []")[0]).replace("__file__", "'desktop/pruebas/volumen_mac.py'"), "x", "exec"))
           def top(): return sh("bash", "-c", "top -l 2 -s 8 -stats command,cpu | grep -E '^(SDM |coreaudiod|WindowServer|ControlCenter|sonido|tccd)'").stdout.splitlines()
-          def bar(n): sh("screencapture", "-x", "-R900,0,1020,40", f"{tmp}/{n}.png"); print(f"F:{n}:" + base64.b64encode((tmp / f"{n}.png").read_bytes()).decode())
+          def bar(n): sh("screencapture", "-x", "-R600,0,424,40", f"{tmp}/{n}.png"); print(f"F:{n}:" + base64.b64encode((tmp / f"{n}.png").read_bytes()).decode())
           try:
-              print(sh("sw_vers").stdout, sounds(1, 1, 15)); others = [app(f"Otra{i}", "tono", str(2000 + i * 300)) for i in range(3)]; [o() for o in others]; permit("kTCCServiceAudioCapture", "org.sdm.escritorio")
-              m = Movil(); print(until(lambda: len(x := m.now()) >= 5 and x, 15)); time.sleep(3); bar("antes"); print("SIN MIRAR\n" + "\n".join(top())); 
-              m.levels(True); time.sleep(3); print(m.lv); bar("durante"); k = m.got; print("MIRANDO CINCO\n" + "\n".join(top()), m.got - k); m.levels(False); time.sleep(6); bar("despues"); m.volume(A, 0.5); time.sleep(2); print("UNO BAJADO, SIN MIRAR\n" + "\n".join(top())); bar("bajado")
-              photo("pantalla")
+              permit("kTCCServiceMicrophone", *[f"org.sdm.prueba.otra{i}" for i in range(4)])
+              print(sh("sw_vers").stdout, sounds(1, 1, 15)); [app(f"Otra{i}", "tono", str(2000 + i * 300))() for i in range(4)]; permit("kTCCServiceAudioCapture", "org.sdm.escritorio"); time.sleep(2)
+              print(sh("pkill", "-f", "MacOS/sonido oido")); time.sleep(8); bar("sin_sdm")
+              m = Movil(); print(list(until(lambda: len(x := m.now()) >= 6 and x, 15) or m.now())); time.sleep(3); bar("antes"); print("SIN MIRAR\n" + "\n".join(top()))
+              m.levels(True); time.sleep(3); print(m.lv); bar("durante"); k = m.got; print("MIRANDO SEIS\n" + "\n".join(top()), m.got - k); m.levels(False); time.sleep(8); bar("despues")
+              m.volume(A, 0.5); time.sleep(8); print("UNO BAJADO, SIN MIRAR\n" + "\n".join(top())); bar("bajado"); m.levels(True); time.sleep(3); bar("bajado_y_mirando"); photo("pantalla")
+              sh("open", "-b", "com.apple.controlcenter"); time.sleep(1); print(sh("bash", "-c", "log show --last 2m --predicate 'process == \"ControlCenter\" AND eventMessage CONTAINS[c] \"sdm\"' --style compact | tail -15 | cut -c1-300").stdout)
           finally:
               for n in ("sonido", "sdm-escritorio", "SDM"): sh("pkill", "-x", n)
               print("".join(open(LOG).readlines()[-15:]))
