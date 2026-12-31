@@ -19,7 +19,7 @@ def until(ok, t=10):
 SU = r"""#!/system/bin/sh
 # Lo que se le pide lo hace un intérprete de root que espera en este puerto. El teclado USB no se puede montar aquí: se dice que ya está.
 P='sh() { case "$1" in */hid_setup.sh) echo "kbd -> /dev/hidg0"; echo "media -> /dev/hidg1"; echo "net -> dummy0"; echo OK;; *) command sh "$@";; esac; }'
-if [ "$1" != -c ]; then { printf '%s\n' "$P"; cat; } | nc 127.0.0.1 9998
+if [ "$1" != -c ]; then { printf '%s\n' "$P"; while IFS= read -r l; do printf '%s\n' "${l//\/sys\/class\/hidg\/hidg0//dev/hidg0}"; done; } | nc 127.0.0.1 9998
 elif [ "${2#*RootHid}" != "$2" ]; then { printf '%s\n' "$P" "$2"; cat; } | nc 127.0.0.1 9998
 else printf '%s\n' "$P" "$2" exit | nc 127.0.0.1 9998; fi
 """
@@ -132,7 +132,7 @@ check(len(v) > 1 and v[0]["app"] == "com.spotify.client" and v[-1].get("vol", 0)
 sh(f"input tap {x} {H // 2}"); a = until(lambda: pc.apps["com.spotify.client"]["muted"], 3); time.sleep(0.6); shot("pc-volumenes-silencio.png"); sh(f"input tap {x} {H // 2}"); check(a and until(lambda: not pc.apps["com.spotify.client"]["muted"], 3), "un toque lo silencia, y otro lo devuelve", pc.new("volume"))
 sh(tab[0]); check(until(lambda: not pc.on, 3), "al salir de la página, el ordenador deja de medir")
 for i in range(12): sh(tab[i % 2 ^ 1]); time.sleep(0.3)
-time.sleep(1); check(pc.times == T0 and pid() == P0, "de una página a otra, muchas veces: la conexión no se corta", (T0, pc.times))
+time.sleep(1); check(pc.times == T0 and pid() == P0 and linked(), "de una página a otra, muchas veces: la conexión no se corta", (T0, pc.times))
 
 print("— Los ambientes"); sh(tab[0]); time.sleep(1); pc.new("mood"); tap(4); time.sleep(1.2); shot("pc-ambiente-vacio.png"); check(not pc.new("mood"), "sin nada guardado, tocarla no cambia nada")
 for a, v in zip(pc.apps.values(), (0.35, 0.9, 0.5)): a["vol"] = v
@@ -143,14 +143,14 @@ for a in pc.apps.values(): a["vol"] = 1.0; a["muted"] = a["name"] == "Discord"
 pc.tell(); time.sleep(0.5); tap(4); m = until(lambda: pc.new("mood"), 4) or []; check(len(m) == 1 and {a["name"]: (a["vol"], a.get("muted", False)) for a in m[0]["apps"]} == {"Spotify": (0.35, False), "El juego": (0.9, False), "Discord": (0.5, False)}, "un toque los deja como se guardaron, todos de una vez", m)
 
 print("— Las rutinas del directo"); did(); tap(0); time.sleep(1.5); check(not live() and "StartStream" not in did(), "«Empezar», con un toque de pasada, no empieza"); hold(0); ok = until(live, 8); time.sleep(1.5); shot("pc-directo.png"); d = did()
-check(ok and d == "SetInputMute Mic True · SetCurrentProgramScene Juego · StartStream True" and pc.apps["com.spotify.client"]["vol"] == 0.7, "manteniéndola: el micro, la música, la escena y, cuando ya está todo, a emitir", (d, pc.apps["com.spotify.client"]["vol"]))
+check(ok and d == "SetInputMute Mic True · SetInputMute Mic 2 True · SetCurrentProgramScene Juego · StartStream True" and pc.apps["com.spotify.client"]["vol"] == 0.7, "manteniéndola: los micros, la música, la escena y, cuando ya está todo, a emitir", (d, pc.apps["com.spotify.client"]["vol"]))
 tap(3); time.sleep(1); did(); tap(1); time.sleep(2.2); shot("pc-vuelvo.png"); a = did(); tap(1); time.sleep(1.2); b = did(); check((a, b) == ("SetInputMute Mic True · SetCurrentProgramScene Pausa", "SetInputMute Mic False · SetCurrentProgramScene Juego"), "«Ahora vuelvo» cierra el micro y pone la escena, y con otro toque vuelve todo", (a, b))
 pc.new("mood"); hold(2); time.sleep(2); shot("pc-terminar.png"); a = scene(); tap(2); time.sleep(1.5); shot("pc-terminar-no.png"); b = did(); check(a == "Con chat" and scene() == "Juego" and live() and "StopStream" not in b, "«Terminar» espera, y mientras tanto un toque lo deja como estaba", b)
 hold(2); ok = until(lambda: not live(), 14); time.sleep(1.5); shot("pc-terminado.png"); d = did(); v = [m["apps"][0]["vol"] for m in pc.new("mood")]
 check(ok and scene() == "Con chat" and d == "SetInputMute Mic True · SetCurrentProgramScene Con chat · StopStream · SetInputMute Mic False", "si no, corta, y después devuelve el micro", d); check(len(v) > 5 and v[:-1] == sorted(v[:-1], reverse=True) and min(v) < 0.1 and v[-1] == 0.7, "la música se va apagando, y luego vuelve a su volumen", v)
 
-print("— El cable"); check(pc.times == T0 and pid() == P0, "después de todo, la misma conexión", (T0, pc.times)); sh("echo 'not attached' > /sys/class/udc/x/state"); ok = until(lambda: not linked() and not st["agent"]["connected"], 6); time.sleep(1); shot("pc-sin-cable.png"); check(ok, "al quitarlo, se entera")
-sh("echo configured > /sys/class/udc/x/state"); t = time.time(); ok = until(linked, 25); check(ok, "y al ponerlo, vuelve todo solo", f"{time.time() - t:.1f} s"); sh(tab[1]); check(until(lambda: pc.on, 5), "también las barras"); time.sleep(1.5); shot("pc-volumenes-fin.png")
+print("— El cable"); check(pc.times == T0 and pid() == P0, "después de todo, la misma conexión", (T0, pc.times)); sh("echo 'not attached' > /sys/class/udc/x/state; ip link set dummy0 down"); ok = until(lambda: not linked() and not st["agent"]["connected"], 6); time.sleep(1); shot("pc-sin-cable.png"); check(ok, "al quitarlo, se entera")
+sh("ip link set dummy0 up; echo configured > /sys/class/udc/x/state"); t = time.time(); ok = until(linked, 25); check(ok, "y al ponerlo, vuelve todo solo", f"{time.time() - t:.1f} s"); sh(tab[1]); check(until(lambda: pc.on, 5), "también las barras"); time.sleep(1.5); shot("pc-volumenes-fin.png")
 lg = sh(f"cat /data/data/{PKG}/files/sdm.log"); print("  registro:\n" + "\n".join("    " + l[:200] for l in lg.splitlines()[-30:]))
 n = sh("logcat -d | grep -E 'NetworkOnMainThread|ANR in org.sdm' | head -5"); check(not n, "nada en el hilo que no es", n[:400]); crash = sh("logcat -d -b crash | grep -A12 org.sdm.panel"); check(not crash, "ningún cierre inesperado", crash[:900]); falso.kill()
 print("\nTODO CORRECTO" if not bad else "\nFALLOS: " + "; ".join(bad)); os._exit(1 if bad else 0)

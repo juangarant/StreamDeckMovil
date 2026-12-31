@@ -72,9 +72,14 @@ jobs:
           persist-credentials: false
       - run: python3 panel/pruebas/safari.py
 
-  # El mismo APK que se publica, en un Android 16 emulado (el más parecido al del móvil): instalado encima de la versión que ya está publicada.
+  # El mismo APK que se publica, en un Android 16 emulado (el más parecido al del móvil): instalado encima de la versión que ya está publicada
+  # («movil»), y enchufado a un ordenador con SDM Escritorio y OBS, de mentira («movil_pc»). Cada prueba en el suyo, a la vez.
   probar:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        prueba: [movil, movil_pc]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -105,7 +110,7 @@ jobs:
           nohup $ANDROID_HOME/emulator/emulator -avd movil -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swangle_indirect -memory 4096 -cores 4 > emulador.log 2>&1 < /dev/null &
           timeout 200 adb wait-for-device || { cat emulador.log; exit 1; }
           for i in $(seq 1 120); do [ "$(timeout 10 adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done; tail -5 emulador.log; sleep 12
-          python3 panel/pruebas/movil.py sdm-panel.apk anterior.apk
+          python3 panel/pruebas/${{ matrix.prueba }}.py sdm-panel.apk anterior.apk
       - name: Capturas en el registro (reducidas)
         if: ${{ !cancelled() }}
         run: |
@@ -122,7 +127,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: capturas
+          name: capturas-${{ matrix.prueba }}
           path: "*.png"
           if-no-files-found: ignore
           retention-days: 5
