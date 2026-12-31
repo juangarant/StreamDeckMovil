@@ -77,7 +77,7 @@ fun mando(archivo: String?) {
     setProp(HidOut, "netUp", true); val ctx = Ctx(java.io.File.createTempFile("sdm-man", "").apply { delete(); mkdirs() }); Diag.init(ctx)
     val cfg = JSONObject(archivo?.let { java.io.File(it).readText() } ?: """{"obs":{"host":"localhost","port":4455},"barra":true,"pages":[]}"""); val local = Local(ctx)
     EditorServer(ctx, object : EditorServer.Api { override fun config() = cfg.toString(); override fun saved() = 0L; override fun saveConfig(json: JSONObject): String? = null; override fun status() = JSONObject(); override fun test(a: JSONObject): String? = null; override fun obs() = JSONObject(); override fun setCounter(id: String, value: Int) {}; override fun update(json: JSONObject) {}; override fun pc(what: String) = JSONObject(); override fun wifi() = JSONObject() }).start()
-    Directo.onChange = { AgentLink.setFollow(emptySet(), emptyList(), Directo.on) }; AgentLink.start(); Obs.deckCfg = cfg; val troubles = java.util.concurrent.ConcurrentLinkedQueue<String>(); Obs.onTrouble = { troubles.add(it) }; Obs.startPolling()
+    Directo.onChange = { AgentLink.setFollow(emptySet(), emptyList(), Directo.on) }; AgentLink.start(); Obs.deckCfg = cfg; val troubles = java.util.concurrent.ConcurrentLinkedQueue<String>(); Obs.onTrouble = { troubles.add(it) }; Rutinas.onDone = { troubles.add(it) }; Obs.startPolling()
     while (true) {
         val m = JSONObject(readLine() ?: System.exit(0).toString()); val a = m.optJSONObject("a") ?: JSONObject()
         val out = try {
@@ -89,7 +89,8 @@ fun mando(archivo: String?) {
                 "líos" -> JSONObject().put("líos", JSONArray(generateSequence { troubles.poll() }.toList()))
                 "ask" -> Directo.ask(cfg, a)
                 "slide" -> { var bad: String? = null; for (i in 1..40) { local.slide(cfg, a, (m.getDouble("p") * i / 40).toFloat()) { bad = it }; Thread.sleep(8) }; Thread.sleep(400); JSONObject().put("error", bad ?: JSONObject.NULL) }
-                "tap" -> { val q = java.util.concurrent.ArrayBlockingQueue<String>(1); local.run(a, cfg, "down", "0:0") { q.offer(it ?: "") }; JSONObject().put("error", q.poll(8, java.util.concurrent.TimeUnit.SECONDS) ?: "no acaba") }
+                "tap" -> { val q = java.util.concurrent.ArrayBlockingQueue<String>(1); local.run(a, cfg, "down", "0:0") { q.offer(it ?: "") }; if (m.optBoolean("sin")) JSONObject() else JSONObject().put("error", q.poll(m.optLong("espera", 8), java.util.concurrent.TimeUnit.SECONDS) ?: "no acaba") }
+                "guardar" -> JSONObject().put("vols", Ambientes.now(a.optJSONArray("vols")))
                 else -> JSONObject().put("pc", AgentLink.connected).put("obs", Obs.connected).put("problem", Obs.problem).put("on", Directo.on).put("sources", JSONArray(Directo.sources.values.map { "${it.id} ${it.pid}" })).put("apps", JSONArray(PcData.apps().map { "${it.id} ${it.bundle} ${it.pid} ${it.here}" })).put("missing", Directo.missing()?.id ?: "")
             }
         } catch (e: Exception) { JSONObject().put("error", e.message ?: "$e") }

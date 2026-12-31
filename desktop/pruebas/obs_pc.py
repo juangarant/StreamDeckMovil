@@ -7,6 +7,7 @@ Linux el volumen de cada programa lo cambia el sistema: se comprueba que tambié
 import json, math, os, platform, queue, shutil, socket, struct, subprocess, sys, tempfile, threading, time, wave
 from pathlib import Path
 from obs_web import Web, level, near
+from rutinas import rutinas
 
 WIN = platform.system() == "Windows"; APP, CLASES = (Path(a).resolve() for a in sys.argv[1:3]); PARTE = sys.argv[3] if len(sys.argv) > 3 else ""; CLAVE = "Clave ñ 1"; tmp = Path(tempfile.mkdtemp()); env = dict(os.environ); open_ = []; bad = 0
 try: sys.stdout.reconfigure(encoding="utf-8")
@@ -66,7 +67,7 @@ class Phone:
         s.p = subprocess.Popen([JAVA, *("-D" + x for x in ("file.encoding=UTF-8", "stdout.encoding=UTF-8", "stdin.encoding=UTF-8", "java.net.preferIPv4Stack=true")), "-cp", J, "org.sdm.panel.PruebaKt", "mando", str(f)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", env=e, bufsize=1); open_.append(s.p); threading.Thread(target=s.read, daemon=True).start()
     def read(s):
         for l in s.p.stdout: replies.put(json.loads(l[2:])) if l.startswith("R ") else print("  · móvil:", l.strip()[:300], flush=True)
-    def do(s, t, a={}, **m): s.p.stdin.write(json.dumps({"t": t, "a": a, **m}) + "\n"); s.p.stdin.flush(); return replies.get(timeout=40)
+    def do(s, t, a={}, **m): s.p.stdin.write(json.dumps({"t": t, "a": a, **m}) + "\n"); s.p.stdin.flush(); return replies.get(timeout=70)
 def key(r, **d): return {"type": "obs", "request": r, "data": d}
 
 def video(f):  # el sonido de un vídeo, a mitad: cuánto hay de cada tono
@@ -144,7 +145,10 @@ try:
 
         print("— El volumen de cada programa, en el directo")
         airs(1, 1, "de partida, suenan los dos"); VA, VB = ({"type": "volume", "app": x, "name": x} for x in (A, B)); do("slide", VA, p=0.5); airs(GAIN(0.5), 1, "se baja uno desde el móvil: en el directo baja ese y solo ese")
-        do("tap", VA); airs(0, 1, "un toque lo silencia, también en el directo"); do("tap", VA); do("slide", VA, p=1.0); do("slide", VB, p=0.7); airs(1, GAIN(0.7), "vuelve, y se baja el otro"); do("slide", VB, p=1.0)
+        do("tap", VA); airs(0, 1, "un toque lo silencia, también en el directo"); do("tap", VA); do("slide", VA, p=1.0); do("slide", VB, p=0.7); airs(1, GAIN(0.7), "vuelve, y se baja el otro")
+        g = do("guardar"); do("slide", VB, p=1.0); do("slide", VA, p=0.4); e = do("tap", {"type": "ambiente", "vols": g.get("vols", [])})["error"]; airs(1, GAIN(0.7), "un ambiente deja los dos como se guardaron") or print("  ·", e, g); do("slide", VB, p=1.0)
+        def flv(): return server(), tmp / "directo.flv"
+        rutinas(w, do, check, until, mic, A, flv, FF); w.ask("SetInputMute", inputName=mic, inputMuted=True)
 
         print("— El sonido de una tecla")
         juego.kill(); juego.wait(); d = Path(do("dir")["dir"]) / "sonidos"; d.mkdir(parents=True, exist_ok=True); shutil.copy(tmp / "pitido.wav", d); S, STOP = {"type": "sound", "file": "sonidos/pitido.wav"}, {"type": "sound", "stop": True}

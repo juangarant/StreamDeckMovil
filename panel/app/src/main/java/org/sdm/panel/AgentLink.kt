@@ -271,8 +271,17 @@ object AgentLink {
 
     /** El volumen de un programa del ordenador: cambiarlo o, sin «vol», silenciarlo y volver a oírlo. */
     fun volume(app: String, name: String, vol: Double? = null): JSONObject {
-        if (connected && !knows("volumen")) throw IllegalStateException(if (os == "mac") "para el volumen de cada programa, el Mac necesita macOS 14.2 y el último SDM Escritorio" else "actualiza SDM Escritorio en el ordenador para usar esta tecla")
+        mixes("volumen")
         return must(JSONObject().put("t", "volume").put("app", app).put("name", name).also { if (vol != null) it.put("vol", vol) })
+    }
+
+    /** Varios a la vez, cada uno con su volumen y su silencio. A los que están cerrados se les pone cuando suenen. */
+    fun mood(apps: List<JSONObject>): JSONObject {
+        mixes("ambientes")
+        return must(JSONObject().put("t", "mood").put("apps", org.json.JSONArray(apps)), 8000)
+    }
+    private fun mixes(what: String) {
+        if (connected && !knows(what)) throw IllegalStateException(if (os == "mac" && !knows("volumen")) "para el volumen de cada programa, el Mac necesita macOS 14.2 y el último SDM Escritorio" else "actualiza SDM Escritorio en el ordenador para usar esta tecla")
     }
 
     /** Las primeras versiones de la app no saben hacer lo que piden algunas teclas. */

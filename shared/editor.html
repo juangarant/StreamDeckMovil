@@ -251,6 +251,15 @@ select.field { width: auto; max-width: 60%; cursor: pointer; }
 .slide { appearance: none; flex: 1; min-width: 80px; height: 36px; margin: 0; background: linear-gradient(90deg, var(--fill) var(--v), var(--line) var(--v)) center / 100% 6px no-repeat; cursor: pointer; }
 .slide::-webkit-slider-thumb { appearance: none; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.45); }
 .slide::-moz-range-thumb { width: 26px; height: 26px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.45); }
+/* Un volumen guardado: el programa y su barra en la misma línea o, si no hay sitio, la barra debajo. */
+.vols { container-type: inline-size; margin-top: 4px; }
+.vol { display: grid; grid-template: "pic name num mute use" 42px "bar bar bar bar bar" auto / 30px minmax(0, 1fr) auto 42px 50px; align-items: center; column-gap: 10px; padding: 5px 0 7px; }
+.vol + .vol { border-top: 1px solid var(--line); }
+.vol > .who { grid-area: name; min-width: 0; } .vol > .num { grid-area: num; min-width: 48px; text-align: right; } .vol > .tool { grid-area: mute; color: var(--muted); } .vol > .toggle { grid-area: use; } .vol > .slide { grid-area: bar; min-width: 0; }
+.vol .who span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vol.mute .tool { color: var(--red); } .vol.mute .slide { --fill: var(--muted); } .vol.no .pic, .vol.no .who { opacity: .5; } .vol.no .num, .vol.no .tool, .vol.no .slide { visibility: hidden; }
+.vol.no { grid-template-rows: 42px 0; } .vol.no .slide { height: 0; }
+@container (min-width: 480px) { .vol, .vol.no { grid-template: "pic name bar num mute use" 44px / 30px minmax(0, 1fr) minmax(0, 1.5fr) auto 42px 50px; padding: 3px 0; } }
 .signal { display: flex; align-items: flex-end; gap: 2px; } .signal i { width: 4px; border-radius: 1px; background: var(--line); } .signal .on { background: var(--muted); }
 input[type=search]::-webkit-search-cancel-button { filter: grayscale(1); }
 .toggle { appearance: none; width: 50px; height: 30px; margin: 0; border-radius: 15px; background: var(--line); position: relative; cursor: pointer; transition: background .2s; flex: none; }
@@ -388,7 +397,7 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; color
   .bar, .app .bar { padding: 0 22px; } .sheet.look { grid-template: "bar" 62px "body" minmax(0, 1fr) / minmax(0, 1fr); }
   .sheet-body { padding: 6px 22px 30px; }
   .acts-in { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .find .jump { flex: 1 1 100%; justify-content: space-between; } .find .jump button { height: 34px; padding: 0 9px; }
+  .find .jump { flex: 1 1 100%; justify-content: space-between; gap: 0; } .find .jump button { height: 34px; padding: 0 5px; }
   .acts h3 { scroll-margin-top: 100px; }
   .colors { grid-template-columns: repeat(5, 36px); } .colors > * { width: 36px; height: 36px; }
   .sizemap button { width: 24px; height: 22px; border-radius: 6px; }
@@ -538,8 +547,11 @@ const BLANK = "#2A2F3A"; // una tecla apagada: todavía no hace nada
 // icono y el color que recibe la tecla (si no los has puesto tú); w: otras palabras para encontrarla. field: lo que se elige de tu OBS;
 // ask: hay algo más que decir; pc: necesita SDM Escritorio; own: la tecla enseña algo suyo (la hora, un número) en lugar de un icono;
 // main: solo como acción principal; nostep: no vale como paso de «Varias»; old: ya no se ofrece (solo para las teclas que la tienen).
-const GROUPS = ["OBS", "Sonido", "Ordenador", "Twitch", "Panel"];
+const GROUPS = ["Rutinas", "OBS", "Sonido", "Ordenador", "Twitch", "Panel"];
 const ACTS = [
+  { g: "Rutinas", id: "rutina:empezar", n: "Empezar directo", d: "Pone la escena, el micro y los volúmenes que elijas y, ya con todo listo, empieza a emitir.", s: "Empezar directo", ic: "radio-tower", c: "#30A46C", ask: true, w: "emitir stream inicio preparar" },
+  { g: "Rutinas", id: "rutina:vuelvo", n: "Ahora vuelvo", d: "Cambia de escena y silencia el micro. Otro toque lo deja todo como estaba.", s: "Ahora vuelvo", ic: "coffee", c: "#E2A400", ask: true, w: "pausa descanso brb directo" },
+  { g: "Rutinas", id: "rutina:terminar", n: "Terminar directo", d: "Pone la escena final, baja la música poco a poco y corta. Si te arrepientes, otro toque y sigues.", s: "Terminar", ic: "hand", c: "#E5484D", ask: true, main: true, nostep: true, w: "acabar cortar parar stream fin despedida adiós" },
   { g: "OBS", id: "obs:SetCurrentProgramScene", n: "Cambiar a una escena", d: "Pone en directo la escena que elijas.", s: "Escena", ic: "clapperboard", c: "#3E63DD", field: "sceneName", list: "scenes" },
   { g: "OBS", id: "obs:ToggleStream", n: "Empezar o parar el directo", d: "Empieza a emitir o, si ya estás en directo, lo termina.", s: "Directo", ic: "radio", c: "#E5484D", w: "emitir stream retransmisión" },
   { g: "OBS", id: "obs:ToggleRecord", n: "Empezar o parar la grabación", d: "Empieza a grabar o, si ya estás grabando, guarda el vídeo.", s: "Grabar", ic: "circle-dot", c: "#D6409F", w: "rec vídeo" },
@@ -568,6 +580,7 @@ const ACTS = [
   { g: "Sonido", id: "media:mute", n: "Silenciar el ordenador", d: "Quita el sonido y, al tocar otra vez, lo devuelve.", s: "Silenciar", ic: "volume-x", c: "#4A5160", w: "mute volumen" },
   { g: "Sonido", id: "system:song", n: "Qué está sonando", d: "La canción y su carátula. Al tocarla, se pausa o sigue.", s: "Música", ic: "music", c: "#30A46C", pc: true, main: true, w: "carátula spotify título artista" },
   { g: "Sonido", id: "volume", n: "Volumen de un programa", d: "Arrastra el dedo por la tecla para subir o bajar solo el juego, la música… Un toque lo silencia.", s: "Volumen", ic: "sliders-horizontal", c: "#8E4EC6", pc: true, main: true, w: "mezclador aplicación spotify discord fader" },
+  { g: "Sonido", id: "ambiente", n: "Ambiente de sonido", d: "Deja el volumen de cada programa como lo guardaste. Una tecla para jugar, otra para charlar…", s: "Ambiente", ic: "audio-lines", c: "#12A594", pc: true, ask: true, w: "volúmenes todos mezcla guardar jugar charlar música perfil" },
   { g: "Sonido", id: "system:output", n: "Elegir por dónde suena", d: "Cambia entre los altavoces, los cascos…", s: "Salida", ic: "headphones", c: "#4A5160", pc: true, w: "auriculares altavoces salida audio" },
   { g: "Ordenador", id: "app", n: "Abrir una aplicación", d: "Se abre al instante en el ordenador.", s: "Aplicación", ic: "rocket", c: "#F76B15", ask: true, pc: true, w: "programa juego" },
   { g: "Ordenador", id: "url", n: "Abrir una página web", d: "En el navegador del ordenador.", s: "Web", ic: "globe", c: "#0091FF", ask: true, pc: true, w: "enlace internet" },
@@ -601,7 +614,7 @@ const ACTS = [
   { g: "Panel", id: "chat", n: "Chat de Twitch", d: "Se abre en la pantalla del móvil, solo para leerlo.", s: "Chat", ic: "message-square", c: "#8E4EC6", ask: true, main: true, w: "mensajes" },
 ];
 const ACT = new Map(ACTS.map(x => [x.id, x]));
-const actId = a => !a ? "" : a.type === "obs" ? "obs:" + a.request : a.type === "media" ? "media:" + a.key : a.type === "system" ? "system:" + (a.op || "mic") : a.type === "twitch" ? "twitch:" + a.op
+const actId = a => !a ? "" : a.type === "obs" ? "obs:" + a.request : a.type === "media" ? "media:" + a.key : a.type === "system" ? "system:" + (a.op || "mic") : a.type === "twitch" ? "twitch:" + a.op : a.type === "rutina" ? "rutina:" + a.op
   : a.type === "sound" ? (a.stop ? "sound:stop" : "sound") : a.type === "timer" ? "timer:" + (a.mode || "countdown") : a.type === "page" ? (a.to === "back" ? "page:back" : "page") : a.type;
 const CHAT_MODES = { emote_mode: "Solo emotes", follower_mode: "Solo seguidores", subscriber_mode: "Solo suscriptores", slow_mode: "Modo lento" };
 const actOf = a => ACT.get(actId(a));
@@ -609,6 +622,8 @@ const actOf = a => ACT.get(actId(a));
 const isMixer = a => !!a && (a.type === "volume" || (a.type === "obs" && a.request === "VolumeSlider"));
 // Nombres que ha puesto el editor (también los de antes): al cambiar lo que hace la tecla, cambian solos. Los tuyos, nunca.
 const AUTO = new Set(["", ...ACTS.map(x => x.s), ...Object.values(CHAT_MODES), "Programa", "Temporizador", "Ordenador", "Pausar grab.", "Reproducir / pausar"]);
+// Acciones recién elegidas que se rellenan solas al abrirse: la escena, por su nombre; los volúmenes, los de ahora. Una vez.
+const fresh = new WeakSet(), born = a => (fresh.add(a), a);
 // La acción recién elegida, todavía sin rellenar.
 function newAction(id) {
   const [type, what] = id.split(":"), it = ACT.get(id);
@@ -616,6 +631,8 @@ function newAction(id) {
   if (type === "media") return { type, key: what };
   if (type === "system") return { type, op: what };
   if (type === "twitch") return { type, op: what, ...{ ad: { seconds: 60, confirm: true }, title: { title: "" }, poll: { title: "", choices: ["", ""], seconds: 120 }, prediction: { title: "", choices: ["", ""], seconds: 120 }, say: { text: "" }, mode: { mode: "" } }[what] };
+  if (type === "ambiente") return born({ type });
+  if (type === "rutina") return born({ type, op: what, ...{ empezar: { mic: "off", confirm: true }, terminar: { mic: "off", wait: 10, confirm: true } }[what] });
   if (type === "sound") return what ? { type, stop: true } : { type, file: "" };
   if (type === "timer") return { type, mode: what, seconds: 300, id: newId() };
   if (type === "page") { const other = cfg.pages.findIndex((p, i) => !p.folder && i !== page); return { type, to: what ? "back" : (other < 0 ? firstMain() : other) + 1 }; }
@@ -634,6 +651,7 @@ function missing(a) {
     poll: !say(a.title) ? "Falta la pregunta" : two ? "" : "Faltan las respuestas", prediction: !say(a.title) ? "Falta la pregunta" : two ? "" : "Faltan los resultados" }[a.op] || ""; }
   return { app: a.app ? "" : "Falta elegir la aplicación", volume: a.app ? "" : "Falta elegir el programa", url: a.url ? "" : "Falta la dirección", hotkey: a.keys ? "" : "Falta la combinación", text: a.text ? "" : "Falta el texto",
     command: a.command ? "" : "Falta el nombre", chat: a.channel ? "" : "Falta el canal", multi: (a.actions || []).length ? "" : "Faltan los pasos",
+    ambiente: (a.vols || []).some(v => !v.no) ? "" : "Falta guardar los volúmenes",
     alterna: !(a.actions || []).length ? "Falta qué hace el primer toque" : !(a.otras || []).length ? "Falta qué hace el segundo toque" : "" }[a.type] || "";
 }
 
@@ -720,12 +738,15 @@ function tidy(o, { text = [], num = [], obj = [] }) {
 }
 function tidyAction(a, second) {
   if (!isObj(a) || (second && a.type === "folder")) return false; // una carpeta solo puede ser lo principal de la tecla
-  tidy(a, { text: ["type", "keys", "mac", "text", "key", "request", "hotkey", "id", "app", "name", "url", "path", "file", "channel", "op", "mode", "obs_text", "obs_antes", "title", "game"],
-    num: ["page", "step", "seconds", "ms", "delay_ms", "volume"], obj: ["data", "en", "doble", "mantener", "fin"] });
+  tidy(a, { text: ["type", "keys", "mac", "text", "key", "request", "hotkey", "id", "app", "name", "url", "path", "file", "channel", "op", "mode", "obs_text", "obs_antes", "title", "game", "scene", "mic", "mic_name", "para"],
+    num: ["page", "step", "seconds", "ms", "delay_ms", "volume", "wait"], obj: ["data", "en", "doble", "mantener", "fin"] });
   if (a.to !== "back") tidy(a, { num: ["to"] });
   if (a.data) tidy(a.data, { text: ["inputName", "sceneName", "sourceName", "filterName"] });
   for (const s of Object.keys(a.en || {})) if (isObj(a.en[s])) tidy(a.en[s], { text: ["app", "name"] }); else delete a.en[s];
   for (const n of ["doble", "mantener", "fin"]) if (a[n] && !tidyAction(a[n], true)) delete a[n];
+  // Los programas de un ambiente o de una rutina.
+  for (const n of ["vols", "apps"]) if (n in a) a[n] = Array.isArray(a[n]) ? a[n].filter(v => isObj(v) && v.app && typeof v.app === "string") : [];
+  for (const v of a.vols || []) { tidy(v, { text: ["name"], num: ["vol"], obj: ["directo"] }); if (v.directo) tidy(v.directo, { num: ["vol"] }); for (const x of [v, v.directo]) if (x && !("vol" in x)) x.vol = 1; }
   if ("choices" in a) a.choices = Array.isArray(a.choices) ? a.choices.filter(x => typeof x === "string").slice(0, 10) : [];
   for (const n of ["actions", "otras"]) if (n in a) a[n] = Array.isArray(a[n]) ? a[n].filter(x => tidyAction(x, true)) : [];
   return true;
@@ -992,7 +1013,7 @@ async function status() {
     if (s.build) { if (build && s.build !== build) pendingReload = true; build = s.build; }
     if (pendingReload && calm() && !isOpen()) { location.reload(); return; }
     // SDM Escritorio (app opcional del ordenador) u OBS: al conectarse o desconectarse se redibuja lo abierto.
-    const ag = s.agent || {}, other = agentOn !== !!ag.connected || (agentOn && (ag.os !== agentInfo.os || ag.volumen !== agentInfo.volumen || ag.volumenes !== agentInfo.volumenes || ag.descargar !== agentInfo.descargar || ag.directo !== agentInfo.directo || ag.niveles !== agentInfo.niveles || ag.iconos !== agentInfo.iconos));
+    const ag = s.agent || {}, other = agentOn !== !!ag.connected || (agentOn && (ag.os !== agentInfo.os || ag.volumen !== agentInfo.volumen || ag.volumenes !== agentInfo.volumenes || ag.descargar !== agentInfo.descargar || ag.directo !== agentInfo.directo || ag.niveles !== agentInfo.niveles || ag.ambientes !== agentInfo.ambientes || ag.iconos !== agentInfo.iconos));
     if (other) { pcApps = pcVols = dirAll = null; worn.clear(); } // quizá es otro ordenador: tiene otras aplicaciones
     if (other || obsOn !== !!s.net || obsLive !== !!s.obs) stale = true;
     // Mientras el móvil pide el código, que un estado de antes no lo dé por no pedido.
@@ -1801,7 +1822,7 @@ function editStep(k, st, logic) {
 }
 // Se edita una copia y «sync» la pasa al paso: con el mismo objeto, al vaciarlo se perdería la acción.
 function stepOf(parent, st, logic) {
-  const proxy = { pos: parent.pos, label: "", icon: "", action: JSON.parse(JSON.stringify(st)) };
+  const proxy = { pos: parent.pos, label: "", icon: "", action: JSON.parse(JSON.stringify(st)) }; if (fresh.delete(st)) fresh.add(proxy.action);
   return { parent, proxy, st, logic, sync: () => { Object.keys(st).forEach(x => delete st[x]); Object.assign(st, proxy.action); } };
 }
 function upd(fn, tag) {
@@ -1823,7 +1844,7 @@ function typed(fn, tag) {
   if (mac) mac.replaceChildren(...caps(macKeys(k.action)));
 }
 const SHOWS_ONLY = ["cpu", "mem", "temp"]; // teclas del ordenador que solo enseñan algo
-const TESTS = ["volume", "obs", "media", "hotkey", "text", "url", "app", "system", "sound", "multi", "alterna", "command", "twitch"];
+const TESTS = ["volume", "ambiente", "rutina", "obs", "media", "hotkey", "text", "url", "app", "system", "sound", "multi", "alterna", "command", "twitch"];
 // La tecla que se edita, encendida, con su nombre. Se queda donde está mientras cambia todo lo demás.
 function drawRail() {
   const k = editing, rail = $("#rail");
@@ -1844,7 +1865,7 @@ function drawRail() {
   el.style.width = w * z + "px"; el.style.height = hh * z + "px";
   st.replaceChildren(el); fitText(st);
   if (name !== document.activeElement && name.value !== label) name.value = label;
-  $("#tryBtn").disabled = !a || !TESTS.includes(a.type) || SHOWS_ONLY.includes(a.op) || a.op === "clear" || (a.type === "alterna" ? !a[side ? "otras" : "actions"].length : !!missing(a));
+  $("#tryBtn").disabled = !a || !TESTS.includes(a.type) || SHOWS_ONLY.includes(a.op) || ["clear", "empezar", "terminar"].includes(a.op) || (a.type === "alterna" ? !a[side ? "otras" : "actions"].length : !!missing(a));
 }
 function removeKey() {
   const k = editing; if (!k) return;
@@ -1933,7 +1954,7 @@ function whatView(k) {
   const top = hasLogic(a) ? gestures(k) : a.type === "alterna" ? turns(k) : null;
   if (!gesture) return [top, nowCard(a, () => ask("Cambiar lo que hace", { now: actId(a), pick: it => { trail.pop(); give(k, it); }, none: () => { trail.pop(); give(k, null); } })), actionDetail(k)];
   const g = gesture;
-  if (!a[g]) return [top, ...chooser({ allow: inGesture, pick: it => upd(() => { a[g] = newAction(it.id); }) })];
+  if (!a[g]) return [top, ...chooser({ allow: inGesture, pick: it => { upd(() => { a[g] = newAction(it.id); }); $("#sheetBody").scrollTop = 0; } })];
   const p = editingStep.proxy;
   return [top, nowCard(p.action, () => ask("Cambiar lo que hace", { now: actId(p.action), allow: inGesture, pick: it => { trail.pop(); give(p, it); } }),
     () => { editingStep = null; upd(() => { delete a[g]; }); }), actionDetail(p)];
@@ -1943,7 +1964,7 @@ function gestures(k) {
   const a = k.action;
   return h("div", { class: "gest", role: "tablist", "aria-label": "Cómo se toca" }, [["", "Un toque"], ["doble", "Doble toque"], ...(a.type === "timer" ? [] : [["mantener", "Mantener"]])].map(([g, n]) =>
     h("button", { class: gesture === g ? "sel" : "", role: "tab", "aria-selected": String(gesture === g), onclick: () => { if (gesture === g) return; gesture = g; editingStep = null; findText = ""; drawKeySheet(); } },
-      h("b", {}, n), h("small", {}, g && !a[g] ? "Nada" : describeAction(g ? a[g] : a)))));
+      h("b", {}, n), h("small", {}, g && !a[g] ? (g === "mantener" && a.type === "ambiente" ? "Guardar" : "Nada") : describeAction(g ? a[g] : a)))));
 }
 // Una tecla que alterna: qué hace y cómo se ve en cada toque.
 function turns(k) {
@@ -2049,10 +2070,11 @@ function give(k, it) {
     // Un mezclador se maneja mejor alto: si debajo hay sitio, ocupa dos huecos.
     if (isMixer(k.action) && (k.w || 1) === 1 && (k.h || 1) === 1 && Math.floor(k.pos / cols()) + 2 <= rows() && !hitKeys(k.pos, 1, 2, k).length) k.h = 2;
     if (it.id === "folder") { cfg.pages.push({ name: k.label || "Carpeta", folder: true, keys: [] }); k.action.page = cfg.pages.length; }
-    if (!kept) if (k.image ? was && k.svg === was.ic || k.svg === PROG : !k.icon || EMOJI2ICON[k.icon]) { delete k.svg; delete k.image; k.icon = ""; if (!it.own) setIcon(k, it.ic, tag); }
+    if (!kept) if (k.image ? was && k.svg === was.ic || k.svg === PROG || k.svg === (moodOf(old) || {}).ic : !k.icon || EMOJI2ICON[k.icon]) { delete k.svg; delete k.image; k.icon = ""; if (!it.own) setIcon(k, it.ic, tag); }
     else retint(k, tag);
     if (it.id === "alterna") { k.otra = lookOnly(k); Object.assign(k.otra, { color: "#F76B15", text_color: textColorFor("#F76B15") }); if (ICONS[k.svg] || (!k.image && !k.icon)) { delete k.otra.image; k.otra.icon = ""; setIcon(k.otra, k.svg || it.ic, tag); } }
   }, tag);
+  if (editing) $("#sheetBody").scrollTop = 0; // lo que hay que decir se lee desde arriba, aunque en la lista se estuviera más abajo
   if (inside) toast(`La carpeta tenía ${inside} tecla${inside === 1 ? "" : "s"} dentro`, ["Deshacer", undo]);
 }
 // Pone a la tecla el nombre de lo elegido (la escena, la aplicación…) si el que tiene no es tuyo.
@@ -2061,7 +2083,7 @@ function nameIt(k, name, before) { if (name && (AUTO.has(k.label || "") || k.lab
 // El nombre que le ha puesto el editor a la tecla por lo que hace: el de su escena, su programa, su sonido…
 function ownName(a) {
   if (!a) return;
-  const d = a.data || {}, n = a.type === "app" || a.type === "volume" ? a.name : a.type === "page" ? (cfg.pages[a.to - 1] || {}).name : a.type === "sound" ? a.file && soundName(a.file).slice(0, 20)
+  const d = a.data || {}, n = a.type === "app" || a.type === "volume" ? a.name : a.type === "ambiente" ? a.para : a.type === "page" ? (cfg.pages[a.to - 1] || {}).name : a.type === "sound" ? a.file && soundName(a.file).slice(0, 20)
     : a.type === "hotkey" ? (COMMON.find(c => c[1] === a.keys) || [])[0] : d.filterName || d.sourceName || d.sceneName || d.inputName;
   return n && shortName(n);
 }
@@ -2422,6 +2444,103 @@ function volsParts(p) {
     : agentInfo.os === "linux" ? "En Ubuntu, no: habría que grabar lo que suena y saldría el icono del micrófono. Ahí solo se apagan los que están en pausa." : "Para verlo, actualiza SDM Escritorio en el ordenador.";
   return [h("h3", {}, "Programas que salen"), box, toggle("Las barras se mueven con el sonido", moves, cfg.niveles !== false, on => change(() => { if (on) delete cfg.niveles; else cfg.niveles = false; })), wherePart(p, v => { change(() => setWhere(cfg.pages[page], v)); redrawPage(); }), volsNeed(agentInfo.volumenes)].filter(Boolean);
 }
+// ---------- Ambientes de sonido: cómo deja cada programa la tecla. Es la misma lista que puede poner «Empezar directo».
+const MOODS = [{ n: "Jugar", ic: "gamepad-2", c: "#3E63DD" }, { n: "Charlar", ic: "message-circle", c: "#D6409F" }, { n: "Solo música", ic: "music", c: "#30A46C" }];
+const moodOf = a => MOODS.find(x => x.n === (a || {}).para);
+const moodsOk = () => agentOn && agentInfo.ambientes;
+// Guarda en la acción los volúmenes que hay ahora en el ordenador. Los programas cerrados y los que no se tocan se quedan como estaban (Ambientes.kt).
+async function moodNow(k, tag) {
+  const a = k.action, es = editingStep, r = await api("POST", "/api/ambiente", { vols: a.vols || [] }).catch(() => ({ error: "el móvil no responde" }));
+  if (k.action !== a) return; // mientras tanto, la tecla ha pasado a ser otra cosa
+  if (r.error || !r.vols) return toast("No se han podido leer los volúmenes: " + (r.error || "el móvil no responde"));
+  if (!r.vols.length) return tag ? null : toast("Ahora no hay ningún programa con sonido abierto en el ordenador");
+  upd(() => { k.action.vols = r.vols; }, tag); if (es) es.sync(); // si es un paso y ya se ha vuelto atrás
+  if (!tag) toast("Guardados los volúmenes de ahora", ["Deshacer", undo]);
+}
+function moodRows(k) {
+  return h("div", { class: "vols" }, (k.action.vols || []).map((v, i) => {
+    // En el Mac, un programa puede salir en el directo con su propio volumen: si iban a la par, van a la par.
+    const d = v.directo, pair = d && Math.abs(d.vol - v.vol) < .005 && !d.muted === !v.muted, pct = x => Math.round(x * 100) + " %";
+    const put = (fn, tag) => { typed(() => { fn(v); if (pair) { d.vol = v.vol; if (v.muted) d.muted = true; else delete d.muted; } }, tag); show(); };
+    const el = h("div", { class: "vol" }), sub = h("small", {}), num = h("span", { class: "val num" });
+    const bar = h("input", { type: "range", class: "slide", min: 0, max: 100, value: Math.round(v.vol * 100), "aria-label": "Volumen de " + v.name, oninput: e => put(v => { v.vol = +e.target.value / 100; delete v.muted; }, "vol" + i) });
+    const mute = h("button", { class: "tool", onclick: () => put(v => { if (v.muted) delete v.muted; else v.muted = true; }) });
+    const show = () => {
+      el.classList.toggle("no", !!v.no); el.classList.toggle("mute", !!v.muted); bar.style.setProperty("--v", Math.min(v.vol, 1) * 100 + "%"); num.textContent = v.muted ? "Mudo" : pct(v.vol);
+      mute.replaceChildren(icon(v.muted ? "volume-x" : "volume-2")); mute.title = v.muted ? "Que se oiga" : "Silenciarlo"; mute.setAttribute("aria-label", mute.title + ": " + v.name);
+      sub.textContent = v.no ? "No se toca" : d && !pair ? "En el directo: " + (d.muted ? "mudo" : pct(d.vol)) : "";
+    };
+    el.append(appPic({ id: v.app, name: v.name }, true), h("div", { class: "who" }, h("span", {}, v.name || v.app), sub), bar, num, mute,
+      h("input", { type: "checkbox", class: "toggle", checked: !v.no, "aria-label": "Cambiar " + v.name, onchange: e => put(v => { if (e.target.checked) delete v.no; else v.no = true; }) }));
+    show(); return el;
+  }));
+}
+const moodSave = k => h("div", { class: "btns" }, button("Guardar como están ahora", () => moodNow(k), { ic: "save", cls: "btn" + ((k.action.vols || []).length ? "" : " primary"), off: !moodsOk() }));
+// Para qué es: le pone nombre, icono y color, menos lo que hayas puesto tú.
+function moodFor(k, x) {
+  const was = moodOf(k.action) || {}, it = actOf(k.action), tag = "para" + ++gives;
+  upd(() => {
+    nameIt(k, x.n, was.n); k.action.para = x.n;
+    if ([it.c, was.c, k.tono, BLANK].includes(k.color || BLANK)) { k.color = k.tono = x.c; k.text_color = textColorFor(x.c); }
+  }, tag);
+  if (k.image ? [it.ic, was.ic].includes(k.svg) : !k.icon || EMOJI2ICON[k.icon]) setIcon(k, x.ic, tag); else retint(k, tag);
+}
+function moodDetail(k, a) {
+  if (moodsOk() && fresh.delete(a)) moodNow(k, "da" + gives);
+  const l = a.vols || [];
+  return h("div", {}, editingStep ? null : h("div", {}, h("h3", {}, "¿Para qué es?"), chips(MOODS, x => x.n === a.para, x => { if (x.n !== a.para) moodFor(k, x); })),
+    h("h3", {}, "Cómo deja cada programa"), moodRows(k),
+    note(!l.length ? "Pon el juego, la música y lo demás como te guste y guárdalo." : "Los que apagues, la tecla no los toca. Un programa cerrado recibe su volumen al abrirlo."), moodSave(k),
+    editingStep ? null : note(a.mantener ? "Un toque en el panel los pone así." : "En el panel, un toque los pone así. Para guardar otros, déjalos como quieras y mantén la tecla pulsada."), volsNeed(agentInfo.ambientes));
+}
+// ---------- Rutinas del directo (Rutinas.kt)
+const ROUTINES = {
+  empezar: { t: "Escena de inicio", none: "La que esté puesta", re: /inicio|empez|empiez|comenz|comienz|pronto|intro|start|soon|espera/ },
+  vuelvo: { t: "Escena que pone", none: "Ninguna: solo silencio", re: /vuelv|volv|pausa|descans|brb|break|back|afk/ },
+  terminar: { t: "Escena final", none: "La que esté puesta", re: /\bfin\b|final|adios|despedid|gracias|outro|ending|\bend\b|termin|bye/ },
+};
+const sceneFor = (op, scenes) => scenes.find(n => ROUTINES[op].re.test(plain(n)));
+const MUSIC = /spotify|musica|\bmusic\b|itunes|tidal|deezer|soundcloud|vlc/;
+const routineSets = (k, n, v) => upd(() => { if (v === undefined) delete k.action[n]; else k.action[n] = v; });
+// Recién creada: la escena que se llame parecido y, para terminar, los programas de música que haya.
+async function routineNow(k, tag) {
+  const a = k.action, es = editingStep, [o, v] = await Promise.all([loadObs(), a.op === "terminar" && volsOk() ? loadPc("volumes") : { volumes: [] }]);
+  const at = o.ok && a.scene === undefined && sceneFor(a.op, o.scenes), apps = a.op === "terminar" && !a.apps && v.ok ? v.volumes.filter(x => MUSIC.test(plain(x.name))).map(x => ({ app: x.id, name: x.name })) : [];
+  if (k.action !== a || !at && !apps.length) return;
+  upd(() => { if (at) k.action.scene = at; if (apps.length) k.action.apps = apps; }, tag); if (es) es.sync();
+}
+function micPart(k, a) {
+  const now = a.mic || "off", box = h("div", {}), fill = res => {
+    const l = res && res.ok ? res.mics : [], cur = a.mic_name || l[0], gone = !!a.mic_name && !!l.length && !l.includes(cur); if (l.length < 2 && !gone) return box.replaceChildren();
+    box.replaceChildren(h("h3", {}, "Cuál abre"), chips([...(gone ? [{ n: cur, gone }] : []), ...l.map(n => ({ n }))], x => x.n === cur && !x.gone, x => { if (!x.gone && x.n !== cur) routineSets(k, "mic_name", x.n); }), gone ? warn(`En tu OBS ya no hay ningún micro que se llame «${cur}». Elige otro.`) : "");
+  };
+  if (now === "on" && obsOn) freshObs(box, fill);
+  return h("div", {}, h("h3", {}, "El micro"), chips([{ n: "Silenciado", v: "off", ic: "mic-off" }, ...(a.op === "empezar" ? [{ n: "Abierto", v: "on", ic: "mic" }] : []), { n: "Como esté", v: "igual" }], x => x.v === now, x => { if (x.v !== now) upd(() => { k.action.mic = x.v; if (x.v !== "on") delete k.action.mic_name; }); }),
+    now !== "off" ? null : note(a.op === "empezar" ? "Ábrelo cuando empieces a hablar. En esa escena, el panel no te avisará de que está cerrado." : "Cuando se haya cortado, vuelve a quedar como estaba."), box);
+}
+// Los programas que bajan poco a poco antes de cortar.
+function fadePart(k) {
+  const box = h("div", {}), mine = () => k.action.apps || [];
+  const fill = () => {
+    const l = pcVols && pcVols.ok ? pcVols.volumes : [], all = [...mine().map(m => ({ id: m.app, name: m.name || m.app })), ...l.filter(o => !mine().some(m => m.app === o.id))].sort((a, b) => a.name.localeCompare(b.name));
+    box.replaceChildren(...all.map(o => progRow(o, null, mine().some(m => m.app === o.id), on => upd(() => { k.action.apps = [...mine().filter(m => m.app !== o.id), ...(on ? [{ app: o.id, name: o.name }] : [])]; }))),
+      note(!agentOn ? "Con SDM Escritorio conectado, aquí eliges qué programas bajan." : all.length ? "¿No está el tuyo? Ponlo a sonar un momento y saldrá aquí. Al cortar, vuelven a su volumen." : volsOk() && !pcVols ? "Mirando qué programas suenan…" : "Ahora no hay ningún programa con sonido abierto. Pon la música y saldrá aquí."),
+      agentOn && agentInfo.os === "mac" && mine().length ? note(["Para que también baje en el directo, tiene que estar en «Programas en el directo». ", h("button", { style: "font-weight:650;text-decoration:underline", onclick: () => openSettings("obs") }, "Mirarlo")]) : "");
+  };
+  fill(); if (volsOk()) watchVols(box, fill);
+  return h("div", {}, h("h3", {}, "Baja poco a poco antes de cortar"), box);
+}
+function routineDetail(k, a) {
+  if (obsOn && fresh.delete(a)) routineNow(k, "da" + gives);
+  const R = ROUTINES[a.op]; if (!R) return null; const op = a.op, wait = a.wait === undefined ? 10 : a.wait;
+  return h("div", {}, scenePick(R.t, a.scene || "", v => { k.action.scene = v; }, R.none),
+    op === "vuelvo" ? note("Mientras no estás, la tecla cuenta el tiempo que llevas fuera. Al volver abre solo los micros que estaban abiertos.") : micPart(k, a),
+    op === "empezar" ? h("div", {}, h("h3", {}, "Los programas del ordenador"), toggle("Poner sus volúmenes", moodsOk() || a.vols ? "La música, el juego… como los guardes aquí." : "Con SDM Escritorio al día y conectado.", !!a.vols, on => {
+      const tag = "vols" + ++gives; upd(() => { if (on) k.action.vols = []; else delete k.action.vols; }, tag); if (on) moodNow(k, tag); }, !moodsOk() && !a.vols), a.vols ? moodRows(k) : null, a.vols ? moodSave(k) : null) : null,
+    op === "terminar" ? h("div", {}, h("h3", {}, "Esperar antes de cortar"), chips([["Nada", 0], ["10 s", 10], ["30 s", 30], ["1 min", 60], ["2 min", 120]].map(([n, v]) => ({ n, v })), x => x.v === wait, x => { if (x.v !== wait) routineSets(k, "wait", x.v); }),
+      note("Para despedirte con la escena final puesta. La tecla enseña cuánto falta: si la tocas, sigues en directo y todo vuelve a como estaba."), fadePart(k)) : null,
+    op === "vuelvo" || editingStep ? null : h("div", { style: "margin-top:14px" }, toggle("Pedir confirmación", "Hay que mantenerla pulsada un momento: evita tocarla sin querer.", !!a.confirm, on => routineSets(k, "confirm", on || undefined))));
+}
 let appAll = null; // al elegir otra: { a: acción, all: en todos los ordenadores o solo en este }
 // Abrir una aplicación. La tecla guarda el identificador del ordenador donde se creó. En otro, SDM Escritorio busca
 // la misma aplicación; si no está, se puede elegir otra solo para este sistema (se guarda en «en»).
@@ -2484,6 +2603,7 @@ const describeAction = a => {
   if (a.type === "sound" && !a.stop) return a.file ? `Sonido «${soundName(a.file)}»` : it.n;
   if (a.type === "app") return a.name ? "Abrir " + a.name : it.n;
   if (a.type === "volume") return a.name ? `Volumen de «${a.name}»` : it.n;
+  if (a.type === "ambiente") return a.para ? `Ambiente «${a.para}»` : it.n;
   if (a.type === "url") return a.url ? "Abrir " + a.url.replace(/^https?:\/\//, "") : it.n;
   if (a.type === "system" && a.op === "folder") return a.path ? "Abrir " + a.path : it.n;
   if (a.type === "page" && a.to !== "back") return `Ir a «${(cfg.pages[a.to - 1] || {}).name || "Página " + a.to}»`;
@@ -2496,7 +2616,7 @@ const soundName = f => f.split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
 // ---------- OBS
 async function loadObs() {
   const r = await api("GET", "/api/obs").catch(() => ({ error: "OBS no responde" }));
-  obsCache = r.error ? { ok: false, error: r.error } : { ok: true, scenes: r.scenes, inputs: r.inputs, texts: r.texts || [], filters: r.filters || {} };
+  obsCache = r.error ? { ok: false, error: r.error } : { ok: true, scenes: r.scenes, inputs: r.inputs, texts: r.texts || [], filters: r.filters || {}, mics: r.mics || [] };
   return obsCache;
 }
 // Dibuja una lista con lo que ya se sabía de OBS y, si al volver a leerlo ha cambiado, otra vez. Si está igual no se toca:
@@ -2539,9 +2659,9 @@ function filterDetail(k, a) {
 // Una escena de tu OBS, o ninguna.
 function scenePick(title, cur, set, none) {
   const box = h("div", {}), fill = res => {
-    const names = res && res.ok ? res.scenes : [], all = [...(cur && !names.includes(cur) ? [cur] : []), ...names];
-    box.replaceChildren(chips([{ n: none, v: "" }, ...all.map(n => ({ n, v: n }))], x => x.v === cur, x => { if (x.v !== cur) upd(() => set(x.v)); }),
-      ...(res && res.ok ? [] : [note(obsOn && !res ? "Leyendo tu OBS…" : "Con OBS conectado, aquí salen tus escenas.")]));
+    const names = res && res.ok ? res.scenes : [], gone = !!cur && !!res && res.ok && !names.includes(cur), all = [...(cur && !names.includes(cur) ? [cur] : []), ...names];
+    box.replaceChildren(chips([{ n: none, v: "" }, ...all.map(n => ({ n, v: n, gone: gone && n === cur }))], x => x.v === cur && !x.gone, x => { if (x.v !== cur) upd(() => set(x.v)); }),
+      ...(gone ? [warn(`En tu OBS ya no hay ninguna escena que se llame «${cur}». Elige otra o créala en OBS.`)] : []), ...(res && res.ok ? [] : [note(obsOn && !res ? "Leyendo tu OBS…" : "Con OBS conectado, aquí salen tus escenas.")]));
   };
   if (obsOn) freshObs(box, fill); else fill({ ok: false });
   return h("div", {}, h("h3", {}, title), box);
@@ -2579,23 +2699,45 @@ function obsDetail(k, a) {
       note(`El móvil habla con OBS por el cable. Si un día no puede, pulsa este atajo. Para que funcione, prepáralo una vez: en OBS, abre Ajustes → Atajos, busca ${OBS_WHERE[r] || "esta acción"}, haz clic en su casilla y toca aquí «Enviar».`),
       h("div", { class: "row" }, h("span", { class: "grow", id: "f-hk" }, caps(a.hotkey)), h("button", { class: "mini", onclick: () => testAction({ type: "hotkey", keys: a.hotkey }) }, "Enviar"))));
 }
+// Teclas ya hechas, cada una en el primer hueco donde cabe: { id, label, more: lo que lleva su acción, w: su ancho }, y el icono y el color si no son los suyos.
+async function madeKeys(list) {
+  const ks = [], busy = new Set(), C = cols(), n = C * rows();
+  for (const x of list) {
+    const it = ACT.get(x.id), w = x.w || 1, at = p => [...Array(w).keys()].map(i => p + i); let pos = 0;
+    while (pos < n && (pos % C + w > C || at(pos).some(p => busy.has(p)))) pos++;
+    if (pos >= n) continue;
+    at(pos).forEach(p => busy.add(p)); const c = x.c || it.c;
+    ks.push({ pos, ...(w > 1 ? { w } : {}), label: x.label, color: c, ...(c !== it.c ? { tono: c } : {}), text_color: textColorFor(c), svg: x.ic || it.ic, action: Object.assign(newAction(x.id), x.more) });
+  }
+  const pngs = await Promise.all(ks.map(k => iconPng(k.svg, k.text_color)));
+  ks.forEach((k, i) => { if (pngs[i]) k.image = pngs[i]; else delete k.svg; });
+  return ks;
+}
+const obsMics = r => { const l = r.inputs.filter(x => /mic|micro|voz|voice|wave|yeti|shure|rode|hyperx|elgato/i.test(x)); return (r.mics && r.mics.length ? r.mics : l.length ? l : r.inputs.slice(0, 1)).map(m => ({ id: "obs:ToggleInputMute", label: shortName(m), more: { data: { inputName: m } } })); };
+const obsScenes = r => r.scenes.map(s => ({ id: "obs:SetCurrentProgramScene", label: s, more: { data: { sceneName: s } } }));
 // Página lista con tu OBS: directo, grabar, micro y una tecla por escena, en un toque. Con «here», en la página que se ve, si está vacía.
 async function obsPage(here) {
   obsCache = null; toast("Leyendo tu OBS…");
   const r = await loadObs();
   if (!r.ok) { toast(r.error); return; }
-  const n = cols() * rows(), ks = [], used = [];
-  const add = (id, label, data) => { if (ks.length >= n) return; const it = ACT.get(id), k = { pos: ks.length, label, color: it.c, text_color: textColorFor(it.c), action: newAction(id) }; if (data) k.action.data = data; ks.push(k); used.push(it.ic); };
-  add("obs:ToggleStream", "Directo"); add("obs:ToggleRecord", "Grabar");
-  const mics = r.inputs.filter(x => /mic|micro|voz|voice|wave|yeti|shure|rode|hyperx|elgato/i.test(x));
-  for (const m of (mics.length ? mics : r.inputs.slice(0, 1)).slice(0, 2)) add("obs:ToggleInputMute", /^(mic|micro)\b/i.test(m) ? "Micro" : m, { inputName: m });
-  for (const s of r.scenes) add("obs:SetCurrentProgramScene", s, { sceneName: s });
-  add("obs:SaveScreenshot", "Captura"); add("sound:stop", "Parar sonidos");
-  const pngs = await Promise.all(ks.map((k, i) => iconPng(used[i], k.text_color)));
-  ks.forEach((k, i) => { if (pngs[i]) { k.image = pngs[i]; k.svg = used[i]; } });
+  const ks = await madeKeys([{ id: "obs:ToggleStream", label: "Directo" }, { id: "obs:ToggleRecord", label: "Grabar" }, ...obsMics(r).slice(0, 2), ...obsScenes(r), { id: "obs:SaveScreenshot", label: "Captura" }, { id: "sound:stop", label: "Parar sonidos" }]);
   change(() => { if (here === true && !keys().length) cfg.pages[page].keys = ks; else { cfg.pages.push({ name: "OBS", keys: ks }); page = cfg.pages.length - 1; } });
   ks.forEach(k => { if (k.action.type === "obs") ensureObsHotkey(k.action); });
   closeSheet(true); toast(`${ks.length} teclas listas para emitir`, ["Deshacer", undo]);
+}
+// Una página para los directos: empezar, ahora vuelvo y terminar; los tres ambientes de sonido y, en los huecos que queden, el micro y las escenas.
+async function livePage() {
+  const id = cfg.pages[page].id, w = Math.max(1, Math.floor(cols() / 3)); obsCache = null; toast("Preparando la página…");
+  const [r, v, l] = await Promise.all([loadObs(), moodsOk() ? api("POST", "/api/ambiente", {}).catch(() => ({})) : {}, volsOk() ? loadPc("volumes") : {}]);
+  if (!r.ok) return toast(r.error + ". Hace falta para elegir las escenas");
+  const vols = v.vols || [], apps = (l.volumes || []).filter(x => MUSIC.test(plain(x.name))).map(x => ({ app: x.id, name: x.name })), used = new Set();
+  const list = Object.keys(ROUTINES).map(op => { const at = sceneFor(op, r.scenes); used.add(at); return { id: "rutina:" + op, label: ACT.get("rutina:" + op).s, w, more: { ...(at ? { scene: at } : {}), ...(op === "terminar" && apps.length ? { apps } : {}) } }; });
+  if (rows() > 1 && moodsOk()) list.push(...MOODS.map(x => ({ id: "ambiente", label: x.n, ic: x.ic, c: x.c, w, more: { para: x.n, vols: clone(vols) } })));
+  const ks = await madeKeys([...list, ...obsMics(r).slice(0, 1), ...obsScenes({ scenes: r.scenes.filter(s => !used.has(s)) })]);
+  const p = cfg.pages.find(q => q.id === id); if (!p || p.keys.length) return; // mientras se preparaba, la página ha cambiado
+  change(() => { p.keys = ks; if (/^Página \d+$/.test(p.name || "")) p.name = cfg.pages.some(q => q.name === "Directo") ? "Rutinas" : "Directo"; });
+  ks.forEach(k => { if (k.action.type === "obs") ensureObsHotkey(k.action); });
+  closeSheet(true); toast(ks.some(k => k.action.type === "ambiente") ? "Lista. Pon los volúmenes a tu gusto y mantén pulsada «Jugar» para guardarlos ahí" : `${ks.length} teclas listas para tus directos`, ["Deshacer", undo]);
 }
 
 // ---------- Atajo: se graba pulsando las teclas (en el ordenador) o se monta tocando
@@ -2678,6 +2820,8 @@ function actionDetail(k) {
   if (a.type === "command") return field("Programa", text("f-cmd", { placeholder: system === "Darwin" ? "Spotify" : "spotify" }, v => { k.action.command = v; }, a.command),
     system === "Darwin" ? "El nombre de la app, como lo buscarías en Spotlight (⌘ Espacio)." : system === "Linux" ? "Lo que escribirías en el cuadro Alt+F2: spotify, firefox…" : "Lo que escribirías en Ejecutar (Win+R): notepad, calc, spotify:…");
   if (a.type === "volume") return volumeDetail(k, a);
+  if (a.type === "ambiente") return moodDetail(k, a);
+  if (a.type === "rutina") return routineDetail(k, a);
   if (a.type === "system") return h("div", {}, a.op === "folder" ? field("Carpeta", text("f-folder", { placeholder: agentInfo.os === "windows" ? "C:\\Users\\tu\\Vídeos" : agentInfo.os === "mac" ? "/Users/tu/Movies" : "/home/tu/Vídeos" }, v => { k.action.path = v; }, a.path), "La dirección completa de la carpeta.") : a.op === "output" ? outputDetail(k, a) : PC_NOTES[a.op] ? note(PC_NOTES[a.op]) : null, a.op === "lock" || agentOn ? null : pcNeeded());
   if (a.type === "page") return a.to === "back" ? null : h("div", {}, h("h3", {}, "A qué página"), chips(cfg.pages.map((p, i) => ({ n: p.name || `Página ${i + 1}`, i })).filter(x => !isFolderPage(x.i)), x => x.i === a.to - 1,
     x => upd(() => { const was = (cfg.pages[k.action.to - 1] || {}).name; k.action.to = x.i + 1; if (!editingStep) nameIt(k, x.n, was); })));
@@ -2838,7 +2982,7 @@ function pageParts() {
       const p = cfg.pages[page], key = p.folder && cfg.pages.flatMap(q => q.keys).find(k => folderOf(k) === p), name = e.target.value;
       if (key && (key.label || "Carpeta") === p.name) key.label = name;
       p.name = name; }, "pname") })),
-    ...(isVols(p) ? volsParts(p) : p.keys.length ? [] : [...(p.folder ? [] : [h("h3", {}, "Una página que se llena sola"), chips([{ n: "Volumen de cada programa", ic: "sliders-horizontal" }], () => false, volsPage)]), h("h3", {}, "Empezar con atajos ya puestos"), chips(READY, () => false, readyPage), note("Son los que traen estos programas. Si los has cambiado, edita la tecla.")]),
+    ...(isVols(p) ? volsParts(p) : p.keys.length ? [] : [...(p.folder ? [] : [h("h3", {}, "Una página para tus directos"), chips([{ n: "Empezar, ahora vuelvo y terminar", ic: "radio-tower" }], () => false, livePage), h("h3", {}, "Una página que se llena sola"), chips([{ n: "Volumen de cada programa", ic: "sliders-horizontal" }], () => false, volsPage)]), h("h3", {}, "Empezar con atajos ya puestos"), chips(READY, () => false, readyPage), note("Son los que traen estos programas. Si los has cambiado, edita la tecla.")]),
     ...(p.folder ? [] : profileParts(p)),
     !alone ? h("div", { class: "btns", style: "margin-top:24px" }, button(p.folder ? "Eliminar la carpeta" : "Eliminar la página", () => {
       const n = p.keys.length; change(() => removePage(page)); closeSheet(true); toast(`Se ha eliminado «${p.name}»${n ? ` con ${n} tecla${n === 1 ? "" : "s"}` : ""}`, ["Deshacer", undo]);

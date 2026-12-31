@@ -84,6 +84,11 @@ try:
     for i in range(1, 41): r = ask(t="volume", app=A, name="", vol=i / 40)
     check(r.get("ok") and now()[A]["vol"] == 1, "arrastrando deprisa, acaba donde se suelta el dedo", now()[A])
     ask(t="volume", app=A, name="", vol=0); check(now()[A]["vol"] == 0, "hasta el cero"); ask(t="volume", app=A, name="", vol=0.6)
+    # Un ambiente de sonido: varios de una vez, cada uno a lo suyo.
+    t = time.time(); r = ask(t="mood", apps=[{"app": A, "name": "Mi música", "vol": 0.3, "muted": True}, {"app": B, "name": "", "vol": 0.7}, {"app": "no-existe", "name": "Nadie", "vol": 0.1}, {"app": A, "vol": 0.9}]); ms = (time.time() - t) * 1000; l = now()
+    check("ambientes" in hello["can"] and (r.get("done"), r.get("missing")) == (2, ["Nadie"]) and abs(l[A]["vol"] - 0.3) < 0.011 and l[A]["muted"] and abs(l[B]["vol"] - 0.7) < 0.011 and not l[B]["muted"], "un ambiente deja a cada uno como se guardó, y dice cuál falta", (r, l)); check(ms < 300, "de una vez (ms)", round(ms))
+    ask(t="mood", apps=[{"app": A, "vol": 0.6}, {"app": B, "vol": before["vol"]}]); l = now(); check(abs(l[A]["vol"] - 0.6) < 0.011 and not l[A]["muted"] and l[B]["vol"] == before["vol"], "y otro, de vuelta", l)
+    r = ask(t="mood", apps=[{"app": "no-existe", "name": "Nadie", "vol": 0.1}]); check("ninguno de esos programas" in r.get("error", ""), "si no hay ninguno, lo dice", r)
     # Cuánto suena cada uno, para que se muevan las barras. El tono está a 2000 de 32768: en la escala de 1 a 100, un 25.
     if SYS == "windows":
         check("niveles" in hello["can"] and not levels, "los niveles no los manda si no se los piden", levels[:2]); send(t="levels", on=True); lv = lambda: levels[-1]["l"] if levels else {}; near = lambda *p: until(lambda: all(abs(lv().get(x, 0) - 25) <= 3 for x in p), 5)
@@ -121,6 +126,9 @@ try:
     r = ask(t="volume", app=Q, name="", vol=0.4); check(r.get("ok") and until(lambda: abs(every()[Q]["vol"] - 0.4) < 0.011, 3), "y se le puede dejar el volumen puesto", (r, every().get(Q)))
     sound(); check(until(lambda: Q in (x := every()) and not x[Q].get("idle") and abs(now()[Q]["vol"] - 0.4) < 0.011, 12), "al ponerse a sonar, suena a ese", (every().get(Q), pactl("list", "sink-inputs")[-900:] if SYS == "linux" else ""))
     [p.kill() for p in open_ if p is q or p.args[0].endswith("/spotify")]; t = time.time(); check(until(lambda: Q not in every(), 6), "al cerrarlo, se va solo (s)", round(time.time() - t, 1))
+    # A uno que se ha cerrado, un ambiente le deja el volumen puesto para cuando vuelva.
+    r = ask(t="mood", apps=[{"app": Q, "name": "", "vol": 0.25}]); check(r.get("done") == 1 and r.get("missing") == [], "un ambiente cuenta también con el que está cerrado", r); again = play("spotify" if SYS == "linux" else "juego")
+    check(until(lambda: Q in (x := now()) and not x[Q].get("idle") and abs(x[Q]["vol"] - 0.25) < 0.011, 12), "y al abrirlo, suena a ese", now().get(Q)); again.kill(); until(lambda: Q not in every(), 6)
     if SYS == "linux": m_.kill()
     # Uno que SDM no tiene apuntado (suena muy poco): cerrado y abierto otra vez, se ve como lo tiene guardado el sistema y no al 100 %.
     if SYS == "windows" or "pipewire" in sys.argv:

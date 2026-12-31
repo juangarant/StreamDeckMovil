@@ -27,6 +27,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         fun obs(): JSONObject
         /** Los programas que salen en el directo por su cuenta: {"action":"add"|"remove"|"off"|…}, y contesta cómo queda. */
         fun directo(m: JSONObject): JSONObject = JSONObject()
+        /** Los volúmenes de ahora, para un ambiente que tiene guardados estos: {"vols":[…]}, y contesta igual. */
+        fun mood(m: JSONObject): JSONObject = JSONObject()
         fun setCounter(id: String, value: Int)
         /** Se ha subido un sonido nuevo. */
         fun soundsChanged() {}
@@ -186,6 +188,8 @@ class EditorServer(private val ctx: Context, private val api: Api) {
             }
             method == "POST" && path == "/api/directo" ->
                 reply(sock, 200, (try { api.directo(JSONObject(String(body, Charsets.UTF_8).ifBlank { "{}" })) } catch (e: Exception) { JSONObject().put("error", e.message ?: "OBS no responde") }).toString().toByteArray())
+            method == "POST" && path == "/api/ambiente" ->
+                reply(sock, 200, (try { api.mood(JSONObject(String(body, Charsets.UTF_8).ifBlank { "{}" })) } catch (e: Exception) { JSONObject().put("error", e.message ?: "SDM Escritorio no responde") }).toString().toByteArray())
             method == "POST" && path == "/api/counter" -> {
                 val o = JSONObject(String(body, Charsets.UTF_8))
                 api.setCounter(o.optString("id"), o.optInt("value", 0))
@@ -247,6 +251,16 @@ class EditorServer(private val ctx: Context, private val api: Api) {
         val time = System.currentTimeMillis(); val n = if (now in time until (1L shl 52)) now + 1 else time // siempre otro
         val err = api.saveConfig(o.put("saved", n))
         if (err == null) 200 to JSONObject().put("ok", true).put("saved", n) else 400 to JSONObject().put("error", err)
+    }
+
+    /**
+     * Un cambio hecho desde el propio panel. Lleva su número, como los del editor: si hay uno abierto, se entera. [edit] devuelve si
+     * hay algo que guardar. Devuelve un error o null.
+     */
+    fun change(edit: (JSONObject) -> Boolean): String? = synchronized(saving) {
+        val o = JSONObject(api.config())
+        if (!edit(o)) return "la tecla ha cambiado: vuelve a intentarlo"
+        try { save(null, o).second.optString("error").ifEmpty { null } } catch (e: Exception) { e.message ?: "no se ha podido guardar" }
     }
 
     /** Otro sonido distinto con el mismo nombre («audio.mp3») no sustituye al que ya usa otra tecla: pasa a ser «audio (2).mp3». */

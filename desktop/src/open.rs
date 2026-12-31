@@ -37,6 +37,8 @@ struct Memory {
     changed: Option<Instant>,
     /// Cuándo ha sonado cada uno por última vez.
     heard: HashMap<String, Instant>,
+    /// Hay alguno abierto al que cambiarle el volumen en cuanto suene.
+    due: bool,
 }
 
 static MEMORY: Mutex<Option<Memory>> = Mutex::new(None);
@@ -84,6 +86,7 @@ pub fn add(apps: &mut Vec<App>, now: impl Fn(&str, &str, &str) -> Option<(f32, b
 
 fn join(apps: &mut Vec<App>, open: Vec<Open>, m: &mut Memory, now: impl Fn(&str, &str, &str) -> Option<(f32, bool)>) {
     m.fresh.retain(|id, _| apps.iter().any(|a| a.id == *id));
+    m.due = open.iter().any(|o| m.apps.get(&o.id).is_some_and(|n| n.3) && !apps.iter().any(|a| a.id == o.id));
     for a in apps.iter_mut() {
         a.open = open.iter().any(|o| o.id == a.id);
         if never(&a.id) {
@@ -124,6 +127,16 @@ fn join(apps: &mut Vec<App>, open: Vec<Open>, m: &mut Memory, now: impl Fn(&str,
     }
 }
 
+/// Uno que ha sonado aquí alguna vez, aunque ahora esté cerrado.
+pub fn noted(id: &str, name: &str) -> Option<App> {
+    memory(|m| find(m, id, name))?
+}
+
+fn find(m: &Memory, id: &str, name: &str) -> Option<App> {
+    let all: Vec<App> = m.apps.iter().map(|(id, n)| App { id: id.clone(), name: n.0.clone(), vol: n.1, muted: n.2, origin: None, open: false, idle: true, quiet: false, kept: String::new() }).collect();
+    crate::mixer::pick(&all, id, name).cloned()
+}
+
 /// Cambiar uno que no suena: se le pone en cuanto empiece. (En Mac lo hace mixer_mac.rs.)
 #[cfg(not(target_os = "macos"))]
 pub fn want(a: &App, vol: f32, muted: bool) {
@@ -131,6 +144,7 @@ pub fn want(a: &App, vol: f32, muted: bool) {
         let kept = m.apps.get(&a.id).map(|n| n.4.clone()).unwrap_or_default();
         m.apps.insert(a.id.clone(), (a.name.clone(), vol, muted, true, kept));
         m.changed.get_or_insert_with(Instant::now);
+        m.due |= a.open;
     });
 }
 
@@ -140,9 +154,10 @@ pub fn wanted(id: &str) -> Option<(f32, bool)> {
     memory(|m| m.apps.get(id).filter(|n| n.3).map(|n| (n.1, n.2)))?
 }
 
-/// ¿Hay alguno esperando? Entonces se mira más a menudo, para que no se le oiga empezar a su volumen de antes.
+/// ¿Hay alguno esperando? Entonces se mira más a menudo, para que no se le oiga empezar a su volumen de antes. Los cerrados
+/// no cuentan hasta que se abren: podrían ser días.
 pub fn waiting() -> bool {
-    memory(|m| m.apps.values().any(|n| n.3)).unwrap_or(false)
+    memory(|m| m.due).unwrap_or(false)
 }
 
 // ---------------------------------------------------------------- Windows
@@ -344,6 +359,20 @@ mod tests {
         m.heard.insert("juego".into(), Instant::now());
         m.apps.insert("spotify".into(), ("spotify".into(), 0.2, true, true, String::new()));
         assert_eq!(see(&mut m, Some((0.7, false))), [("juego".into(), 0.4, true), ("spotify".into(), 0.2, true)]);
+    }
+
+    #[test]
+    fn los_cerrados() {
+        let mut m = Memory { apps: read(br#"{"chrome":["Google Chrome",0.4,true,true],"juego":["Mi juego",0.4,false,false]}"#), ..Memory::default() };
+        // Uno guardado en otro ordenador, con otro nombre, es el mismo.
+        assert_eq!(find(&m, "com.google.chrome", "Google Chrome").map(|a| (a.id, a.idle, a.open)), Some(("chrome".into(), true, false)));
+        assert!(find(&m, "juego", "").is_some() && find(&m, "spotify", "Spotify").is_none());
+        // Cerrado, no hay que estar mirando; al abrirse, sí, hasta que suene.
+        let mut see = |apps: &mut Vec<App>, o: Vec<Open>| {
+            join(apps, o, &mut m, |_, _, _| None);
+            m.due
+        };
+        assert!(!see(&mut vec![], vec![open("juego")]) && see(&mut vec![], vec![open("chrome")]) && !see(&mut vec![app("chrome", 0.4)], vec![open("chrome")]));
     }
 
     #[test]

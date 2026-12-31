@@ -6,6 +6,7 @@ Se comprueba lo que oye quien está en el ordenador y lo que sale en el directo,
 import sys, wave, struct, math, re
 from pathlib import Path
 from obs_web import Web, level, near
+from rutinas import rutinas
 V = Path(__file__).with_name("volumen_mac.py").resolve(); CLASES = Path(sys.argv[2]).resolve(); __file__ = str(V)
 exec(V.read_text().split('permit("kTCCServiceMicrophone"')[0])  # lo mismo que allí: los tonos, el oído y los permisos
 exec("def heard" + V.read_text().split("\ndef heard")[1].split("\nsrv = ")[0].split("\ndef every20ms")[0])
@@ -38,7 +39,7 @@ replies = queue.Queue()
 def reading():
     for l in phone.stdout: replies.put(json.loads(l[2:])) if l.startswith("R ") else print("  · móvil:", l.strip()[:300], flush=True)
 threading.Thread(target=reading, daemon=True).start()
-def do(t, a={}, **m): phone.stdin.write(json.dumps({"t": t, "a": a, **m}) + "\n"); phone.stdin.flush(); return replies.get(timeout=40)
+def do(t, a={}, **m): phone.stdin.write(json.dumps({"t": t, "a": a, **m}) + "\n"); phone.stdin.flush(); return replies.get(timeout=70)
 def key(id, name, where=""): return {"type": "volume", "app": id, "name": name, **({"donde": where} if where else {})}
 def pid(id): return next((x.split()[-1] for x in do("ver")["sources"] if x.startswith(id)), None)
 IN = {A: "🔊 Musica (SDM)", B: "🔊 Juego (SDM)"}; KA = key(A, "Musica")
@@ -53,7 +54,8 @@ try:
     r = do("slide", KA, p=0.5); check(sounds(0.25, 1), "un solo gesto lo baja en el ordenador", (r, heard())); airs(0.25, 1, "y en el directo, lo mismo")
     do("slide", key(A, "Musica", "yo"), p=0.8); check(sounds(0.64, 1), "la tecla de «lo que oyes tú» cambia lo que se oye", heard()); airs(0.25, 1, "y el directo se queda como estaba")
     do("slide", key(A, "Musica", "directo"), p=0.7); check(sounds(0.64, 1), "la de «el directo» no cambia lo que se oye", heard()); airs(0.49, 1, "y sí lo que se emite")
-    do("tap", KA); check(sounds(0, 1), "un toque lo silencia", heard()); airs(0, 1, "también en el directo"); do("tap", KA); do("slide", KA, p=0.5); check(sounds(0.25, 1), "y vuelve", heard())
+    g = do("guardar"); do("tap", KA); check(sounds(0, 1), "un toque lo silencia", heard()); airs(0, 1, "también en el directo")
+    r = do("tap", {"type": "ambiente", "vols": g["vols"]}); check(sounds(0.64, 1), "un ambiente lo deja como se guardó", (r, heard(), g)); airs(0.49, 1, "y en el directo, a su otro volumen"); do("slide", KA, p=0.5); check(sounds(0.25, 1), "y vuelve", heard())
 
     # Escenas: una nueva, y una con otra dentro. En todas se tiene que oír, y una sola vez.
     w.ask("CreateScene", sceneName="Nueva"); time.sleep(3); w.ask("CreateScene", sceneName="Con otra dentro"); w.ask("CreateSceneItem", sceneName="Con otra dentro", sourceName="Nueva"); time.sleep(3)
@@ -70,6 +72,12 @@ try:
 
     # OBS se cierra y se vuelve a abrir, con uno de los programas cerrado.
     sh("pkill", "-f", "tono 1000"); time.sleep(1); sh("osascript", "-e", 'quit app "OBS"'); until(lambda: sh("pgrep", "-x", "OBS").returncode, 10) or sh("pkill", "-x", "OBS"); time.sleep(2); w = obs(); time.sleep(4); juego(); check(until(lambda: w.gets(IN[A]) > 0.9 and w.gets(IN[B]) > 0.9, 40), "al volver a abrir OBS, siguen los dos", (w.gets(IN[A]), w.gets(IN[B]), do("ver"))); airs(0.25, 1, "a su volumen")
+
+    # Las rutinas, emitiendo a este mismo Mac. Este OBS no trae micro: se le pone uno.
+    import imageio_ffmpeg; FF = imageio_ffmpeg.get_ffmpeg_exe(); w.ask("CreateInput", sceneName=first, inputName="Micro", inputKind="coreaudio_input_capture", inputSettings={"device_id": "default"}, sceneItemEnabled=True); w.ask("SetInputMute", inputName="Micro", inputMuted=True)
+    w.ask("SetVideoSettings", baseWidth=1280, baseHeight=720, outputWidth=640, outputHeight=360, fpsNumerator=30, fpsDenominator=1); w.ask("SetStreamServiceSettings", streamServiceType="rtmp_custom", streamServiceSettings={"server": "rtmp://127.0.0.1:1935/live", "key": "clave", "use_auth": False})
+    def flv(): p = subprocess.Popen([FF, "-y", "-v", "error", "-f", "flv", "-listen", "1", "-i", "rtmp://127.0.0.1:1935/live/clave", "-c", "copy", str(tmp / "directo.flv")], stdin=subprocess.DEVNULL); return p, tmp / "directo.flv"
+    rutinas(w, do, check, until, "Micro", A, flv, FF); w.ask("RemoveInput", inputName="Micro"); check(sounds(0.25, 1), "y todo se oye como antes", heard())
 
     # Un navegador, que suena desde otro proceso.
     [sh("pkill", "-f", n) for n in ("tono 440", "tono 1000")]; (tmp / "tono.html").write_text("<script>const c = new AudioContext(), o = c.createOscillator(), g = c.createGain(); o.frequency.value = 440; g.gain.value = 0.2; o.connect(g).connect(c.destination); o.start()</script>"); web_ = subprocess.Popen([sys.executable, "-m", "http.server", "4446", "-b", "127.0.0.1", "-d", str(tmp)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -38,7 +38,8 @@ class Local(private val ctx: Context) {
         private val DELICATE = setOf("ToggleStream", "StopStream", "ToggleRecord", "StopRecord")
 
         /**
-         * Qué más hace la tecla: 1 = doble toque, 2 = mantener pulsado (el temporizador, siempre: así se reinicia).
+         * Qué más hace la tecla: 1 = doble toque, 2 = mantener pulsado (siempre en el temporizador, que así se reinicia, y en
+         * los ambientes, que así guardan los volúmenes de ahora).
          * Las que ya se mantienen (hablar, confirmar…) no pueden. Igual que en el editor (hasLogic).
          */
         fun logic(a: JSONObject?): Int {
@@ -46,7 +47,7 @@ class Local(private val ctx: Context) {
             if (a.optBoolean("hold") || a.optBoolean("ptt") || a.optBoolean("confirm")) return 0
             if (a.optString("type") == "obs" && (a.optString("request") in DELICATE || a.optString("request") == "VolumeSlider")) return 0
             return (if (a.optJSONObject("doble") != null) 1 else 0) or
-                (if (a.optJSONObject("mantener") != null || a.optString("type") == "timer") 2 else 0)
+                (if (a.optJSONObject("mantener") != null || a.optString("type") in setOf("timer", "ambiente")) 2 else 0)
         }
 
         /** Las de OBS que salen bien sin que se note en la tecla: el panel les pone un «✓». Las demás ya lo enseñan (grabar, silenciar, un clip…). */
@@ -78,10 +79,10 @@ class Local(private val ctx: Context) {
     private fun laneOf(a: JSONObject): java.util.concurrent.Executor = when (a.optString("type")) {
         "obs" -> obs
         "sound" -> sounds
-        "app", "url", "volume" -> computer
+        "app", "url", "volume", "ambiente" -> computer
         "twitch" -> twitch
         "system" -> if (a.optString("op") == "lock") keyboard else computer
-        "multi", "alterna" -> multi
+        "multi", "alterna", "rutina" -> multi
         else -> keyboard
     }
     private val countersFile = File(ctx.filesDir, "contadores.json")
@@ -223,7 +224,7 @@ class Local(private val ctx: Context) {
         "text" -> "texto (${a.optString("text").length} caracteres)"
         "alterna" -> "alternar: " + listOf("actions", "otras").joinToString(" / ") { n -> a.optJSONArray(n)?.let { l -> (0 until l.length()).joinToString(", ") { i -> l.optJSONObject(i)?.let(::describe).orEmpty() } }.orEmpty() }
         "multi" -> a.optJSONArray("actions")?.let { l -> "varias: " + (0 until l.length()).joinToString(", ") { i -> l.optJSONObject(i)?.let(::describe).orEmpty() } }.orEmpty()
-        else -> JSONObject(a.toString()).apply { for (k in listOf("doble", "mantener")) optJSONObject(k)?.let { put(k, describe(it)) } }.toString()
+        else -> JSONObject(a.toString()).apply { optJSONArray("vols")?.let { put("vols", it.length()) }; for (k in listOf("doble", "mantener")) optJSONObject(k)?.let { put(k, describe(it)) } }.toString()
     }
 
     /** "auto" (o sin elegir) = lo que se ha detectado al enchufar. */
@@ -307,6 +308,8 @@ class Local(private val ctx: Context) {
             "url" -> if (a.optString("url").isBlank()) throw IllegalStateException("esta tecla no tiene dirección: escríbela en el editor")
                 else AgentLink.must(JSONObject().put("t", "url").put("url", a.optString("url")))
             "volume" -> { if (a.optString("app").isEmpty()) throw IllegalStateException("esta tecla no tiene programa: elígelo en el editor"); Directo.toggle(cfg, a) }
+            "ambiente" -> { Ambientes.apply(cfg, a.optJSONArray("vols")); Ambientes.last = keyId }
+            "rutina" -> Rutinas.run(cfg, a)
             "command" -> throw IllegalStateException("esta tecla es antigua: cámbiala por «Aplicación» en el editor")
             "system" -> when (a.optString("op")) {
                 "mic" -> AgentLink.must(JSONObject().put("t", "mic"))
@@ -401,6 +404,7 @@ class Local(private val ctx: Context) {
         val out = HashMap<String, KeyState>(Obs.states)
         val now = SystemClock.elapsedRealtime()
         for ((id, t) in Obs.timers) out[id] = KeyState(true, t.label(now), null)
+        val moods = LinkedHashMap<String, JSONObject>()
         val hhmm = hhmmFmt.apply { timeZone = java.util.TimeZone.getDefault() }.format(Date()) // la zona, por si se cambia en Ajustes
         deck.pages.forEachIndexed { pi, p ->
             for (k in p.keys) {
@@ -410,6 +414,8 @@ class Local(private val ctx: Context) {
                     "counter" -> out[id] = KeyState(false, null, counter(idOf(a, id)).toString())
                     "alterna" -> if (counter(idOf(a, id)) == 1) out[id] = KeyState(true, null, null, alt = true)
                     "volume" -> (if (a.optString("donde") == "directo") Directo.state(a) else PcData.volume(a))?.let { out[id] = if (p.volumes) it.copy(label = null, icon = "${Math.round(it.vol * 100)} %") else it }
+                    "ambiente" -> moods[id] = a
+                    "rutina" -> Rutinas.state(a, now)?.let { out[id] = it }
                     "clock" -> out[id] = KeyState(false, null, hhmm)
                     "twitch" -> Twitch.state(a)?.let { out[id] = it }
                     "system" -> PcData.opOf(a)?.let { PcData.state(it) }?.let { out[id] = it }
@@ -426,6 +432,7 @@ class Local(private val ctx: Context) {
                 }
             }
         }
+        if (moods.isNotEmpty()) for (id in Ambientes.lit(moods)) out[id] = KeyState(true, null, null)
         return out
     }
 }

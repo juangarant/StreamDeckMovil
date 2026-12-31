@@ -38,13 +38,17 @@ object PcData {
         return out
     }
 
-    /** Los programas que tienen una tecla de volumen. */
+    /** Los programas que tienen una tecla de volumen, y los de los ambientes: hay que saber cómo están. */
     fun programs(cfg: JSONObject): List<Pair<String, String>> {
         val out = LinkedHashSet<Pair<String, String>>()
         val pages = cfg.optJSONArray("pages") ?: return emptyList()
         for (i in 0 until pages.length()) {
             val keys = pages.optJSONObject(i)?.optJSONArray("keys") ?: continue
-            for (j in 0 until keys.length()) keys.optJSONObject(j)?.optJSONObject("action")?.takeIf { it.optString("type") == "volume" && it.optString("app").isNotEmpty() }?.let { out.add(program(it)) }
+            for (j in 0 until keys.length()) { val a = keys.optJSONObject(j)?.optJSONObject("action") ?: continue
+                when (a.optString("type")) {
+                    "volume" -> if (a.optString("app").isNotEmpty()) out.add(program(a))
+                    "ambiente" -> for (v in Ambientes.programs(a.optJSONArray("vols"))) out.add(program(v))
+                } }
         }
         return out.toList()
     }

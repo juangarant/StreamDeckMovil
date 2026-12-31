@@ -640,14 +640,19 @@ pub fn streams() -> Result<Vec<Stream<Handle>>, String> {
 }
 
 pub fn set_volume(id: &String, v: f32) -> Result<(), String> {
-    change(id, |l| l.vol = v.min(1.0))
+    change(&[id], |l| l.entry(id.clone()).or_insert(Level::FULL).vol = v.min(1.0))
 }
 
 pub fn set_mute(id: &String, on: bool) -> Result<(), String> {
-    change(id, |l| l.muted = on)
+    change(&[id], |l| l.entry(id.clone()).or_insert(Level::FULL).muted = on)
 }
 
-fn change(id: &str, f: impl FnOnce(&mut Level)) -> Result<(), String> {
+/// Varios a la vez: su nombre, su volumen y si están silenciados.
+pub fn put(all: &[(String, f32, bool)]) -> Result<(), String> {
+    change(&all.iter().map(|a| &a.0).collect::<Vec<_>>(), |l| l.extend(all.iter().map(|(id, v, muted)| (id.clone(), Level { vol: v.min(1.0), muted: *muted }))))
+}
+
+fn change(ids: &[&String], f: impl FnOnce(&mut HashMap<String, Level>)) -> Result<(), String> {
     match permit() {
         Permit::Yes => {}
         _ if old_app() => return Err(OLD_APP.into()),
@@ -666,17 +671,14 @@ fn change(id: &str, f: impl FnOnce(&mut Level)) -> Result<(), String> {
     ready();
     let mut g = STATE.lock().map_err(|_| "el volumen está ocupado")?;
     let s = g.as_mut().ok_or("el volumen no está en marcha")?;
-    let l = s.levels.entry(id.to_string()).or_insert(Level::FULL);
-    f(l);
-    if *l == Level::FULL {
-        s.levels.remove(id);
-    }
+    f(&mut s.levels);
+    s.levels.retain(|_, l| *l != Level::FULL);
     s.turn += 1;
     let mine = s.turn;
     CHANGED.notify_all();
     // Se espera a que esté hecho: si no se puede, hay que decirlo.
     let (g, _) = CHANGED.wait_timeout_while(g, Duration::from_millis(500), |g| g.as_ref().is_some_and(|s| s.done < mine)).map_err(|_| "el volumen está ocupado")?;
-    match g.as_ref().and_then(|s| s.failed.get(id)) {
+    match g.as_ref().and_then(|s| ids.iter().find_map(|id| s.failed.get(*id))) {
         Some((_, e)) => Err(e.clone()),
         None => Ok(()),
     }

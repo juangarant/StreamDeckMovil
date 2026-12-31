@@ -86,6 +86,11 @@ try:
         m.volume(A, 1); r = m.mute(A); check(r.get("muted") is False and sounds(1, 1), "y de vuelta, entero", (r, heard())); time.sleep(3); check(sounds(1, 1), "también cuando SDM se aparta", heard())
         m.volume(B, 0); m.volume(A, 0.5); check(sounds(0.25, 0), "los dos a la vez", heard()); check(m.shows(45, 45), "los niveles son los de antes de bajarlos", m.lv); m.levels(False); c = cpu(); check(c < 3, "casi sin gastar procesador", f"{c} %")
         sh("pkill", "-f", "tono 440"); check(sounds(0, 0), "se cierra uno", heard()); musica(); check(sounds(0.25, 0, 10), "y al volver a abrirlo, sigue bajo", heard())
+        # Un ambiente de sonido: varios de una vez, también uno que está cerrado.
+        def mood(*l): return m.ask(t="mood", apps=[{"app": a, "name": "", "vol": v, "muted": x} for a, v, x in l])
+        t = time.time(); r = mood((A, 0.8, False), (B, 0.5, False), ("org.nadie", 0.1, False)); check("ambientes" in m.hello["can"] and (r.get("done"), r.get("missing")) == (2, ["org.nadie"]) and sounds(0.64, 0.25), "un ambiente deja a cada uno como se guardó, y dice cuál falta", (r, heard())); print("  · en", round(time.time() - t, 2), "s")
+        r = mood((A, 0.8, True), (B, 1, False)); check(r.get("ok") and sounds(0, 1), "otro silencia a uno y deja el otro entero", (r, heard())); r = mood(("org.nadie", 0.5, False)); check("ninguno de esos programas" in r.get("error", ""), "si no hay ninguno, lo dice", r)
+        sh("pkill", "-f", "tono 440"); until(lambda: A not in m.now(), 5); r = mood((A, 0.5, False), (B, 0, False)); check(r.get("done") == 2 and sounds(0, 0), "y cuenta con el que está cerrado", (r, heard())); musica(); check(sounds(0.25, 0, 10), "que al abrirse suena a ese volumen", heard())
 
         pause(); check(sounds(0, 0), "en pausa", heard()); time.sleep(1); t = pause(); check(sounds(0.25, 0), "sigue tras una pausa corta", heard()); p = loudest(t); check(p < 0.35, "sin oírse de golpe", p)
         m.volume(B, 1); pause(); time.sleep(7); check(m.now().get(A, {}).get("vol") == 0.5, "en pausa, sigue en la lista"); check(not awake(), "y el Mac se puede dormir", awake()); c = cpu(); check(c < 1, "sin gastar nada", f"{c} %")

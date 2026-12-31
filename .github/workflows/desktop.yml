@@ -257,6 +257,7 @@ jobs:
           path: clases
       - run: for i in 1 2 3; do brew install --cask blackhole-2ch obs && break; sleep 10; done; sudo killall coreaudiod
       - run: |
+          python3 -m pip install --break-system-packages --only-binary :all: imageio-ffmpeg==0.6.0 # quien recibe el directo
           ditto -x -k SDM-mac.zip /Applications; for i in 1 2; do sudo ifconfig lo0 alias 192.168.77.$i; done
           python3 desktop/pruebas/directo_mac.py /Applications/SDM.app clases
 

@@ -317,7 +317,7 @@ fn handle(v: Value) {
                 }
             });
         }
-        "apps" | "open" | "url" | "folder" | "sound" | "mic" | "recent" | "outputs" | "output" | "volumes" | "volume" | "icon" | "backups" | "backup_read" => {
+        "apps" | "open" | "url" | "folder" | "sound" | "mic" | "recent" | "outputs" | "output" | "volumes" | "volume" | "mood" | "icon" | "backups" | "backup_read" => {
             std::thread::spawn(move || {
                 let body = match t.as_str() {
                     "apps" => crate::apps::list(v["keys"].as_array().map(Vec::as_slice).unwrap_or(&[])),
@@ -342,6 +342,13 @@ fn handle(v: Value) {
                     "volume" => {
                         let to = v["vol"].as_f64().map_or(crate::mixer::Change::Toggle, |x| crate::mixer::Change::Volume(x as f32));
                         crate::mixer::change(v["app"].as_str().unwrap_or(""), v["name"].as_str().unwrap_or(""), to).unwrap_or_else(|e| json!({ "error": e }))
+                    }
+                    // Varios a la vez, cada uno con su volumen y su silencio.
+                    "mood" => {
+                        let text = |a: &Value, k: &str| a[k].as_str().unwrap_or("").to_string();
+                        let one = |a: &Value| crate::mixer::Wish { id: text(a, "app"), name: text(a, "name"), vol: a["vol"].as_f64().unwrap_or(1.0) as f32, muted: a["muted"].as_bool().unwrap_or(false) };
+                        let all: Vec<_> = v["apps"].as_array().map(|l| l.iter().take(200).map(one).collect()).unwrap_or_default();
+                        crate::mixer::apply(&all).unwrap_or_else(|e| json!({ "error": e }))
                     }
                     "sound" => {
                         #[cfg(feature = "audio")]

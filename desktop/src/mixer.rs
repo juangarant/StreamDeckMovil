@@ -18,13 +18,13 @@ pub fn can() -> &'static [&'static str] {
     #[cfg(target_os = "macos")]
     return match (os::here(), os::old_app()) {
         (false, _) => &[],
-        (_, true) => &["volumen", "volumenes", "directo", "descargar"],
-        _ => &["volumen", "volumenes", "directo", "niveles"],
+        (_, true) => &["volumen", "volumenes", "directo", "ambientes", "descargar"],
+        _ => &["volumen", "volumenes", "directo", "ambientes", "niveles"],
     };
     #[cfg(windows)]
-    return &["volumen", "volumenes", "niveles"];
+    return &["volumen", "volumenes", "ambientes", "niveles"];
     #[cfg(target_os = "linux")]
-    &["volumen", "volumenes"]
+    &["volumen", "volumenes", "ambientes"]
 }
 
 /// Mide cuánto suena cada programa (levels.rs).
@@ -84,7 +84,7 @@ fn group(all: impl Iterator<Item = App>) -> Vec<App> {
 }
 
 /// Cuál de estos es el de la tecla: el mismo o, si se eligió en otro ordenador, el que le corresponde en este.
-fn pick<'a>(apps: &'a [App], id: &str, name: &str) -> Option<&'a App> {
+pub fn pick<'a>(apps: &'a [App], id: &str, name: &str) -> Option<&'a App> {
     let want = who(id, name);
     apps.iter().find(|a| !id.is_empty() && a.id.eq_ignore_ascii_case(id)).or_else(|| apps.iter().find(|a| same(&want, &who(&a.id, &a.name))))
 }
@@ -233,6 +233,67 @@ pub fn change(id: &str, name: &str, to: Change) -> Result<Value, String> {
     }
     crate::live::poke();
     Ok(json!({ "ok": true, "muted": muted }))
+}
+
+/// Cómo hay que dejar un programa.
+pub struct Wish {
+    pub id: String,
+    pub name: String,
+    pub vol: f32,
+    pub muted: bool,
+}
+
+/// Deja varios programas como se guardaron, de una vez: los ambientes de sonido. A los que no suenan, y a los cerrados que ya
+/// han sonado aquí alguna vez, se les pone en cuanto empiecen. `missing`: los que no se sabe cuáles son.
+pub fn apply(wishes: &[Wish]) -> Result<Value, String> {
+    let (apps, all) = look()?;
+    let mut missing = Vec::new();
+    let mut found: Vec<(App, f32, bool)> = Vec::new();
+    for w in wishes {
+        match pick(&apps, &w.id, &w.name).cloned().or_else(|| crate::open::noted(&w.id, &w.name)) {
+            Some(a) if found.iter().any(|f| f.0.id == a.id) => {} // guardado dos veces, de dos ordenadores: vale el primero
+            Some(a) => found.push((a, if w.vol.is_finite() { w.vol.clamp(0.0, 1.5) } else { 1.0 }, w.muted)),
+            None => missing.push(if w.name.is_empty() { &w.id } else { &w.name }),
+        }
+    }
+    if found.is_empty() {
+        return Err("ninguno de esos programas está abierto en el ordenador".into());
+    }
+    let wrong = put(&found, &all);
+    crate::live::poke();
+    match wrong {
+        Some(e) => Err(e),
+        None => Ok(json!({ "ok": true, "done": found.len(), "missing": missing })),
+    }
+}
+
+/// Se les cambia a todos, aunque alguno falle. Devuelve lo que ha fallado.
+#[cfg(target_os = "macos")]
+fn put(found: &[(App, f32, bool)], _: &[Stream<os::Handle>]) -> Option<String> {
+    os::put(&found.iter().map(|(a, vol, muted)| (a.id.clone(), *vol, *muted)).collect::<Vec<_>>()).err()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn put(found: &[(App, f32, bool)], all: &[Stream<os::Handle>]) -> Option<String> {
+    let mut wrong = None;
+    for (a, vol, muted) in found {
+        if a.idle {
+            crate::open::want(a, *vol, *muted);
+            continue;
+        }
+        let one = |s: &Stream<os::Handle>| {
+            let volume = || if (s.app.vol - vol).abs() > 0.004 { os::set_volume(&s.handle, *vol) } else { Ok(()) };
+            let mute = || if s.app.muted != *muted { os::set_mute(&s.handle, *muted) } else { Ok(()) };
+            // Que no se oiga un instante a otro volumen.
+            if *muted { mute().and_then(|_| volume()) } else { volume().and_then(|_| mute()) }
+        };
+        // Uno puede acabarse justo ahora (se cierra una pestaña): vale con que haya otro.
+        let did: Vec<_> = all.iter().filter(|s| s.app.id == a.id).map(one).collect();
+        if !did.iter().any(|r| r.is_ok()) {
+            wrong = did.into_iter().find_map(|r| r.err()).map(|e| format!("«{}»: {e}", a.name)).or(wrong);
+        }
+    }
+    wrong
 }
 
 // ---------------------------------------------------------------- Windows

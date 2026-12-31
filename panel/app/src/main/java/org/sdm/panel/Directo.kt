@@ -64,6 +64,15 @@ object Directo {
         note(s, face(s.state.vol, off))
     }
 
+    /** Lo deja así solo en el directo, si ahí sale por su cuenta: lo del ordenador ya se ha hecho aparte (Ambientes.kt). */
+    fun put(cfg: JSONObject, app: String, name: String, vol: Double, off: Boolean) {
+        val s = of(app, name) ?: return
+        val p = vol.coerceIn(0.0, 1.0)
+        if (Math.abs(s.state.vol - p) > 0.004) r(cfg, "SetInputVolume", named(s.input).put("inputVolumeMul", gain(p)))
+        if (s.state.off != off) r(cfg, "SetInputMute", named(s.input).put("inputMuted", off))
+        note(s, face(p.toFloat(), off))
+    }
+
     private fun face(vol: Float, off: Boolean) = KeyState(false, if (off) "Silenciado" else null, null, off = off, vol = vol)
     /** Se sabe ya, sin esperar a preguntárselo a OBS. */
     @Synchronized private fun note(s: Source, st: KeyState) {

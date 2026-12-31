@@ -1,7 +1,8 @@
 # OBS WebSocket v5 simulado (puerto 4455) y un mando para las pruebas (4456):  obs_falso.py <dirección>
-import asyncio,base64,hashlib,json,struct,sys
+import asyncio,base64,hashlib,json,struct,sys,time
 ADDR=sys.argv[1]
-S={"mute":False,"rec":False,"scene":"Otra","mute2":True,"vol":0.125,"textos":{"Rotulo":""},"live":False,"total":0,"perdidos":0,"kind":""}; 
+S={"mute":False,"rec":False,"scene":"Otra","mute2":True,"vol":0.125,"textos":{"Rotulo":""},"live":False,"total":0,"perdidos":0,"kind":"","transicion":0,"fin":0,"tarda":False}
+DIARIO=[] # lo que se le ha mandado hacer, en orden
 # Escenas con sus elementos y fuentes de audio, para los programas que salen en el directo (Directo.kt).
 X={"escenas":{"Otra":["Con chat","Pantalla"],"Juego":[],"Con chat":[],"Pausa":[]},"audios":{"Pantalla":{"kind":"screen_capture","set":{},"mute":False,"vol":1.0},"Cascos":{"kind":"sck_audio_capture","set":{"type":0},"mute":True,"vol":1.0}},"slot":None}
 for s,l in X["escenas"].items(): X["escenas"][s]=[{"sourceName":n,"sceneItemEnabled":True,"sceneItemId":i+1} for i,n in enumerate(l)]
@@ -80,8 +81,9 @@ async def client(r,w):
                 if x.get("authentication")!=AUTH: w.write(bytes([0x88,2])+struct.pack(">H",4009)); await w.drain(); return
                 if x.get("eventSubscriptions",0): me=(w,x["eventSubscriptions"]); subs.add(me)
                 await send(w,{"op":2,"d":{"negotiatedRpcVersion":1}}); continue
-            N+=1; q=x["requestType"]; a=x.get("requestData") or {}; ok=True; out={}
+            N+=1; q=x["requestType"]; a=x.get("requestData") or {}; ok=True; out={}; code=600
             two=a.get("inputName")=="Mic 2" # otro micrófono, que empieza silenciado
+            if q.startswith(("Set","Start","Stop","Toggle")) and "Settings" not in q and "PersistentData" not in q: DIARIO.append([round(time.time(),3),q,*[v for v in a.values()],*([time.time()>=S["fin"]] if q=="StartStream" else [])])
             w0=mundo(q,a)
             if w0 is not None: out=w0
             elif two and q=="GetInputMute": out={"inputMuted":S["mute2"]}
@@ -99,7 +101,12 @@ async def client(r,w):
                 out={"outputActive":bool(S["live"]),"outputDuration":1000,"outputSkippedFrames":S["perdidos"],"outputTotalFrames":S["total"],"outputBytes":S["total"]*12000}
             elif q=="GetInputVolume": out={"inputVolumeMul":S["vol"],"inputVolumeDb":0}
             elif q=="SetInputVolume": S["vol"]=a["inputVolumeMul"]
-            elif q=="SetCurrentProgramScene": S["scene"]=a["sceneName"]
+            elif q=="SetCurrentProgramScene" and a["sceneName"]=="Borrada": ok=False
+            elif q=="SetCurrentProgramScene": S["scene"]=a["sceneName"]; S["fin"]=time.time()+S["transicion"]
+            elif q=="GetCurrentSceneTransitionCursor": out={"transitionCursor":1.0 if time.time()>=S["fin"] else 0.4}
+            elif q=="StartStream" and not S["live"]: S["live"]="si"
+            elif q=="StopStream" and S["live"]: S["live"]="si" if S["tarda"] else False # «tarda»: dice que sí, pero sigue emitiendo
+            elif q in("StartStream","StopStream"): ok=False; code=500 if q=="StartStream" else 501
             elif q=="GetSpecialInputs": out={"desktop1":"Audio","desktop2":None,"mic1":"Mic","mic2":None,"mic3":None,"mic4":None}
             elif q=="GetInputList": out={"inputs":[{"inputName":"Mic","inputKind":"coreaudio_input_capture"},{"inputName":"Mic 2","inputKind":"coreaudio_input_capture"},{"inputName":"Audio","inputKind":"coreaudio_output_capture"}]+[{"inputName":n,"inputKind":"text_ft2_source_v2"} for n in S["textos"]]+[{"inputName":n,"inputKind":v["kind"]} for n,v in X["audios"].items()]}
             elif q=="GetInputKindList": out={"inputKinds":["image_source","text_ft2_source_v2"]}
@@ -108,7 +115,7 @@ async def client(r,w):
             else: ok=False
             if slow and q.startswith("Toggle"): slow=False; await asyncio.sleep(3.6)
             if hung: continue
-            await send(w,{"op":7,"d":{"requestType":q,"requestId":x["requestId"],"requestStatus":{"result":ok,"code":100 if ok else 600,"comment":"no"},"responseData":out}})
+            await send(w,{"op":7,"d":{"requestType":q,"requestId":x["requestId"],"requestStatus":{"result":ok,"code":100 if ok else code,"comment":"no"},"responseData":out}})
             if q=="ToggleInputMute": await event("InputMuteStateChanged",8,{"inputName":"Mic","inputMuted":S["mute"]})
     except Exception: pass
     finally:
@@ -126,6 +133,7 @@ async def ctl(r,w):
         elif l=="grabando": w.write(f"{S['rec']}\n".encode())
         elif l=="silenciado": w.write(f"{S['mute']}\n".encode())
         elif l.startswith("dime "): w.write((json.dumps(S[l[5:]],ensure_ascii=False)+"\n").encode())
+        elif l=="diario": w.write((json.dumps(DIARIO,ensure_ascii=False)+"\n").encode()); DIARIO.clear()
         elif l=="mundo": w.write((json.dumps(X,ensure_ascii=False)+"\n").encode())
         elif l.startswith("pon "): exec(l[4:]); await event("SceneItemCreated",128,{}); w.write(b"ok\n") # cambia algo a mano, como quien usa OBS
         elif l.startswith("directo "): S["live"]={"no":False}.get(l[8:],l[8:]); w.write(b"ok\n")

@@ -83,12 +83,14 @@ class MainActivity : Activity() {
         view.logicOf = { _, k -> Local.logic(k.action) }
         view.onLogic = { p, k, which ->
             val a = k.action
-            val act = when (which) {
+            val held = a?.optJSONObject("mantener")
+            // Mantener un ambiente guarda en él los volúmenes de ahora, si no se le ha puesto otra cosa.
+            if (which == "hold" && held == null && a?.optString("type") == "ambiente") askMood(p, k)
+            else when (which) {
                 "double" -> a?.optJSONObject("doble")
-                "hold" -> a?.optJSONObject("mantener") ?: if (a?.optString("type") == "timer") JSONObject().put("type", "timer_reset").put("id", a.optString("id")) else null
+                "hold" -> held ?: if (a?.optString("type") == "timer") JSONObject().put("type", "timer_reset").put("id", a.optString("id")) else null
                 else -> a
-            }
-            if (act != null) runAction(k, p, act)
+            }?.let { runAction(k, p, it) }
         }
         // Acciones delicadas: hay que mantener la tecla pulsada un momento (el anillo se llena).
         view.needsConfirm = { p, k ->
@@ -96,6 +98,8 @@ class MainActivity : Activity() {
             val on = view.states["$p:${k.pos}"]?.on == true
             when {
                 a == null -> false
+                // Mientras espera para cortar el directo, para seguir basta un toque.
+                a.optString("type") == "rutina" && a.optString("op") == "terminar" && Rutinas.cancellable -> false
                 a.optBoolean("confirm") -> true
                 a.optString("type") == "twitch" && a.optString("op") == "clear" -> true
                 a.optString("type") != "obs" -> false
@@ -108,6 +112,8 @@ class MainActivity : Activity() {
         }
         Obs.onStates = { main.post { refreshStates() } }
         Obs.onTrouble = ::say
+        Rutinas.onDone = { say(it, "bien") }
+        Rutinas.onChange = { main.post { refreshStates() } }
         watchUsb()
         main.postDelayed(ticker, 1000)
         main.postDelayed(fastTick, 250)
@@ -429,7 +435,7 @@ class MainActivity : Activity() {
                 .put("system", when (os) { "mac" -> "Darwin"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "" })
                 .put("detected", HostDetect.host)
                 .put("obs", Obs.connected).put("net", HidOut.netUp)
-                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("copias", AgentLink.knows("copias")).put("volumen", AgentLink.knows("volumen")).put("volumenes", AgentLink.knows("volumenes")).put("directo", AgentLink.knows("directo")).put("niveles", AgentLink.knows("niveles")).put("descargar", AgentLink.knows("descargar")).put("iconos", AgentLink.knows("iconos")).put("build", AgentLink.build))
+                .put("agent", JSONObject().put("connected", AgentLink.connected).put("os", AgentLink.os).put("version", AgentLink.version).put("copias", AgentLink.knows("copias")).put("volumen", AgentLink.knows("volumen")).put("volumenes", AgentLink.knows("volumenes")).put("ambientes", AgentLink.knows("ambientes")).put("directo", AgentLink.knows("directo")).put("niveles", AgentLink.knows("niveles")).put("descargar", AgentLink.knows("descargar")).put("iconos", AgentLink.knows("iconos")).put("build", AgentLink.build))
                 .put("twitch", Twitch.status())
                 .put("update", JSONObject().put("latest", SelfUpdate.latest).put("state", SelfUpdate.state))
                 .put("app_version", appVersion()).put("app_name", packageManager.getPackageInfo(packageName, 0).versionName ?: "")
@@ -456,6 +462,7 @@ class MainActivity : Activity() {
         }
         override fun twitch(json: JSONObject) { when (json.optString("action")) { "login" -> Twitch.login(json.optString("client")); "avisos" -> sampleArrivals(); "cancel" -> Twitch.cancel(); else -> Twitch.logout() } }
         override fun directo(m: JSONObject) = Directo.ask(cfg(), m)
+        override fun mood(m: JSONObject) = JSONObject().put("ok", true).put("vols", Ambientes.now(m.optJSONArray("vols")))
         override fun twitchAsk(q: String) = Twitch.ask(q)
         override fun soundsChanged() { AgentLink.sendSounds() }
         override fun setCounter(id: String, value: Int) { local.setCounter(id, value); main.post { refreshStates() } }
@@ -660,6 +667,36 @@ class MainActivity : Activity() {
         }
         Cartel(this, "¿Añadir «${a.name}» al directo?", "Está sonando en el ordenador, pero quien te ve no lo oye.")
             .no("Ahora no").no("Dejarlo fuera") { go("no") }.yes("Añadirlo") { go("add") }.show()
+    }
+
+    /** Mantener un ambiente: ¿guardar en él cómo están ahora los volúmenes? Enseña cuáles, que se sepa lo que se guarda. */
+    private fun askMood(p: Int, k: Key) {
+        val was = k.action ?: return
+        thread(isDaemon = true) {
+            val vols = try { Ambientes.now(was.optJSONArray("vols")) } catch (e: Exception) { return@thread say(e.message ?: "SDM Escritorio no responde") }
+            val l = Ambientes.programs(vols)
+            if (l.isEmpty()) return@thread say("ahora no hay ningún programa con sonido en el ordenador")
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                val name = k.label.ifBlank { "esta tecla" }
+                val c = Cartel(this, "¿Guardar los volúmenes de ahora?", "Al tocar «$name», los programas volverán a quedar así.")
+                for (v in l) { val off = v.optBoolean("muted"); val at = v.optDouble("vol", 1.0); c.row(v.optString("name"), if (off) "Silenciado" else "${Math.round(at * 100)} %", if (off) 0f else at.toFloat().coerceIn(0f, 1f)) }
+                c.no("Cancelar").yes("Guardar") { thread(isDaemon = true) { saveMood(p, k, was, vols) } }.show()
+            }
+        }
+    }
+
+    private fun saveMood(p: Int, k: Key, was: JSONObject, vols: org.json.JSONArray) {
+        val err = editor.change { o ->
+            val keys = o.optJSONArray("pages")?.optJSONObject(p)?.optJSONArray("keys")
+            val a = (0 until (keys?.length() ?: 0)).mapNotNull { keys!!.optJSONObject(it) }.firstOrNull { it.optInt("pos", -1) == k.pos }?.optJSONObject("action")
+            // Si el editor la ha cambiado mientras tanto, no se pisa.
+            (a != null && a.toString() == was.toString()).also { if (it) a!!.put("vols", vols) }
+        }
+        if (err != null) return say(err)
+        Ambientes.last = "$p:${k.pos}"
+        main.post { refreshStates() }
+        say("Guardado en «${k.label.ifBlank { "la tecla" }}»", "bien")
     }
 
     private fun showSong() { view.cover = PcData.cover; view.paused = PcData.song?.playing == false }

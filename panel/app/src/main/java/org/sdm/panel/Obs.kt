@@ -214,6 +214,7 @@ object Obs {
                 throw ObsError("la repetición estaba parada: ya está en marcha, y desde ahora esta tecla guarda lo último que ha pasado")
             }
             "ToggleStream", "ToggleRecord" -> return main.request(cfg, type, data, quick).also { if (it.optBoolean("outputActive")) starting[type] = SystemClock.elapsedRealtime() else starting.remove(type) }
+            "StartStream" -> return main.request(cfg, type, data, quick).also { starting["ToggleStream"] = SystemClock.elapsedRealtime() }
             "CreateText" -> return createText(cfg, data?.optString("inputName").orEmpty(), data?.optString("text").orEmpty())
             "StopSounds" -> {
                 AgentLink.send(JSONObject().put("t", "stop_sounds")) // también los que suenan por el ordenador
@@ -254,39 +255,69 @@ object Obs {
         onTrouble?.invoke((if (type == "ToggleStream") "el directo no ha empezado" else "la grabación no ha empezado") + ": mira qué dice OBS en el ordenador")
     }
 
-    // ---------------------------------------------------------------- emergencia
+    // ---------------------------------------------------------------- emergencia, y «Ahora vuelvo»
 
-    /** Lo que había al tocar «Emergencia»: qué micrófonos estaban abiertos y de qué escena se venía. null = no está puesta. */
-    private class Before(val scene: String, val to: String) { val mics = ArrayList<String>() }
+    /** Lo que había al cambiar de escena y cerrar los micrófonos: cuáles estaban abiertos ([mics]) y de qué escena se venía. */
+    class Before(val scene: String, val to: String) { val mics = ArrayList<String>(); val at = SystemClock.elapsedRealtime() }
+    /** La emergencia. null = no está puesta. */
     @Volatile private var before: Before? = null
     val panicking get() = before != null
+    /** «Ahora vuelvo» (Rutinas.kt). null = no está puesto. */
+    @Volatile var away: Before? = null
+        private set
+
+    /** Hace varias cosas en OBS aunque alguna no salga, y apunta cuáles no. */
+    private class Several(val cfg: JSONObject, val wrong: MutableList<String> = ArrayList()) {
+        fun r(type: String, d: JSONObject? = null) = main.request(cfg, type, d, false)
+        fun tryR(what: String, type: String, d: JSONObject) = try { r(type, d); true } catch (e: ObsError) { wrong.add(what); false }
+        fun end() { if (wrong.isNotEmpty()) throw ObsError("OBS no ha podido ${wrong.joinToString(", ")}") }
+        fun now() = r("GetCurrentProgramScene").optString("currentProgramSceneName")
+        /** Los micrófonos que están abiertos. */
+        fun open() = mics(main, cfg).filter { try { !r("GetInputMute", JSONObject().put("inputName", it)).optBoolean("inputMuted") } catch (_: ObsError) { false } }
+        fun mute(b: Before, open: List<String>) { for (m in open) if (tryR("silenciar «$m»", "SetInputMute", JSONObject().put("inputName", m).put("inputMuted", true))) b.mics.add(m) }
+        fun unmute(b: Before) { for (m in b.mics.toList()) { tryR("abrir «$m»", "SetInputMute", JSONObject().put("inputName", m).put("inputMuted", false)); b.mics.remove(m) } }
+        fun go(b: Before) { if (b.to.isNotEmpty() && b.to != b.scene) tryR("poner la escena «${b.to}»", "SetCurrentProgramScene", JSONObject().put("sceneName", b.to)) }
+        /** Vuelve a la escena de antes. Si mientras tanto se ha cambiado a mano, se queda esa. */
+        fun back(b: Before) { if (b.to.isNotEmpty() && now() == b.to) tryR("volver a «${b.scene}»", "SetCurrentProgramScene", JSONObject().put("sceneName", b.scene)) }
+    }
 
     /**
      * Botón de emergencia: cierra los micrófonos, para los sonidos y pone la escena elegida. Al tocarlo otra vez, lo deja como
      * estaba. Lo primero son los micrófonos, y nada impide lo siguiente: si algo falla, se hace el resto y se dice al final.
      */
     @Synchronized private fun panic(cfg: JSONObject, scene: String): JSONObject {
-        fun r(type: String, d: JSONObject? = null, quick: Boolean = false) = main.request(cfg, type, d, quick)
-        val wrong = ArrayList<String>()
-        fun tryR(what: String, type: String, d: JSONObject) = try { r(type, d); true } catch (e: ObsError) { wrong.add(what); false }
-        fun now() = r("GetCurrentProgramScene").optString("currentProgramSceneName")
-        val b = before
-        if (b != null) {
-            for (m in b.mics.toList()) { tryR("abrir «$m»", "SetInputMute", JSONObject().put("inputName", m).put("inputMuted", false)); b.mics.remove(m) }
-            // Si mientras tanto se ha cambiado de escena a mano, se queda esa.
-            if (b.to.isNotEmpty() && now() == b.to) tryR("volver a «${b.scene}»", "SetCurrentProgramScene", JSONObject().put("sceneName", b.scene))
-            before = null
-        } else {
+        val s = Several(cfg); val b = before
+        if (b != null) { s.unmute(b); s.back(b); before = null }
+        else {
             AgentLink.send(JSONObject().put("t", "stop_sounds")) // también sin OBS
-            val open = mics(main, cfg).filter { try { !r("GetInputMute", JSONObject().put("inputName", it)).optBoolean("inputMuted") } catch (_: ObsError) { false } }
-            val n = Before(now(), scene); before = n
-            for (m in open) if (tryR("silenciar «$m»", "SetInputMute", JSONObject().put("inputName", m).put("inputMuted", true))) n.mics.add(m)
+            val open = s.open(); val n = Before(s.now(), scene); before = n
+            s.mute(n, open)
             hush(main, cfg, false)
-            if (scene.isNotEmpty() && scene != n.scene) tryR("poner la escena «$scene»", "SetCurrentProgramScene", JSONObject().put("sceneName", scene))
+            s.go(n)
         }
-        if (wrong.isNotEmpty()) throw ObsError("OBS no ha podido ${wrong.joinToString(", ")}")
-        return JSONObject()
+        s.end(); return JSONObject()
     }
+
+    /** «Ahora vuelvo»: cierra los micrófonos y pone la escena; la siguiente vez, lo deja como estaba. Los sonidos siguen: suele quedarse la música. */
+    @Synchronized fun leave(cfg: JSONObject, scene: String) {
+        val s = Several(cfg); val b = away
+        if (b != null) { s.unmute(b); s.back(b); away = null }
+        else { val open = s.open(); val n = Before(s.now(), scene); away = n; s.mute(n, open); s.go(n) }
+        s.end()
+    }
+    /** Se olvida «Ahora vuelvo» y se abren los micrófonos que cerró. La escena se queda como está. */
+    @Synchronized fun returned(cfg: JSONObject) { val b = away ?: return; val s = Several(cfg); s.unmute(b); away = null; s.end() }
+
+    /** Lo mismo para «Terminar», que se queda con lo que había. [mics]: si cierra también los micrófonos. [wrong]: ahí apunta lo que no ha salido. */
+    @Synchronized fun goodbye(cfg: JSONObject, scene: String, mics: Boolean, wrong: MutableList<String>): Before {
+        val s = Several(cfg, wrong); val open = if (mics) s.open() else emptyList()
+        return Before(s.now(), scene).also { s.mute(it, open); s.go(it) }
+    }
+    /** Lo deja como estaba. [scene]: también la escena. */
+    @Synchronized fun undo(cfg: JSONObject, b: Before, scene: Boolean) { val s = Several(cfg); s.unmute(b); if (scene) s.back(b); s.end() }
+
+    /** Los micrófonos de OBS, para «Empezar». */
+    fun mics(cfg: JSONObject): Set<String> = mics(main, cfg)
 
     /** Los micrófonos de OBS: los de Ajustes → Audio y las fuentes que capturan una entrada de audio. */
     private fun mics(cl: Client, cfg: JSONObject): Set<String> {
@@ -572,7 +603,7 @@ object Obs {
                 filters.put(src, names)
             } catch (_: ObsError) {}
         }
-        return JSONObject().put("scenes", sn).put("inputs", inn).put("texts", texts).put("filters", filters)
+        return JSONObject().put("scenes", sn).put("inputs", inn).put("texts", texts).put("filters", filters).put("mics", JSONArray(mics(bg, cfg)))
     }
 
     /** Estados en vivo (grabando, en directo, silenciado…) de cada tecla («página:posición»). */
@@ -610,10 +641,11 @@ object Obs {
     private var micList: Set<String> = emptySet()
     private var micListAt = 0L
 
-    /** ¿Están silenciados todos los micrófonos? null: no hay, o es a propósito (la tecla de emergencia, o la de hablar). */
+    /** ¿Están silenciados todos los micrófonos? null: no hay, o es a propósito (la emergencia, una rutina, o la tecla de hablar). */
     private fun allMuted(cfg: JSONObject, now: Long): Boolean? {
-        if (panicking || anyKey(cfg) { it.optBoolean("ptt") }) return null
+        if (panicking || away != null || anyKey(cfg) { it.optBoolean("ptt") }) return null
         return try {
+            if (Rutinas.quiet { bg.request(cfg, "GetCurrentProgramScene", null, true).optString("currentProgramSceneName") }) return null
             if (micListAt == 0L || now - micListAt > 30_000) { micList = mics(bg, cfg); micListAt = now }
             if (micList.isEmpty()) null
             else micList.all { m -> try { bg.request(cfg, "GetInputMute", JSONObject().put("inputName", m), true).optBoolean("inputMuted") } catch (_: ObsError) { true } }
@@ -832,7 +864,7 @@ object Obs {
         val pages = cfg.optJSONArray("pages") ?: return false
         for (p in 0 until pages.length()) {
             val keys = pages.optJSONObject(p)?.optJSONArray("keys") ?: continue
-            for (k in 0 until keys.length()) if (keys.optJSONObject(k)?.optJSONObject("action")?.optString("type") == "obs") return true
+            for (k in 0 until keys.length()) if (keys.optJSONObject(k)?.optJSONObject("action")?.optString("type") in setOf("obs", "rutina")) return true
         }
         return false
     }
@@ -851,10 +883,11 @@ object Obs {
             for (ki in 0 until keys.length()) {
                 val k = keys.optJSONObject(ki) ?: continue
                 val a = k.optJSONObject("action") ?: continue
-                if (a.optString("type") != "obs") continue
+                // «Empezar directo» enseña lo mismo que la tecla del directo.
+                val what = if (a.optString("type") == "obs") a.optString("request") else if (a.optString("type") == "rutina" && a.optString("op") == "empezar") "ToggleStream" else continue
                 val id = "$pi:${k.optInt("pos")}"
                 val d = a.optJSONObject("data") ?: JSONObject()
-                when (a.optString("request")) {
+                when (what) {
                     "ToggleStream" -> q("GetStreamStatus")?.let {
                         val on = it.optBoolean("outputActive"); started("ToggleStream", on)
                         if (on) { tm[id] = Timer("En directo\n", it.optLong("outputDuration"), SystemClock.elapsedRealtime(), false); out[id] = KeyState(true, null, null) }
