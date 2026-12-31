@@ -82,9 +82,9 @@ try:
     check(js("return document.querySelectorAll('#grid .key').length") == 5 and js("return document.querySelector('.face, .key').getBoundingClientRect().width") > 40, "en grande, con sus teclas", js("return innerWidth+'x'+innerHeight+' '+document.querySelectorAll('#grid .key').length"))
     ve = foto("safari-panel"); check(min(ve.values()) > 1000, "y se ven de verdad en la pantalla, cada una de su color", ve)
     # Escribir de verdad en el nombre de una carpeta y salir con Escape: al lado tiene que quedar la página.
-    js("openFolderEditor(cfg.pages[0].keys[2])"); time.sleep(0.8); e = list(wd("POST", sid + "/element", {"using": "css selector", "value": "#s-name"}).values())[0]
+    js("openFolderEditor(cfg.pages[0].keys[2])"); time.sleep(0.8); js("document.querySelector('[data-lado=page]').click()"); time.sleep(0.3); e = list(wd("POST", sid + "/element", {"using": "css selector", "value": "#s-name"}).values())[0]
     wd("POST", sid + f"/element/{e}/click", {}); wd("POST", sid + f"/element/{e}/value", {"text": " míos"}); wd("POST", sid + "/actions", {"actions": [{"type": "key", "id": "t", "actions": [{"type": "keyDown", "value": "\ue00c"}, {"type": "keyUp", "value": "\ue00c"}]}]}); time.sleep(1.5)
-    l = js("return [cfg.pages[1].name, document.querySelector('#side h2').textContent, document.querySelector('#s-name').value].join()"); check(l == "Sonidos míos,Página,Directo", "al salir de una carpeta a medio escribir su nombre, al lado está la página", l)
+    l = js("const t=document.querySelector('[data-lado=page]'); t.click(); return [cfg.pages[1].name, t.textContent, document.querySelector('#s-name').value].join()"); check(l == "Sonidos míos,Página,Directo", "al salir de una carpeta a medio escribir su nombre, al lado está la página", l)
     js("openKey(cfg.pages[0].keys[1])"); time.sleep(0.8); foto("safari-abierta"); check(js("return fallos") == [], "y sin errores", js("return fallos"))
     # Personalizar: un tema de un toque, con su fondo y su letra, y una foto de fondo hecha aquí mismo.
     js("closeSheet(true); openLook()"); time.sleep(0.6); js("document.querySelector('[data-tema=\"Neón\"]').click()"); time.sleep(1.5); a = cfg.get("aspecto", {}); foto("safari-tema")
