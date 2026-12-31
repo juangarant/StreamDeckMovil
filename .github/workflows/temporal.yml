@@ -16,7 +16,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: (for i in 1 2 3; do brew install --cask blackhole-2ch && break; sleep 10; done; sudo killall coreaudiod) > brew.log 2>&1 &
+      - run: |
+          (for i in 1 2 3; do brew install --cask blackhole-2ch && break; sleep 10; done; sudo killall coreaudiod) > brew.log 2>&1 &
           rustup update stable --no-self-update && rustup default stable; cd desktop; cargo build --release --locked; wait; tail -3 ../brew.log
           mkdir -p SDM.app/Contents/MacOS SDM.app/Contents/Helpers SDM.app/Contents/Resources; cp ../assets/icono/sdm.icns SDM.app/Contents/Resources/sdm.icns
           cp target/release/sdm-escritorio SDM.app/Contents/MacOS/sdm-escritorio; cp target/release/sdm-escritorio SDM.app/Contents/Helpers/SDM
