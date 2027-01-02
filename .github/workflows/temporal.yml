@@ -5,52 +5,69 @@ on:
 permissions:
   contents: read
 jobs:
-  teams:
+  web:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-latest, windows-latest, windows-11-arm, ubuntu-latest]
+        os: [macos-15, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
+      - if: runner.os == 'Windows'
+        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
       - name: Prueba
         shell: bash
         run: |
           cat > mira.py <<'P'
-          import json, os, socket, subprocess, sys, threading, time
+          import glob, http.server, json, os, pathlib, re, socket, subprocess, sys, threading, time
+          mode, exe, chrome = sys.argv[1:4]; home = pathlib.Path.home()
+          def page(t, hz): return (f"<html><head><title>{t}</title><link rel=manifest href=/{t}.json></head><script>const c=new AudioContext(),o=c.createOscillator(),g=c.createGain();g.gain.value=.2;o.frequency.value={hz};o.connect(g).connect(c.destination);o.start();setInterval(()=>c.resume(),500)</script>{t}").encode()
+          class H(http.server.BaseHTTPRequestHandler):
+              def log_message(s, *a): pass
+              def do_GET(s):
+                  if s.path.endswith(".json"): b, k = json.dumps({"name": "Microsoft Teams", "short_name": "Teams", "start_url": "/Teams", "display": "standalone", "icons": []}).encode(), "application/manifest+json"
+                  else: b, k = page("Teams" if "Teams" in s.path else "Musica", 440 if "Teams" in s.path else 1000), "text/html"
+                  s.send_response(200); s.send_header("Content-Type", k); s.end_headers(); s.wfile.write(b)
+          threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", 4446), H).serve_forever, daemon=True).start()
           srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(("127.0.0.2", 7881)); srv.listen(2); srv.settimeout(40)
-          mode = sys.argv[1]; env = {**os.environ, "SDM_MOVIL": "127.0.0.2"}
-          if mode == "mac": subprocess.run(["open", "--env", "SDM_MOVIL=127.0.0.2", "/Applications/SDM.app"])
-          else: subprocess.Popen([sys.argv[2]], env=env)
-          c, _ = srv.accept(); f = c.makefile("rb"); print(f.readline()[:300], flush=True); n = 0
-          def ping():
-              while True: time.sleep(5); c.sendall(b'{"t":"ping"}\n')
-          threading.Thread(target=ping, daemon=True).start()
+          if mode == "mac": subprocess.run(["open", "--env", "SDM_MOVIL=127.0.0.2", exe])
+          else: subprocess.Popen([exe], env={**os.environ, "SDM_MOVIL": "127.0.0.2"})
+          c, _ = srv.accept(); f = c.makefile("rb"); print(f.readline()[:200]); n = 0
           def now():
               global n; n += 1; c.sendall((json.dumps({"id": str(n), "t": "volumes"}) + "\n").encode())
               while True:
                   m = json.loads(f.readline())
                   if m.get("t") == "reply": return m.get("volumes", m)
-          print("ANTES", json.dumps(now()), flush=True); p = subprocess.Popen(sys.argv[3], shell=True)
-          for i in range(9): time.sleep(8); print((i + 1) * 8, "s", json.dumps(now()), flush=True)
+          def see(w):
+              print("==", w, json.dumps(now()), flush=True)
+              if mode == "linux": print(subprocess.run("pactl list sink-inputs | grep -E 'Sink Input|application|media|window|pid'", shell=True, capture_output=True, text=True).stdout)
+              if mode == "win": print(subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Process chrome | ? MainWindowTitle | select Id,Name,MainWindowTitle | ft -a"], capture_output=True, text=True).stdout)
+              if mode == "mac": print(subprocess.run("lsappinfo list | grep -E 'bundleID|^ *[0-9]+\\)|type=' | grep -iE -A2 'teams|chrome'", shell=True, capture_output=True, text=True).stdout[:2500])
+          see("nada")
+          subprocess.Popen([chrome, "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--autoplay-policy=no-user-gesture-required", "--no-sandbox", "http://127.0.0.1:4446/Musica"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(20); see("Chrome con una pestaña sonando")
+          if mode == "mac": l = glob.glob(str(home / "Applications/Chrome Apps*/*.app")); print("instaladas", l); (subprocess.run(["open", l[0]]) if l else subprocess.Popen([chrome, "--app=http://127.0.0.1:4446/Teams"]))
+          elif mode == "linux": l = glob.glob(str(home / ".local/share/applications/chrome-*.desktop")); print("instaladas", l, [open(x).read() for x in l]); i = re.search(r"--app-id=\w+", open(l[0]).read())[0] if l else "--app=http://127.0.0.1:4446/Teams"; subprocess.Popen([chrome, "--no-sandbox", i])
+          else:
+              l = glob.glob(str(home / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/**/*.lnk"), recursive=True); l = [x for x in l if "Teams" in x]; print("instaladas", l); (os.startfile(l[0]) if l else subprocess.Popen([chrome, "--app=http://127.0.0.1:4446/Teams"]))
+          time.sleep(12); see("y Teams como app de Chrome, sonando también")
           P
-          PY=python3; command -v python3 >/dev/null || PY=python
-          R=https://github.com/juangarant/StreamDeckMovil/releases/download/desktop-dev
+          POL='[{"url":"http://127.0.0.1:4446/Teams","default_launch_container":"window","create_desktop_shortcut":true,"custom_name":"Microsoft Teams"}]'; R=https://github.com/juangarant/StreamDeckMovil/releases/download/desktop-dev
           case "$RUNNER_OS" in
           macOS)
-            sudo ifconfig lo0 alias 127.0.0.2; curl -sSfLO $R/SDM-mac.zip; ditto -x -k SDM-mac.zip /Applications; xattr -dr com.apple.quarantine /Applications/SDM.app
-            brew install --cask microsoft-teams 2>&1 | tail -3; ls -d /Applications/*eams*; A=$(ls -d /Applications/*eams*.app | head -1)
-            plutil -p "$A/Contents/Info.plist" | grep -E "CFBundle(Identifier|Name|DisplayName|Executable)|Category|LSUIElement|ShortVersion"
-            $PY mira.py mac - "open -a '$A'"; lsappinfo list | grep -i -A6 teams | head -40; ps axo pid,ppid,comm | grep -i teams | head -20
+            brew install --cask blackhole-2ch >/dev/null 2>&1; sudo killall coreaudiod; sudo ifconfig lo0 alias 127.0.0.2; curl -sSfLO $R/SDM-mac.zip; ditto -x -k SDM-mac.zip /Applications; sudo xattr -dr com.apple.quarantine /Applications/SDM.app "/Applications/Google Chrome.app"
+            sudo mkdir -p "/Library/Managed Preferences"; python3 - "$POL" <<'Q'
+          import json, plistlib, sys; plistlib.dump({"WebAppInstallForceList": json.loads(sys.argv[1]), "AutoplayAllowed": True}, open("p.plist", "wb"))
+          Q
+            sudo cp p.plist "/Library/Managed Preferences/com.google.Chrome.plist"; sudo killall cfprefsd || true
+            python3 mira.py mac /Applications/SDM.app "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
             screencapture -x f.png; sips -Z 900 -s format jpeg f.png --out f.jpg >/dev/null; echo "F:$(base64 -i f.jpg | tr -d '\n')";;
           Windows)
-            curl -sSfLO $R/sdm-escritorio-windows.exe; curl -sSfL -o tb.exe "https://go.microsoft.com/fwlink/?linkid=2243204&clcid=0x409"; ./tb.exe -p || true
-            powershell -NoProfile -Command "Get-AppxPackage -AllUsers *Teams* | fl Name,Version,InstallLocation,PackageFamilyName; Get-AppxPackage -AllUsers MSTeams | % { Add-AppxPackage -Register (\$_.InstallLocation + '\\AppxManifest.xml') -DisableDevelopmentMode }" || true
-            $PY mira.py win ./sdm-escritorio-windows.exe "explorer.exe shell:AppsFolder\\MSTeams_8wekyb3d8bbwe!MSTeams"
-            powershell -NoProfile -Command "Get-CimInstance Win32_Process | ? { \$_.Name -match 'teams|webview' } | select ProcessId,ParentProcessId,Name | ft -a; Get-Process | ? MainWindowTitle | select Name,MainWindowTitle | ft -a";;
+            curl -sSfLO $R/sdm-escritorio-windows.exe
+            powershell -NoProfile -Command "New-Item -Force HKLM:\\Software\\Policies\\Google\\Chrome | Out-Null; Set-ItemProperty HKLM:\\Software\\Policies\\Google\\Chrome WebAppInstallForceList '$POL'.Replace('\"','\"'); Set-ItemProperty HKLM:\\Software\\Policies\\Google\\Chrome AutoplayAllowed 1 -Type DWord; Get-ItemProperty HKLM:\\Software\\Policies\\Google\\Chrome | fl WebAppInstallForceList"
+            python mira.py win ./sdm-escritorio-windows.exe "C:/Program Files/Google/Chrome/Application/chrome.exe";;
           Linux)
-            curl -sSfLO $R/sdm-escritorio-linux; chmod +x sdm-escritorio-linux; sudo apt-get update -qq; sudo apt-get install -y -qq pulseaudio pulseaudio-utils xvfb dbus-x11 libasound2t64 >/dev/null
-            U=$(curl -sSfL https://api.github.com/repos/IsmaelMartinez/teams-for-linux/releases/latest | grep -o 'https://[^"]*amd64\.deb' | head -1); echo "$U"; curl -sSfL -o t.deb "$U"; sudo apt-get install -y -qq ./t.deb >/dev/null; grep -h Exec= /usr/share/applications/*teams*
+            curl -sSfLO $R/sdm-escritorio-linux; chmod +x sdm-escritorio-linux; sudo apt-get update -qq; sudo apt-get install -y -qq pulseaudio pulseaudio-utils xvfb dbus-x11 libasound2t64 >/dev/null 2>&1
+            sudo mkdir -p /etc/opt/chrome/policies/managed; echo "{\"WebAppInstallForceList\": $POL, \"AutoplayAllowed\": true}" | sudo tee /etc/opt/chrome/policies/managed/p.json
             pulseaudio --start --exit-idle-time=-1; pactl load-module module-null-sink
-            xvfb-run -a dbus-run-session -- $PY mira.py linux ./sdm-escritorio-linux "teams-for-linux --no-sandbox >/dev/null 2>&1"; ps axo pid,ppid,args | grep -i teams | cut -c1-160 | head;;
+            xvfb-run -a dbus-run-session -- python3 mira.py linux ./sdm-escritorio-linux google-chrome;;
           esac
