@@ -1,0 +1,56 @@
+name: Temporal
+on:
+  push:
+    paths: [".github/workflows/temporal.yml"]
+permissions:
+  contents: read
+jobs:
+  teams:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-latest, windows-latest, windows-11-arm, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Prueba
+        shell: bash
+        run: |
+          cat > mira.py <<'P'
+          import json, os, socket, subprocess, sys, threading, time
+          srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(("127.0.0.2", 7881)); srv.listen(2); srv.settimeout(40)
+          mode = sys.argv[1]; env = {**os.environ, "SDM_MOVIL": "127.0.0.2"}
+          if mode == "mac": subprocess.run(["open", "--env", "SDM_MOVIL=127.0.0.2", "/Applications/SDM.app"])
+          else: subprocess.Popen([sys.argv[2]], env=env)
+          c, _ = srv.accept(); f = c.makefile("rb"); print(f.readline()[:300], flush=True); n = 0
+          def ping():
+              while True: time.sleep(5); c.sendall(b'{"t":"ping"}\n')
+          threading.Thread(target=ping, daemon=True).start()
+          def now():
+              global n; n += 1; c.sendall((json.dumps({"id": str(n), "t": "volumes"}) + "\n").encode())
+              while True:
+                  m = json.loads(f.readline())
+                  if m.get("t") == "reply": return m.get("volumes", m)
+          print("ANTES", json.dumps(now()), flush=True); p = subprocess.Popen(sys.argv[3], shell=True)
+          for i in range(9): time.sleep(8); print((i + 1) * 8, "s", json.dumps(now()), flush=True)
+          P
+          PY=python3; command -v python3 >/dev/null || PY=python
+          R=https://github.com/juangarant/StreamDeckMovil/releases/download/desktop-dev
+          case "$RUNNER_OS" in
+          macOS)
+            sudo ifconfig lo0 alias 127.0.0.2; curl -sSfLO $R/SDM-mac.zip; ditto -x -k SDM-mac.zip /Applications; xattr -dr com.apple.quarantine /Applications/SDM.app
+            brew install --cask microsoft-teams 2>&1 | tail -3; ls -d /Applications/*eams*; A=$(ls -d /Applications/*eams*.app | head -1)
+            plutil -p "$A/Contents/Info.plist" | grep -E "CFBundle(Identifier|Name|DisplayName|Executable)|Category|LSUIElement|ShortVersion"
+            $PY mira.py mac - "open -a '$A'"; lsappinfo list | grep -i -A6 teams | head -40; ps axo pid,ppid,comm | grep -i teams | head -20
+            screencapture -x f.png; sips -Z 900 -s format jpeg f.png --out f.jpg >/dev/null; echo "F:$(base64 -i f.jpg | tr -d '\n')";;
+          Windows)
+            curl -sSfLO $R/sdm-escritorio-windows.exe; curl -sSfL -o tb.exe "https://go.microsoft.com/fwlink/?linkid=2243204&clcid=0x409"; ./tb.exe -p || true
+            powershell -NoProfile -Command "Get-AppxPackage -AllUsers *Teams* | fl Name,Version,InstallLocation,PackageFamilyName; Get-AppxPackage -AllUsers MSTeams | % { Add-AppxPackage -Register (\$_.InstallLocation + '\\AppxManifest.xml') -DisableDevelopmentMode }" || true
+            $PY mira.py win ./sdm-escritorio-windows.exe "explorer.exe shell:AppsFolder\\MSTeams_8wekyb3d8bbwe!MSTeams"
+            powershell -NoProfile -Command "Get-CimInstance Win32_Process | ? { \$_.Name -match 'teams|webview' } | select ProcessId,ParentProcessId,Name | ft -a; Get-Process | ? MainWindowTitle | select Name,MainWindowTitle | ft -a";;
+          Linux)
+            curl -sSfLO $R/sdm-escritorio-linux; chmod +x sdm-escritorio-linux; sudo apt-get update -qq; sudo apt-get install -y -qq pulseaudio pulseaudio-utils xvfb dbus-x11 libasound2t64 >/dev/null
+            U=$(curl -sSfL https://api.github.com/repos/IsmaelMartinez/teams-for-linux/releases/latest | grep -o 'https://[^"]*amd64\.deb' | head -1); echo "$U"; curl -sSfL -o t.deb "$U"; sudo apt-get install -y -qq ./t.deb >/dev/null; grep -h Exec= /usr/share/applications/*teams*
+            pulseaudio --start --exit-idle-time=-1; pactl load-module module-null-sink
+            xvfb-run -a dbus-run-session -- $PY mira.py linux ./sdm-escritorio-linux "teams-for-linux --no-sandbox >/dev/null 2>&1"; ps axo pid,ppid,args | grep -i teams | cut -c1-160 | head;;
+          esac
